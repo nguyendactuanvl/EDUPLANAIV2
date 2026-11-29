@@ -3811,7 +3811,15 @@ app.all("/api/generate-similar", async (req, res) => {
     return keepAliveExecute(req, res, async () => {
 
       const files = resolveFiles(req.body);
-      let { croppedImage, croppedImageFileId, language = 'vi' } = req.body || {};
+      let {
+        croppedImage,
+        croppedImageFileId,
+        language = 'vi',
+        similarCount,
+        count,
+        includeDetailedSolution = true,
+        difficultyMode = 'same'
+      } = req.body || {};
       const isEnglish = language === 'en';
       if (croppedImageFileId) {
         const entry = getUploadedFileById(croppedImageFileId);
@@ -3834,8 +3842,112 @@ app.all("/api/generate-similar", async (req, res) => {
         });
       }
 
-      const prompt = isEnglish
-        ? `You are an accomplished Mathematics and Science educator fluent in academic English. Below is an exercise, exam paper, or problem image/document provided by the teacher.
+      const rawCustomCount = similarCount ?? count;
+      const parsedCount =
+        rawCustomCount !== undefined && rawCustomCount !== null && String(rawCustomCount).trim() !== ''
+          ? Math.max(1, Math.min(30, Math.round(Number(rawCustomCount))))
+          : null;
+      const hasCustomCount = parsedCount !== null && Number.isFinite(parsedCount) && parsedCount >= 1;
+      const withSolution = includeDetailedSolution !== false;
+      const normalizedDifficulty: 'same' | 'progressive' | 'harder' =
+        difficultyMode === 'progressive' || difficultyMode === 'harder' ? difficultyMode : 'same';
+
+      let prompt: string;
+      if (hasCustomCount && parsedCount) {
+        if (isEnglish) {
+          const diffInstructionEn =
+            normalizedDifficulty === 'progressive'
+              ? `Arrange the ${parsedCount} problems in **progressive difficulty**, starting at the exact level of the original problem (Problem 1) and gradually increasing depth/challenge through Problem ${parsedCount}.`
+              : normalizedDifficulty === 'harder'
+              ? `Make all ${parsedCount} problems **more challenging than the original** (add parameters, extra reasoning steps, or deeper constraints) while staying strictly within the same core mathematical topic.`
+              : `Maintain **100% equivalent difficulty, rigor, and format** (multiple-choice, true/false, short answer, or essay) as the original problem for all ${parsedCount} problems.`;
+
+          const solutionBlockEn = withSolution
+            ? `## Detailed Solutions (${parsedCount} Problems)
+### Solution to Problem 1
+[Complete step-by-step mathematical solution and final answer for Problem 1]
+...
+### Solution to Problem ${parsedCount}
+[Complete step-by-step mathematical solution and final answer for Problem ${parsedCount}]`
+            : `## Answer Key & Brief Hints (${parsedCount} Problems)
+- **Problem 1:** [Final answer + 1–2 concise key hint lines]
+...
+- **Problem ${parsedCount}:** [Final answer + 1–2 concise key hint lines]`;
+
+          prompt = `You are an accomplished Mathematics and Science educator fluent in academic English. Below is an exercise, exam paper, or problem image/document provided by the teacher.
+REQUIREMENTS:
+1. Analyze the mathematical topic, structure, question format, difficulty level, and key concepts of the original problem(s).
+2. CREATE **EXACTLY ${parsedCount} DISTINCT SIMILAR PROBLEMS**, numbered sequentially from **Problem 1** to **Problem ${parsedCount}**.
+   - Every single problem (from 1 to ${parsedCount}) MUST have completely DIFFERENT numbers, functions, parameters, or contexts (ZERO duplicate or near-duplicate problems).
+   - ${diffInstructionEn}
+   - Strictly verify that every newly created problem is mathematically well-posed, solvable, and has clean, accurate answers.
+   - NEVER abbreviate, skip problems, or write "..." / "similar to above". You MUST write ALL ${parsedCount} problems completely.
+3. ${withSolution ? `PROVIDE COMPLETE, STEP-BY-STEP DETAILED SOLUTIONS for ALL ${parsedCount} problems (Problem 1 through Problem ${parsedCount}).` : `PROVIDE A CONCISE ANSWER KEY AND BRIEF HINTS for ALL ${parsedCount} problems (Problem 1 through Problem ${parsedCount}).`}
+4. [VARIATION TABLES & DIAGRAMS]:
+   - If the original problem involves a variation table or graph, include a clean Markdown Table variation table where appropriate in the problem statement.
+5. LANGUAGE & LATEX RULES (MANDATORY):
+   - Write 100% in natural, accurate academic English (NO Vietnamese text).
+   - ALL mathematical expressions, equations, single variables ($x$, $y$, $m$, $n$, $a$, $b$, $S$), intervals, and intermediate formulas MUST be strictly enclosed in \`$...$\` (inline) or \`$$...$$\` (display). Always use \`\\frac{a}{b}\` instead of \`\\dfrac\`.
+   - Do NOT output scratchpad thoughts, self-correction commentary, or off-topic notes.
+
+Output strictly in this Markdown structure:
+## Set of ${parsedCount} Similar Problems
+### Problem 1
+[Full text of Problem 1]
+...
+### Problem ${parsedCount}
+[Full text of Problem ${parsedCount}]
+
+${solutionBlockEn}`;
+        } else {
+          const diffInstructionVi =
+            normalizedDifficulty === 'progressive'
+              ? `Sắp xếp **độ khó tăng dần** từ Bài 1 (tương đương độ khó bài gốc) tăng dần độ sâu tư duy, biến đổi hoặc tham số đến Bài ${parsedCount}.`
+              : normalizedDifficulty === 'harder'
+              ? `Cả ${parsedCount} bài đều có **mức độ nâng cao hơn bài gốc** (bổ sung tham số, điều kiện chặt chẽ hơn hoặc nhiều bước suy luận hơn) nhưng giữ đúng chủ đề kiến thức cốt lõi.`
+              : `Giữ nguyên **100% mức độ khó, cấu trúc và hình thức câu hỏi** (trắc nghiệm / đúng sai / trả lời ngắn / tự luận) tương đương bài gốc cho toàn bộ ${parsedCount} bài.`;
+
+          const solutionBlockVi = withSolution
+            ? `## Lời giải chi tiết (${parsedCount} bài)
+### Lời giải Bài 1
+[Trình bày đầy đủ từng bước giải và chốt đáp số rõ ràng cho Bài 1]
+...
+### Lời giải Bài ${parsedCount}
+[Trình bày đầy đủ từng bước giải và chốt đáp số rõ ràng cho Bài ${parsedCount}]`
+            : `## Đáp án & Hướng dẫn ngắn (${parsedCount} bài)
+- **Bài 1:** [Đáp số chính xác + 1–2 dòng gợi ý công thức/hướng giải ngắn gọn]
+...
+- **Bài ${parsedCount}:** [Đáp số chính xác + 1–2 dòng gợi ý công thức/hướng giải ngắn gọn]`;
+
+          prompt = `Bạn là một chuyên gia giáo dục Toán học và Khoa học xuất sắc. Dưới đây là bài tập, đề thi hoặc ảnh bài toán gốc mà giáo viên cung cấp.
+YÊU CẦU BẮT BUỘC:
+1. Đọc và phân tích chính xác chủ đề, dạng bài, hình thức hỏi, độ khó và kiến thức trọng tâm của bài tập gốc.
+2. TẠO RA **CHÍNH XÁC ${parsedCount} BÀI TẬP TƯƠNG TỰ ĐỘC LẬP**, đánh số liên tục từ **Bài 1** đến **Bài ${parsedCount}**.
+   - Mỗi bài (từ Bài 1 đến Bài ${parsedCount}) BẮT BUỘC có số liệu, hệ số, hàm số, tham số hoặc ngữ cảnh HOÀN TOÀN KHÁC NHAU (tuyệt đối KHÔNG trùng lặp đề hay trùng đáp số).
+   - ${diffInstructionVi}
+   - Kiểm tra thật kỹ tính chặt chẽ toán học: mọi bài đều có điều kiện hợp lệ, giải được trọn vẹn, số liệu đẹp/hợp lý và đáp số chính xác 100%.
+   - TUYỆT ĐỐI KHÔNG cắt bớt, KHÔNG dùng dấu "...", KHÔNG ghi "tương tự như trên". BẮT BUỘC viết đầy đủ từ Bài 1 đến Bài ${parsedCount}.
+3. ${withSolution ? `CUNG CẤP LỜI GIẢI CHI TIẾT TỪNG BƯỚC cho ĐẦY ĐỦ CẢ ${parsedCount} BÀI (từ Bài 1 đến Bài ${parsedCount}).` : `CUNG CẤP BẢNG ĐÁP ÁN CHÍNH XÁC KÈM HƯỚNG DẪN NGẮN cho ĐẦY ĐỦ CẢ ${parsedCount} BÀI (từ Bài 1 đến Bài ${parsedCount}).`}
+4. [BẢNG BIẾN THIÊN (BBT) & HÌNH VẼ]:
+   - Nếu bài gốc có bảng biến thiên (BBT), vẽ BBT chuẩn bằng Markdown Table rõ ràng trong phần đề bài tương ứng.
+   - Ở phần lời giải chi tiết, tập trung trình bày lập luận và phép biến đổi toán học chuẩn xác 100%.
+
+Định dạng đầu ra chuẩn Markdown:
+## Bộ ${parsedCount} bài tập tương tự
+### Bài 1
+[Nội dung đầy đủ Bài 1]
+...
+### Bài ${parsedCount}
+[Nội dung đầy đủ Bài ${parsedCount}]
+
+${solutionBlockVi}
+
+${MATH_FORMATTING_RULES}
+BẮT BUỘC kiểm tra và SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn thận trước khi trả kết quả.`;
+        }
+      } else {
+        prompt = isEnglish
+          ? `You are an accomplished Mathematics and Science educator fluent in academic English. Below is an exercise, exam paper, or problem image/document provided by the teacher.
 REQUIREMENTS:
 1. Analyze the mathematical topic, structure, difficulty level, and key concepts of the original problem(s).
 2. CREATE A SIMILAR PROBLEM (OR SET OF SIMILAR PROBLEMS) with the same structure, rigor, and difficulty, changing numerical values, functions, or context while remaining mathematically well-posed.
@@ -3854,7 +3966,7 @@ Output strictly in this Markdown structure:
 
 ## Detailed Solution
 [Step-by-step detailed mathematical solution and final answer in English]`
-        : `Bạn là một chuyên gia giáo dục xuất sắc. Dưới đây là bài tập, đề thi hoặc tài liệu mà giáo viên cung cấp.
+          : `Bạn là một chuyên gia giáo dục xuất sắc. Dưới đây là bài tập, đề thi hoặc tài liệu mà giáo viên cung cấp.
 YÊU CẦU:
 1. Đọc và phân tích cấu trúc, độ khó, dạng bài, và kiến thức trọng tâm của tài liệu gốc.
 2. TẠO RA MỘT ĐỀ BÀI HOẶC BỘ BÀI TẬP TƯƠNG TỰ (cùng cấu trúc, độ khó, và dạng bài nhưng thay đổi số liệu, ngữ cảnh hoặc cách hỏi).
@@ -3872,6 +3984,7 @@ YÊU CẦU:
 
 ${MATH_FORMATTING_RULES}
 BẮT BUỘC kiểm tra và SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn thận trước khi trả kết quả.`;
+      }
 
       let resultText = "";
       let customKeyFailed = false;
@@ -3891,7 +4004,9 @@ BẮT BUỘC kiểm tra và SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn 
           config: isEnglish ? {
             maxOutputTokens: 65536,
             systemInstruction: `You are an international Mathematics and STEM competition specialist. Always write 100% in clear academic English. Strictly enclose ALL mathematical formulas, variables ($x, y, m, a, b, S$), and equations in LaTeX delimiters $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
-          } : undefined
+          } : (hasCustomCount ? {
+            maxOutputTokens: 65536
+          } : undefined)
         });
         resultText = response.text || "";
         customKeyFailed = Boolean(response.customKeyFailed);

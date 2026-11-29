@@ -76,8 +76,9 @@ import {
 } from '../lib/examMixer';
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import * as XLSX from 'xlsx';
-import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon } from "lucide-react";
+import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
+import { OriginalExamFullDossierExport } from "../components/OriginalExamFullDossierExport";
 
 interface Question {
   type?: "mc" | "tf" | "sa" | "essay" | "MULTIPLE_CHOICE" | "TRUE_FALSE" | "SHORT_ANSWER" | "ESSAY";
@@ -173,6 +174,7 @@ export function ExamGenerator() {
   const [examResults, setExamResults] = useState<any[]>([]);
   const [resultsLoading, setResultsLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isExportingOriginalDossier, setIsExportingOriginalDossier] = useState(false);
   const [resultsSubTab, setResultsSubTab] = useState<"list" | "question_stats">("list");
   const [selectedStatsExamId, setSelectedStatsExamId] = useState<string>("");
   const [showCompetencyMatrixModal, setShowCompetencyMatrixModal] = useState(false);
@@ -1956,6 +1958,96 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     await handleDownloadAllExamImages();
   };
 
+  const handleExportOriginalFullDossier = async () => {
+    if (questions.length === 0) {
+      setToastMessage('⚠️ Chưa có câu hỏi trong đề gốc để tải trọn bộ.');
+      return;
+    }
+    if (isExportingOriginalDossier) return;
+    setIsExportingOriginalDossier(true);
+    try {
+      // Wait for React to mount OriginalExamFullDossierExport and render Markdown/SVGs
+      await new Promise((r) => setTimeout(r, 380));
+
+      const examAnswersEl = document.getElementById('original-dossier-exam-and-answers');
+      const matrixSpecEl =
+        matrixViewMode === 'competency'
+          ? document.getElementById('original-dossier-pedagogical-full-export')
+          : document.getElementById('original-dossier-standard-matrix-spec');
+
+      if (!examAnswersEl) {
+        throw new Error('Không thể khởi tạo nội dung xuất trọn bộ đề gốc.');
+      }
+
+      if (typeof window !== 'undefined' && (window as any).MathJax?.typesetPromise) {
+        try {
+          await (window as any).MathJax.typesetPromise(
+            [examAnswersEl, ...(matrixSpecEl ? [matrixSpecEl] : [])]
+          );
+        } catch (e) {
+          console.warn('MathJax typeset warning for original dossier:', e);
+        }
+      }
+      await ensureMathRendered(examAnswersEl);
+      if (matrixSpecEl) {
+        await ensureMathRendered(matrixSpecEl);
+      }
+
+      const unified = document.createElement('div');
+      unified.style.fontFamily = '"Times New Roman", Times, serif';
+      unified.style.color = '#000000';
+      unified.style.backgroundColor = '#ffffff';
+
+      const part1Clone = examAnswersEl.cloneNode(true) as HTMLElement;
+      unified.appendChild(part1Clone);
+
+      if (matrixSpecEl) {
+        const pageBreak = document.createElement('div');
+        pageBreak.className = 'docx-page-break';
+        pageBreak.setAttribute('data-page-break', 'true');
+        pageBreak.style.pageBreakBefore = 'always';
+        unified.appendChild(pageBreak);
+
+        const part2Clone = matrixSpecEl.cloneNode(true) as HTMLElement;
+        unified.appendChild(part2Clone);
+      }
+
+      unified.style.position = 'fixed';
+      unified.style.left = '-14000px';
+      unified.style.top = '0';
+      unified.style.width = '1050px';
+      unified.style.pointerEvents = 'none';
+      document.body.appendChild(unified);
+
+      try {
+        const safeTitle =
+          (examName || `De_Kiem_Tra_Lop_${grade || '12'}`)
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .replace(/[^a-zA-Z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 60) || 'De_Kiem_Tra';
+        await exportHtmlToWord(
+          unified,
+          `Tron_Bo_De_Goc_Dap_An_Ma_Tran_Dac_Ta_${safeTitle}.docx`,
+          'omml'
+        );
+        setToastMessage('🎉 Đã tải thành công Trọn bộ Đề gốc + Đáp án + Ma trận + Bản đặc tả (.docx)!');
+      } finally {
+        if (unified.parentNode) {
+          unified.parentNode.removeChild(unified);
+        }
+      }
+    } catch (err: any) {
+      console.error('Export original full dossier error:', err);
+      setToastMessage(`❌ Lỗi khi tải trọn bộ đề gốc: ${err?.message || 'Vui lòng thử lại.'}`);
+    } finally {
+      setIsExportingOriginalDossier(false);
+    }
+  };
+
   const handlePrint = async (contentId: string) => {
     const printContent = document.getElementById(contentId);
     if (!printContent) return;
@@ -2934,6 +3026,25 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         title="Tạo 4 Đề Phát Triển Tương Tự từ đề gốc này & Tải File Word"
                       >
                         <Sparkles className="w-4 h-4 text-amber-300" /> Tạo 4 Đề Tương Tự
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleExportOriginalFullDossier}
+                        disabled={questions.length === 0 || isExportingOriginalDossier}
+                        className="px-3.5 py-2 bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 hover:from-blue-700 hover:to-teal-700 text-white text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer active:scale-95"
+                        title="Tải về 1 file Word (.docx) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả chỉ bằng 1 nút bấm"
+                      >
+                        {isExportingOriginalDossier ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isExportingOriginalDossier
+                            ? 'Đang tạo Trọn bộ (.docx)...'
+                            : 'Tải Đề Gốc + Đáp Án + Ma Trận + Đặc Tả'}
+                        </span>
                       </button>
 
                       <button
@@ -4357,6 +4468,24 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         title="Tải về cả File Word (.docx) VÀ Bộ ảnh HD (BBT, Đồ thị, Bảng xét dấu) cho TẤT CẢ các mã đề cùng lúc"
                       >
                         <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" /> <span>📦 Tải Trọn Bộ Word & Ảnh HD Tất Cả Mã Đề</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportOriginalFullDossier}
+                        disabled={questions.length === 0 || isExportingOriginalDossier}
+                        className="px-3 sm:px-4 py-2 bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-700 hover:to-teal-700 disabled:opacity-50 text-white font-bold rounded-lg flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-95"
+                        title="Tải về 1 file Word (.docx) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả chỉ bằng 1 nút bấm"
+                      >
+                        {isExportingOriginalDossier ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isExportingOriginalDossier
+                            ? 'Đang tạo Trọn bộ Đề gốc...'
+                            : 'Tải Đề Gốc + Đáp Án + Ma Trận + Đặc Tả'}
+                        </span>
                       </button>
                       <button 
                         type="button"
@@ -6938,6 +7067,20 @@ Lời giải: Tiệm cận ngang là $y = 1$ nên ý c sai.`);
           setToastMessage(`Đã áp dụng thành công Ma trận & Bản đặc tả AI đề xuất cho môn ${data.subject} Lớp ${data.grade} (${data.durationMinutes} phút)!`);
         }}
       />
+      {isExportingOriginalDossier && questions.length > 0 && (
+        <OriginalExamFullDossierExport
+          questions={questions as any}
+          examName={examName}
+          subject={subject}
+          grade={grade}
+          duration={duration}
+          headerConfig={headerConfig}
+          matrixViewMode={matrixViewMode}
+          competencyMatrixRows={competencyMatrixRows}
+          competencySpecRows={competencySpecRows}
+          matrixStructure={matrixStructure}
+        />
+      )}
     </div>
     </div>
   );

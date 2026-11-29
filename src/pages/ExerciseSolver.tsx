@@ -6,7 +6,7 @@ import {
   ChevronLeft, ChevronRight, Maximize2, FileText, BookmarkPlus, Camera, 
   Image as ImageIcon, Send, ArrowLeft, Crop, CheckCircle2, ImagePlus, 
   Clipboard, Eye, EyeOff, RefreshCw, Trash2, Scissors, Calculator, Wand2,
-  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play
+  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play, Sun, Moon, ZoomIn, ZoomOut, Layers, RotateCcw
 } from 'lucide-react';
 
 import { MarkdownRenderer, fixMath } from "../components/MarkdownRenderer";
@@ -250,6 +250,25 @@ export function ExerciseSolver() {
 
   const [isPresentationMode, setIsPresentationMode] = useState(false);
   const [currentSlide, setCurrentSlide] = useState(0);
+  const [presentationTheme, setPresentationTheme] = useState<'light' | 'dark'>('light');
+  const [presentationFontScale, setPresentationFontScale] = useState<number>(100);
+  const presentationScrollRef = useRef<HTMLDivElement>(null);
+
+  // Custom-quantity Similar Exercises state (new button alongside existing 'Tạo bài tương tự')
+  const [showCustomSimilarModal, setShowCustomSimilarModal] = useState(false);
+  const [customSimilarCountInput, setCustomSimilarCountInput] = useState<string>('5');
+  const [customSimilarDifficulty, setCustomSimilarDifficulty] = useState<'same' | 'progressive' | 'harder'>('same');
+  const [customSimilarWithSolution, setCustomSimilarWithSolution] = useState<boolean>(true);
+  const [isGeneratingCustomSimilar, setIsGeneratingCustomSimilar] = useState<boolean>(false);
+  const [customSimilarMeta, setCustomSimilarMeta] = useState<{
+    count: number;
+    difficulty: 'same' | 'progressive' | 'harder';
+    withSolution: boolean;
+  } | null>(null);
+  const [originalSolutionBackup, setOriginalSolutionBackup] = useState<{
+    solution: string;
+    solutionByLang: { vi?: string; en?: string };
+  } | null>(null);
   
   const exportRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -566,12 +585,128 @@ export function ExerciseSolver() {
       setMistakeAnalysisError(null);
       setRevealedHintCount(1);
       setStudentAttemptText('');
+      setCustomSimilarMeta(null);
     } catch (err: any) {
       console.warn('Generate similar notice:', err?.message || err);
       setError(err.message || 'Đã xảy ra lỗi khi tạo bài tập tương tự. Vui lòng thử lại.');
     } finally {
       setIsGeneratingSimilar(false);
     }
+  };
+
+  const parsedCustomSimilarCount = useMemo(() => {
+    const n = parseInt(customSimilarCountInput, 10);
+    if (!Number.isFinite(n) || n < 1) return 1;
+    if (n > 30) return 30;
+    return n;
+  }, [customSimilarCountInput]);
+
+  const handleGenerateCustomSimilar = async (overrideCount?: number) => {
+    if (!selectedFile && !croppedImage && !solution) {
+      setError('Vui lòng chọn file bài tập hoặc cắt ảnh đề bài trước.');
+      return;
+    }
+
+    const targetCount = Math.max(1, Math.min(30, Math.round(overrideCount ?? parsedCustomSimilarCount)));
+    setCustomSimilarCountInput(String(targetCount));
+    setShowCustomSimilarModal(false);
+    setIsGeneratingCustomSimilar(true);
+    setError(null);
+
+    try {
+      let fileData = '';
+      let mimeType = selectedFile?.type || 'text/plain';
+
+      if (selectedFile) {
+        if (selectedFile.name.endsWith('.docx')) {
+          const text = await processDocx(selectedFile);
+          fileData = btoa(unescape(encodeURIComponent(text)));
+          mimeType = 'text/plain';
+        } else {
+          fileData = await fileToBase64(selectedFile);
+        }
+      } else if (originalSolutionBackup?.solution || solution) {
+        const sourceText = originalSolutionBackup?.solution || solution;
+        fileData = btoa(unescape(encodeURIComponent(sourceText)));
+        mimeType = 'text/plain';
+      }
+
+      const response = await apiFetch('/api/generate-similar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          files: fileData ? [{ data: fileData, type: mimeType, name: selectedFile?.name }] : [],
+          croppedImage: croppedImage || undefined,
+          language: solveLanguage,
+          similarCount: targetCount,
+          includeDetailedSolution: customSimilarWithSolution,
+          difficultyMode: customSimilarDifficulty
+        })
+      });
+
+      const text = await response.text();
+      if (!text || !text.trim()) {
+        throw new Error('Không nhận được dữ liệu từ máy chủ AI. Thầy cô vui lòng thử lại.');
+      }
+      const data = parseApiResponse<any>(text);
+      if (data?.customKeyFailed) {
+        localStorage.removeItem(API_KEY_STORAGE);
+      }
+      if (!response.ok) {
+        throw new Error(data.error || `Đã xảy ra lỗi khi tạo ${targetCount} bài tập tương tự`);
+      }
+
+      let newSimilarBatch =
+        typeof data.result === 'string'
+          ? data.result
+          : data.result?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data.result);
+      newSimilarBatch = (newSimilarBatch || '').replace(/\s*(?:undefined|null)\s*$/gi, '').trim();
+      if (!newSimilarBatch) {
+        throw new Error(`Không tạo được bộ ${targetCount} bài tập tương tự. Vui lòng bấm thử lại.`);
+      }
+
+      // Preserve the original solution once so teacher can switch back anytime
+      if (solution && !originalSolutionBackup && !customSimilarMeta) {
+        setOriginalSolutionBackup({
+          solution,
+          solutionByLang: { ...solutionByLang }
+        });
+      }
+
+      setSolution(newSimilarBatch);
+      setSolutionByLang({ [solveLanguage]: newSimilarBatch });
+      setCustomSimilarMeta({
+        count: targetCount,
+        difficulty: customSimilarDifficulty,
+        withSolution: customSimilarWithSolution
+      });
+      setAiTerminology([]);
+      setShowTerminologyPanel(false);
+      setTranslateError(null);
+      setVerifyResult(null);
+      setVerifyError(null);
+      setHasAppliedCorrection(false);
+      setMistakeAnalysisResult(null);
+      setMistakeAnalysisError(null);
+      setRevealedHintCount(1);
+      setStudentAttemptText('');
+    } catch (err: any) {
+      console.warn('Generate custom similar batch notice:', err?.message || err);
+      setError(err.message || `Đã xảy ra lỗi khi tạo ${targetCount} bài tập tương tự. Vui lòng thử lại.`);
+    } finally {
+      setIsGeneratingCustomSimilar(false);
+    }
+  };
+
+  const handleRestoreOriginalSolution = () => {
+    if (!originalSolutionBackup) return;
+    setSolution(originalSolutionBackup.solution);
+    setSolutionByLang(originalSolutionBackup.solutionByLang);
+    setCustomSimilarMeta(null);
+    setOriginalSolutionBackup(null);
+    setVerifyResult(null);
+    setVerifyError(null);
+    setHasAppliedCorrection(false);
   };
   
   const handleSolve = async () => {
@@ -583,6 +718,8 @@ export function ExerciseSolver() {
     setIsUploading(true);
     setError(null);
     setSolution('');
+    setCustomSimilarMeta(null);
+    setOriginalSolutionBackup(null);
     setVerifyResult(null);
     setVerifyError(null);
     setHasAppliedCorrection(false);
@@ -1229,6 +1366,42 @@ export function ExerciseSolver() {
     return parts;
   }, [solution]);
 
+  // Clamp slide index if slide count changes
+  useEffect(() => {
+    if (currentSlide >= presentationSlides.length && presentationSlides.length > 0) {
+      setCurrentSlide(0);
+    }
+  }, [presentationSlides.length, currentSlide]);
+
+  // Scroll slide viewport to top on slide switch
+  useEffect(() => {
+    if (isPresentationMode && presentationScrollRef.current) {
+      presentationScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [isPresentationMode, currentSlide]);
+
+  // Keyboard navigation for Presentation Mode
+  useEffect(() => {
+    if (!isPresentationMode || presentationSlides.length === 0) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPresentationMode(false);
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1));
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        setCurrentSlide(prev => Math.max(0, prev - 1));
+      } else if (e.key === '+' || e.key === '=') {
+        setPresentationFontScale(prev => Math.min(150, prev + 10));
+      } else if (e.key === '-') {
+        setPresentationFontScale(prev => Math.max(80, prev - 10));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPresentationMode, presentationSlides.length]);
+
   return (
     <div className="max-w-7xl mx-auto space-y-6 p-4 lg:p-8">
       {/* Quick Launch Panel */}
@@ -1696,13 +1869,23 @@ export function ExerciseSolver() {
                       {isAnalyzingMistakes ? <Loader2 className="w-4 h-4 animate-spin text-amber-700" /> : <Compass className="w-4 h-4 text-amber-700" />}
                       <span>{isAnalyzingMistakes ? 'Đang phân tích lỗi & tạo gợi ý...' : 'Gợi ý từng bước & Lỗi sai HS'}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomSimilarModal(true)}
+                      disabled={isUploading || isAnalyzingMistakes || isGeneratingCustomSimilar}
+                      className="px-4 py-2.5 bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-700 hover:to-purple-700 disabled:opacity-60 text-white font-semibold rounded-lg flex items-center gap-2 transition-all shadow-sm text-sm cursor-pointer active:scale-95"
+                      title="Tạo bộ bài tập tương tự với số lượng tùy ý (1–30 bài) trực tiếp từ bài tập đã tải lên"
+                    >
+                      {isGeneratingCustomSimilar ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
+                      <span>{isGeneratingCustomSimilar ? `Đang tạo ${parsedCustomSimilarCount} bài tương tự...` : 'Tạo nhiều bài tương tự'}</span>
+                    </button>
                     <button 
                       type="button"
                       className={`px-6 py-2.5 text-white font-semibold rounded-lg flex items-center gap-2 transition-colors shadow-sm text-sm ${
                         solveLanguage === 'en' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
                       }`}
                       onClick={handleSolve}
-                      disabled={isUploading || isAnalyzingMistakes}
+                      disabled={isUploading || isAnalyzingMistakes || isGeneratingCustomSimilar}
                     >
                       {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                       {isUploading
@@ -1748,6 +1931,18 @@ export function ExerciseSolver() {
                   <p className="font-bold">AI đang phân tích bẫy sai lầm phổ biến & thiết kế lộ trình gợi ý từng bước...</p>
                   <p className="text-xs text-amber-800 mt-0.5">
                     Đang xác định các lỗi biến đổi thường gặp và xây dựng câu hỏi gợi mở "Bước tiếp theo" mà không làm lộ đáp số cuối cùng.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {isGeneratingCustomSimilar && (
+              <div className="p-4 bg-purple-50 border border-purple-200 rounded-xl flex items-center gap-3 text-sm text-purple-950 shadow-2xs">
+                <Loader2 className="w-5 h-5 animate-spin text-purple-600 shrink-0" />
+                <div>
+                  <p className="font-bold">AI đang biên soạn bộ {parsedCustomSimilarCount} bài tập tương tự...</p>
+                  <p className="text-xs text-purple-800 mt-0.5">
+                    Đang thay đổi số liệu/ngữ cảnh độc lập cho từng bài (từ Bài 1 đến Bài {parsedCustomSimilarCount}) và kiểm tra độ chính xác toán học.
                   </p>
                 </div>
               </div>
@@ -1981,6 +2176,8 @@ export function ExerciseSolver() {
                     setMistakeAnalysisError(null);
                     setRevealedHintCount(1);
                     setStudentAttemptText('');
+                    setCustomSimilarMeta(null);
+                    setOriginalSolutionBackup(null);
                   }}
                   className="px-3 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
@@ -2186,11 +2383,22 @@ export function ExerciseSolver() {
 
                 <button 
                   onClick={handleGenerateSimilar}
-                  disabled={isGeneratingSimilar}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors shadow-xs text-xs font-semibold"
+                  disabled={isGeneratingSimilar || isGeneratingCustomSimilar}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-60 transition-colors shadow-xs text-xs font-semibold cursor-pointer"
                 >
                   {isGeneratingSimilar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
                   Tạo bài tương tự
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCustomSimilarModal(true)}
+                  disabled={isGeneratingSimilar || isGeneratingCustomSimilar}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-700 hover:to-purple-700 disabled:opacity-60 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"
+                  title="Tùy chọn số lượng bài tập tương tự tùy ý (1–30 bài), mức độ khó và tùy chọn lời giải chi tiết"
+                >
+                  {isGeneratingCustomSimilar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5" />}
+                  <span>{isGeneratingCustomSimilar ? `Đang tạo ${parsedCustomSimilarCount} bài...` : 'Tạo nhiều bài tương tự'}</span>
                 </button>
 
                 <div className="flex gap-1.5">
@@ -2227,6 +2435,55 @@ export function ExerciseSolver() {
                 </button>
               </div>
             </div>
+
+            {/* Custom Similar Batch Status / Loading Banner */}
+            {isGeneratingCustomSimilar && (
+              <div className="p-4 bg-purple-50 border border-purple-200 rounded-xl flex items-center gap-3 text-sm text-purple-950 shadow-2xs">
+                <Loader2 className="w-5 h-5 animate-spin text-purple-600 shrink-0" />
+                <div>
+                  <p className="font-bold">AI đang biên soạn bộ {parsedCustomSimilarCount} bài tập tương tự...</p>
+                  <p className="text-xs text-purple-800 mt-0.5">
+                    Đang tạo đủ {parsedCustomSimilarCount} bài tập với số liệu/ngữ cảnh khác nhau kèm {customSimilarWithSolution ? 'lời giải chi tiết từng bài' : 'đáp án và hướng dẫn ngắn'}.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {customSimilarMeta && !isGeneratingCustomSimilar && (
+              <div className="p-3 bg-fuchsia-50/90 border border-fuchsia-300 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-fuchsia-950 shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <Layers className="w-4 h-4 text-fuchsia-600 shrink-0" />
+                  <span>
+                    Đang hiển thị bộ <b>{customSimilarMeta.count} bài tập tương tự</b> (
+                    {customSimilarMeta.difficulty === 'progressive'
+                      ? 'Độ khó tăng dần'
+                      : customSimilarMeta.difficulty === 'harder'
+                      ? 'Nâng cao hơn bài gốc'
+                      : 'Tương đương bài gốc'}
+                    {' • '}
+                    {customSimilarMeta.withSolution ? 'Kèm lời giải chi tiết' : 'Kèm đáp án & hướng dẫn ngắn'}).
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomSimilarModal(true)}
+                    className="px-2.5 py-1.5 bg-white border border-fuchsia-300 text-fuchsia-800 hover:bg-fuchsia-100 rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-fuchsia-600" /> Tạo số lượng khác
+                  </button>
+                  {originalSolutionBackup && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreOriginalSolution}
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Quay lại bài giải gốc
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Informational banner when image is attached */}
             {croppedImage && (
@@ -3008,56 +3265,596 @@ export function ExerciseSolver() {
         onClose={() => setIsCropperOpen(false)}
       />
 
+      {/* Custom-Quantity Similar Exercises Modal */}
+      {showCustomSimilarModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !isGeneratingCustomSimilar && setShowCustomSimilarModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 bg-gradient-to-r from-fuchsia-600 to-purple-600 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-white/15 rounded-xl">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base leading-tight">Tạo bộ bài tập tương tự tùy chọn</h3>
+                  <p className="text-xs text-fuchsia-100 mt-0.5">
+                    Chọn số lượng bài bất kỳ (1–30 bài), mức độ khó và hình thức lời giải
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomSimilarModal(false)}
+                className="p-1.5 hover:bg-white/20 rounded-lg transition-colors cursor-pointer"
+                title="Đóng"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 space-y-5">
+              {/* Quantity selector */}
+              <div className="space-y-2.5">
+                <label className="block text-sm font-bold text-slate-800">
+                  1. Số lượng bài tập tương tự muốn tạo
+                </label>
+
+                {/* Quick presets */}
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {[2, 3, 5, 8, 10, 15].map((preset) => {
+                    const isActive = parsedCustomSimilarCount === preset && customSimilarCountInput.trim() !== '';
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setCustomSimilarCountInput(String(preset))}
+                        className={`py-2 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-purple-50 hover:border-purple-300'
+                        }`}
+                      >
+                        {preset} bài
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Arbitrary number input with - / + steppers */}
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-xs font-semibold text-slate-600 shrink-0">Hoặc nhập số tùy ý:</span>
+                  <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                    <button
+                      type="button"
+                      onClick={() => setCustomSimilarCountInput(String(Math.max(1, parsedCustomSimilarCount - 1)))}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm cursor-pointer"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={customSimilarCountInput}
+                      onChange={(e) => setCustomSimilarCountInput(e.target.value)}
+                      onBlur={() => setCustomSimilarCountInput(String(parsedCustomSimilarCount))}
+                      className="w-16 text-center py-1.5 text-sm font-bold text-slate-900 focus:outline-none"
+                      aria-label="Số lượng bài tập tương tự"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCustomSimilarCountInput(String(Math.min(30, parsedCustomSimilarCount + 1)))}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <span className="text-xs text-slate-500">(từ 1 đến 30 bài)</span>
+                </div>
+              </div>
+
+              {/* Difficulty selector */}
+              <div className="space-y-2">
+                <label className="block text-sm font-bold text-slate-800">
+                  2. Mức độ độ khó của bộ bài tương tự
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  {[
+                    {
+                      id: 'same' as const,
+                      label: 'Tương đương bài gốc (100%)',
+                      desc: 'Giữ nguyên dạng bài, cấu trúc hỏi và độ khó như bài gốc, chỉ đổi số liệu/ngữ cảnh.'
+                    },
+                    {
+                      id: 'progressive' as const,
+                      label: 'Tăng dần độ khó (Cơ bản → Nâng cao)',
+                      desc: 'Bài đầu tương đương bài gốc, các bài sau tăng dần độ sâu tư duy để luyện tập phân hóa.'
+                    },
+                    {
+                      id: 'harder' as const,
+                      label: 'Nâng cao hơn bài gốc',
+                      desc: 'Bổ sung thêm tham số, điều kiện hoặc bước biến đổi nâng cao hơn trong cùng chuyên đề.'
+                    }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCustomSimilarDifficulty(opt.id)}
+                      className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                        customSimilarDifficulty === opt.id
+                          ? 'bg-purple-50 border-purple-500 ring-1 ring-purple-500'
+                          : 'bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-bold ${customSimilarDifficulty === opt.id ? 'text-purple-900' : 'text-slate-800'}`}>
+                          {opt.label}
+                        </span>
+                        {customSimilarDifficulty === opt.id && (
+                          <CheckCircle2 className="w-4 h-4 text-purple-600 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">{opt.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Include detailed solution checkbox */}
+              <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:bg-slate-100/70 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={customSimilarWithSolution}
+                  onChange={(e) => setCustomSimilarWithSolution(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-purple-600 cursor-pointer"
+                />
+                <div className="text-xs">
+                  <span className="font-bold text-slate-800 block">Kèm lời giải chi tiết cho từng bài</span>
+                  <span className="text-slate-600">
+                    Nếu bỏ chọn, AI sẽ xuất toàn bộ đề bài kèm bảng đáp án &amp; hướng dẫn ngắn gọn (phù hợp khi tạo nhiều bài luyện tập).
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowCustomSimilarModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGenerateCustomSimilar()}
+                disabled={isGeneratingCustomSimilar}
+                className="px-5 py-2 rounded-lg bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-700 hover:to-purple-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer active:scale-95"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Tạo ngay {parsedCustomSimilarCount} bài tương tự</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Presentation Mode Modal */}
       {isPresentationMode && presentationSlides.length > 0 && (
-        <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
-          <div className="flex items-center justify-between p-4 bg-slate-800 border-b border-slate-700">
-            <h3 className="font-semibold text-lg flex items-center gap-2"><Presentation className="w-5 h-5 text-blue-400" /> Trình chiếu Bài giải</h3>
-            <button 
-              onClick={() => setIsPresentationMode(false)}
-              className="p-2 hover:bg-slate-700 rounded-lg text-slate-300 transition-colors"
-            >
-              <X className="w-6 h-6" />
-            </button>
-          </div>
-          
-          <div className="flex-1 overflow-auto p-12 md:p-24 flex items-center justify-center">
-            <div className="max-w-5xl w-full mx-auto markdown-body prose prose-invert prose-2xl prose-headings:text-white prose-p:text-slate-200 prose-li:text-slate-200 custom-presentation">
-              <style>{`
-                .custom-presentation { font-size: 1.5rem !important; line-height: 1.8 !important; }
-                .custom-presentation h2 { font-size: 2.5rem !important; color: #60a5fa !important; margin-bottom: 2rem !important; border-bottom: 2px solid #334155; padding-bottom: 1rem; }
-                .custom-presentation h3 { font-size: 2rem !important; color: #a7f3d0 !important; }
-                .custom-presentation mjx-container { font-size: 1.8rem !important; }
-                .custom-presentation mjx-container[display="true"] { margin: 2rem 0 !important; }
-              `}</style>
-              <ErrorBoundary><MathView content={presentationSlides[currentSlide]} /></ErrorBoundary>
+        <div
+          className={`fixed inset-0 z-50 flex flex-col pres-overlay ${
+            presentationTheme === 'light' ? 'pres-theme-light' : 'pres-theme-dark'
+          }`}
+          style={{ ['--pres-scale' as string]: String(presentationFontScale / 100) }}
+        >
+          <style>{`
+            /* Base Presentation Scoped Styles (Immune to global html.dark overrides) */
+            .pres-overlay.pres-theme-light {
+              background-color: #e2e8f0 !important;
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-header,
+            .pres-overlay.pres-theme-light .pres-footer {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+              border-color: #cbd5e1 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-header .bg-slate-100,
+            .pres-overlay.pres-theme-light .pres-footer .bg-slate-100 {
+              background-color: #f1f5f9 !important;
+              color: #0f172a !important;
+              border-color: #cbd5e1 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-header .bg-white {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-header .text-slate-900,
+            .pres-overlay.pres-theme-light .pres-footer .text-slate-900 {
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-header .text-slate-700,
+            .pres-overlay.pres-theme-light .pres-footer .text-slate-700,
+            .pres-overlay.pres-theme-light .pres-header .text-slate-600 {
+              color: #334155 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-card {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+              border-color: #cbd5e1 !important;
+              box-shadow: 0 20px 50px rgba(15, 23, 42, 0.12) !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content .svg-wrapper > div,
+            .pres-overlay.pres-theme-light .pres-slide-content .svg-wrapper > span {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+              border-color: #cbd5e1 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content,
+            .pres-overlay.pres-theme-light .pres-slide-content .math-view-container,
+            .pres-overlay.pres-theme-light .pres-slide-content p,
+            .pres-overlay.pres-theme-light .pres-slide-content div:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay.pres-theme-light .pres-slide-content span:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay.pres-theme-light .pres-slide-content li,
+            .pres-overlay.pres-theme-light .pres-slide-content ul,
+            .pres-overlay.pres-theme-light .pres-slide-content ol,
+            .pres-overlay.pres-theme-light .pres-slide-content .choice-label,
+            .pres-overlay.pres-theme-light .pres-slide-content .choice-text,
+            .pres-overlay.pres-theme-light .pres-slide-content td,
+            .pres-overlay.pres-theme-light .pres-slide-content th {
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content strong,
+            .pres-overlay.pres-theme-light .pres-slide-content b {
+              color: #020617 !important;
+              font-weight: 700 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content h1,
+            .pres-overlay.pres-theme-light .pres-slide-content h2 {
+              color: #1d4ed8 !important;
+              border-bottom: 3px solid #bfdbfe !important;
+              padding-bottom: 0.65rem !important;
+              margin-bottom: 1.4rem !important;
+              font-weight: 800 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content h3,
+            .pres-overlay.pres-theme-light .pres-slide-content h4 {
+              color: #047857 !important;
+              font-weight: 700 !important;
+              margin-top: 1.25rem !important;
+              margin-bottom: 0.75rem !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content blockquote {
+              background-color: #eff6ff !important;
+              border-left: 5px solid #2563eb !important;
+              color: #0f172a !important;
+              padding: 0.9rem 1.25rem !important;
+              border-radius: 0 0.75rem 0.75rem 0 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content table {
+              background-color: #ffffff !important;
+              border-color: #94a3b8 !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content th {
+              background-color: #eff6ff !important;
+              border-color: #94a3b8 !important;
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content td {
+              background-color: #ffffff !important;
+              border-color: #94a3b8 !important;
+              color: #0f172a !important;
+            }
+            .pres-overlay.pres-theme-light .pres-slide-content mjx-container,
+            .pres-overlay.pres-theme-light .pres-slide-content mjx-container svg,
+            .pres-overlay.pres-theme-light .pres-slide-content mjx-container * {
+              color: #0f172a !important;
+            }
+
+            /* High-Contrast Dark Chalkboard Theme (Pure bright white text & formulas) */
+            .pres-overlay.pres-theme-dark {
+              background-color: #020617 !important;
+              color: #ffffff !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-header,
+            .pres-overlay.pres-theme-dark .pres-footer {
+              background-color: #0f172a !important;
+              color: #ffffff !important;
+              border-color: #334155 !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-card {
+              background-color: #0f172a !important;
+              color: #ffffff !important;
+              border-color: #334155 !important;
+              box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55) !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content,
+            .pres-overlay.pres-theme-dark .pres-slide-content .math-view-container,
+            .pres-overlay.pres-theme-dark .pres-slide-content p,
+            .pres-overlay.pres-theme-dark .pres-slide-content div:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay.pres-theme-dark .pres-slide-content span:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay.pres-theme-dark .pres-slide-content li,
+            .pres-overlay.pres-theme-dark .pres-slide-content ul,
+            .pres-overlay.pres-theme-dark .pres-slide-content ol,
+            .pres-overlay.pres-theme-dark .pres-slide-content .choice-label,
+            .pres-overlay.pres-theme-dark .pres-slide-content .choice-text {
+              color: #f8fafc !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content strong,
+            .pres-overlay.pres-theme-dark .pres-slide-content b {
+              color: #ffffff !important;
+              font-weight: 700 !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content h1,
+            .pres-overlay.pres-theme-dark .pres-slide-content h2 {
+              color: #7dd3fc !important;
+              border-bottom: 3px solid #334155 !important;
+              padding-bottom: 0.65rem !important;
+              margin-bottom: 1.4rem !important;
+              font-weight: 800 !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content h3,
+            .pres-overlay.pres-theme-dark .pres-slide-content h4 {
+              color: #6ee7b7 !important;
+              font-weight: 700 !important;
+              margin-top: 1.25rem !important;
+              margin-bottom: 0.75rem !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content blockquote {
+              background-color: #1e293b !important;
+              border-left: 5px solid #38bdf8 !important;
+              color: #f8fafc !important;
+              padding: 0.9rem 1.25rem !important;
+              border-radius: 0 0.75rem 0.75rem 0 !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content table {
+              background-color: #0f172a !important;
+              border-color: #64748b !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content th {
+              background-color: #1e293b !important;
+              border-color: #64748b !important;
+              color: #ffffff !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content td {
+              background-color: #0f172a !important;
+              border-color: #64748b !important;
+              color: #f8fafc !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container,
+            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container svg,
+            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container * {
+              color: #ffffff !important;
+            }
+            /* Keep SVG diagrams, BBT, and images crisp on white paper even in Dark Chalkboard mode */
+            .pres-overlay.pres-theme-dark .pres-slide-content .svg-wrapper > div,
+            .pres-overlay.pres-theme-dark .pres-slide-content .svg-wrapper > span {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+              border-color: #94a3b8 !important;
+              padding: 0.85rem !important;
+              border-radius: 0.85rem !important;
+            }
+            .pres-overlay.pres-theme-dark .pres-slide-content img {
+              background-color: #ffffff !important;
+              padding: 0.35rem !important;
+              border-radius: 0.75rem !important;
+            }
+
+            /* Dynamic Classroom Typography Scaling */
+            .pres-slide-content {
+              font-size: calc(1.38rem * var(--pres-scale, 1)) !important;
+              line-height: 1.85 !important;
+              letter-spacing: 0.005em;
+            }
+            .pres-slide-content .math-view-container {
+              font-size: inherit !important;
+              line-height: inherit !important;
+            }
+            .pres-slide-content h1,
+            .pres-slide-content h2 {
+              font-size: calc(2.15rem * var(--pres-scale, 1)) !important;
+              line-height: 1.3 !important;
+            }
+            .pres-slide-content h3,
+            .pres-slide-content h4 {
+              font-size: calc(1.68rem * var(--pres-scale, 1)) !important;
+              line-height: 1.4 !important;
+            }
+            .pres-slide-content table {
+              font-size: calc(1.15rem * var(--pres-scale, 1)) !important;
+            }
+            .pres-slide-content mjx-container {
+              font-size: calc(1.48rem * var(--pres-scale, 1)) !important;
+            }
+            .pres-slide-content mjx-container[display="true"] {
+              margin: 1.35rem 0 !important;
+            }
+          `}</style>
+
+          {/* Top Classroom Toolbar */}
+          <div className="pres-header flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6 border-b shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className={`p-2 rounded-lg ${presentationTheme === 'light' ? 'bg-blue-50 text-blue-700' : 'bg-blue-950/80 text-sky-300'}`}>
+                <Presentation className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className={`font-bold text-base md:text-lg leading-tight ${presentationTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                  Trình chiếu Bài giải
+                </h3>
+                <p className={`text-xs font-medium ${presentationTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
+                  Trang {currentSlide + 1} / {presentationSlides.length} • Phím ← / → chuyển trang, Esc thoát
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 md:gap-3">
+              {/* Theme Switcher: Bright Whiteboard vs High-Contrast Dark Board */}
+              <div className={`inline-flex items-center p-1 rounded-lg border ${
+                presentationTheme === 'light'
+                  ? 'bg-slate-100 border-slate-300'
+                  : 'bg-slate-800 border-slate-600'
+              }`}>
+                <button
+                  type="button"
+                  onClick={() => setPresentationTheme('light')}
+                  className={`px-3 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    presentationTheme === 'light'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-200 hover:bg-slate-700'
+                  }`}
+                  title="Bảng trắng chữ đen đậm — rõ nhất khi chiếu máy chiếu trên lớp"
+                >
+                  <Sun className="w-4 h-4" /> Bảng trắng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresentationTheme('dark')}
+                  className={`px-3 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    presentationTheme === 'dark'
+                      ? 'bg-sky-500 text-slate-950 shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-200'
+                  }`}
+                  title="Bảng đen chữ trắng sáng tương phản cao"
+                >
+                  <Moon className="w-4 h-4" /> Bảng đen
+                </button>
+              </div>
+
+              {/* Font Size Zoom Controls */}
+              <div className={`inline-flex items-center rounded-lg border overflow-hidden ${
+                presentationTheme === 'light'
+                  ? 'bg-slate-100 border-slate-300 text-slate-900'
+                  : 'bg-slate-800 border-slate-600 text-white'
+              }`}>
+                <button
+                  type="button"
+                  onClick={() => setPresentationFontScale(prev => Math.max(80, prev - 10))}
+                  disabled={presentationFontScale <= 80}
+                  className={`px-2.5 py-1.5 text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors ${
+                    presentationTheme === 'light' ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
+                  }`}
+                  title="Thu nhỏ cỡ chữ (-)"
+                >
+                  <ZoomOut className="w-4 h-4" /> A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresentationFontScale(100)}
+                  className={`px-2.5 py-1.5 text-xs md:text-sm font-bold border-x cursor-pointer ${
+                    presentationTheme === 'light'
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-slate-600 bg-slate-900 text-white'
+                  }`}
+                  title="Đặt lại cỡ chữ mặc định (100%)"
+                >
+                  {presentationFontScale}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresentationFontScale(prev => Math.min(150, prev + 10))}
+                  disabled={presentationFontScale >= 150}
+                  className={`px-2.5 py-1.5 text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors ${
+                    presentationTheme === 'light' ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
+                  }`}
+                  title="Phóng to cỡ chữ (+)"
+                >
+                  <ZoomIn className="w-4 h-4" /> A+
+                </button>
+              </div>
+
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={() => setIsPresentationMode(false)}
+                className={`px-3 py-1.5 rounded-lg font-bold text-sm flex items-center gap-1.5 transition-colors cursor-pointer border ${
+                  presentationTheme === 'light'
+                    ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                    : 'bg-red-950/70 hover:bg-red-900 text-red-200 border-red-800'
+                }`}
+                title="Đóng trình chiếu (Esc)"
+              >
+                <X className="w-5 h-5" /> Đóng
+              </button>
             </div>
           </div>
-          
-          <div className="bg-slate-800 p-6 flex items-center justify-center gap-8 border-t border-slate-700">
-            <button 
+
+          {/* Slide Canvas Viewport (items-start + my-auto prevents clipping tall slides) */}
+          <div
+            ref={presentationScrollRef}
+            className="flex-1 overflow-auto px-4 py-6 md:px-10 md:py-8 flex justify-center items-start"
+          >
+            <div className="pres-card my-auto max-w-6xl w-full rounded-2xl border p-6 sm:p-10 md:p-14">
+              <div className="pres-slide-content markdown-body">
+                <ErrorBoundary>
+                  <MathView
+                    key={`${currentSlide}-${presentationTheme}`}
+                    content={presentationSlides[currentSlide]}
+                  />
+                </ErrorBoundary>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Navigation Bar */}
+          <div className="pres-footer px-4 py-3.5 md:px-8 border-t flex items-center justify-between gap-4">
+            <button
+              type="button"
               onClick={() => setCurrentSlide(prev => Math.max(0, prev - 1))}
               disabled={currentSlide === 0}
-              className="p-4 rounded-full bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className={`px-4 py-2.5 rounded-xl font-bold text-sm md:text-base flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer border ${
+                presentationTheme === 'light'
+                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300'
+                  : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'
+              }`}
             >
-              <ChevronLeft className="w-8 h-8" />
+              <ChevronLeft className="w-5 h-5" /> Trang trước
             </button>
-            <div className="flex gap-2">
-              {presentationSlides.map((_, idx) => (
-                <button 
-                  key={idx}
-                  onClick={() => setCurrentSlide(idx)}
-                  className={`w-3 h-3 rounded-full transition-colors ${idx === currentSlide ? 'bg-blue-400' : 'bg-slate-600 hover:bg-slate-500'}`}
-                  title={`Go to slide ${idx + 1}`}
-                />
-              ))}
+
+            <div className="flex flex-col items-center gap-1.5">
+              <span className={`text-xs md:text-sm font-bold ${presentationTheme === 'light' ? 'text-slate-700' : 'text-slate-200'}`}>
+                Trang {currentSlide + 1} / {presentationSlides.length}
+              </span>
+              <div className="flex flex-wrap justify-center gap-2 max-w-md">
+                {presentationSlides.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setCurrentSlide(idx)}
+                    className={`h-3 rounded-full transition-all cursor-pointer ${
+                      idx === currentSlide
+                        ? presentationTheme === 'light'
+                          ? 'w-7 bg-blue-600'
+                          : 'w-7 bg-sky-400'
+                        : presentationTheme === 'light'
+                          ? 'w-3 bg-slate-300 hover:bg-slate-400'
+                          : 'w-3 bg-slate-600 hover:bg-slate-400'
+                    }`}
+                    title={`Chuyển tới trang ${idx + 1}`}
+                  />
+                ))}
+              </div>
             </div>
-            <button 
+
+            <button
+              type="button"
               onClick={() => setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1))}
               disabled={currentSlide === presentationSlides.length - 1}
-              className="p-4 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className={`px-4 py-2.5 rounded-xl font-bold text-sm md:text-base flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer ${
+                presentationTheme === 'light'
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                  : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-xs'
+              }`}
             >
-              <ChevronRight className="w-8 h-8" />
+              Trang sau <ChevronRight className="w-5 h-5" />
             </button>
           </div>
         </div>
