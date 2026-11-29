@@ -1,0 +1,582 @@
+/**
+ * Pure helper utilities for Feature 5b (Isomorphic Exam Generator):
+ * 1. Difficulty mode normalization & strict anti-downgrade prompt builder (>= 100% original rigor)
+ * 2. Publication-grade SVG drawing rules & automated SVG completeness auditor
+ * 3. Question-level SVG extraction, missing-figure detection, and safe splicing
+ */
+
+export type IsomorphicDifficultyMode =
+  | "same_as_original"
+  | "harder"
+  | "olympiad_hsg";
+
+export interface IsomorphicDifficultyOption {
+  id: IsomorphicDifficultyMode;
+  label: string;
+  badge: string;
+  shortDesc: string;
+  guaranteeTag: string;
+}
+
+export const ISOMORPHIC_DIFFICULTY_OPTIONS: IsomorphicDifficultyOption[] = [
+  {
+    id: "same_as_original",
+    label: "Giữ nguyên 100% mức độ như đề gốc",
+    badge: "Mặc định • Chuẩn 100%",
+    shortDesc:
+      "Bảo toàn tuyệt đối 100% độ khó, dạng câu hỏi, số bước biến đổi và độ sâu tư duy của từng câu trong đề gốc (phù hợp cả đề thường lẫn đề HSG).",
+    guaranteeTag: "≥ 100% độ khó gốc"
+  },
+  {
+    id: "harder",
+    label: "Nâng cao hơn đề gốc",
+    badge: "+1 bậc tư duy",
+    shortDesc:
+      "Giữ nguyên 100% dạng câu hỏi và cấu trúc đề gốc, tăng độ sâu lập luận, thêm lớp biến đổi ẩn/tham số hoặc bẫy tư duy sắc bén hơn.",
+    guaranteeTag: "Khó hơn đề gốc"
+  },
+  {
+    id: "olympiad_hsg",
+    label: "Nâng cao chuẩn HSG Cấp Tỉnh / QG",
+    badge: "Chuyên sâu HSG",
+    shortDesc:
+      "Giữ nguyên dạng bài & cấu trúc đề gốc, đẩy sâu kỹ thuật giải thi Học sinh giỏi (bổ đề nâng cao, bất đẳng thức, hàm đặc trưng, hình học phụ chặt chẽ).",
+    guaranteeTag: "Đẳng cấp HSG"
+  }
+];
+
+/**
+ * Strictly normalizes difficultyMode.
+ * NEVER supports any "easier" downgrade mode; defaults to "same_as_original" when omitted or invalid.
+ */
+export function normalizeIsomorphicDifficultyMode(
+  mode: unknown
+): IsomorphicDifficultyMode {
+  if (mode === "harder" || mode === "olympiad_hsg") {
+    return mode;
+  }
+  return "same_as_original";
+}
+
+export function detectHighRigorExam(params: {
+  presetId?: string;
+  difficultyMode?: IsomorphicDifficultyMode;
+  examTitle?: string;
+  examRigorTier?: string;
+  customNotes?: string;
+  items?: Array<{ cognitive_level?: string; difficulty_tier?: string; min_solution_steps?: number }>;
+}): boolean {
+  const mode = normalizeIsomorphicDifficultyMode(params.difficultyMode);
+  if (params.presetId === "gifted_student" || mode === "olympiad_hsg" || mode === "harder") {
+    return true;
+  }
+  const combinedMeta = `${params.examTitle || ""} ${params.examRigorTier || ""} ${params.customNotes || ""}`;
+  if (
+    /hsg|học\s*sinh\s*giỏi|chọn\s*đội\s*tuyển|olympic|chuyên|cấp\s*tỉnh|cấp\s*thành\s*phố|quốc\s*gia/i.test(
+      combinedMeta
+    )
+  ) {
+    return true;
+  }
+  const items = Array.isArray(params.items) ? params.items : [];
+  if (items.length > 0) {
+    const highCount = items.filter(
+      (it) =>
+        /vận\s*dụng\s*cao|hsg|olympic|chuyên/i.test(
+          `${it.cognitive_level || ""} ${it.difficulty_tier || ""}`
+        ) || Number(it.min_solution_steps || 0) >= 6
+    ).length;
+    if (highCount / items.length >= 0.35) return true;
+  }
+  return false;
+}
+
+/**
+ * Builds the non-negotiable difficulty calibration & anti-downgrade contract
+ * injected into Stage 2 (Exam Generation + Repair + Grading Guide + Matrix).
+ */
+export function buildDifficultyCalibrationDirective(params: {
+  difficultyMode: IsomorphicDifficultyMode;
+  examRigorTier?: string;
+  examTitle?: string;
+  isHsgExam?: boolean;
+}): string {
+  const mode = normalizeIsomorphicDifficultyMode(params.difficultyMode);
+  const rigorLabel =
+    params.examRigorTier?.trim() ||
+    (params.isHsgExam
+      ? "Đề thi Học sinh giỏi / Phân hóa chuyên sâu"
+      : params.examTitle?.trim() || "Đề thi gốc của người dùng");
+
+  const commonAntiDowngradeFloor = `CẤM TUYỆT ĐỐI GIẢM ĐỘ KHÓ (ANTI-DOWNGRADE INVARIANT — ÁP DỤNG CHO MỌI CÂU HỎI):
+- SÀN ĐỘ KHÓ TỐI THIỂU PHẢI >= 100% ĐỀ GỐC. TUYỆT ĐỐI CẤM làm dễ đi bất kỳ câu nào so với đề gốc!
+- CẤM rút gọn giả thiết, CẤM hạ bậc đa thức/phương trình/bất phương trình, CẤM giảm số ẩn/tham số/ràng buộc, CẤM lược bớt ý chứng minh hoặc chuyển câu HSG/Vận dụng cao thành bài tập cơ bản sách giáo khoa 1-2 bước!
+- BẢO TOÀN 100% DẠNG CÂU HỎI: Giữ nguyên tuyệt đối dạng thức từng câu (Trắc nghiệm 4 phương án / Đúng-Sai 4 ý / Trả lời ngắn / Tự luận chứng minh-tìm GTLN, GTNN-biện luận...), đúng chủ đề, đúng cấu trúc các ý nhỏ (a, b, c...) và đúng kỹ thuật giải cốt lõi của đề gốc.`;
+
+  if (mode === "harder") {
+    return `=== CHẾ ĐỘ MỨC ĐỘ: NÂNG CAO HƠN ĐỀ GỐC (+1 BẬC TƯ DUY — KHÔNG ĐỔI DẠNG CÂU HỎI) ===
+- Cấp độ đề gốc tham chiếu: "${rigorLabel}".
+${commonAntiDowngradeFloor}
+- YÊU CẦU NÂNG CAO CỤ THỂ CHO TỪNG CÂU:
+  + Giữ nguyên 100% dạng bài và cấu trúc từng câu/ý như đề gốc, NHƯNG BẮT BUỘC NÂNG ĐỘ KHÓ CAO HƠN ĐỀ GỐC (+1 bậc tư duy).
+  + Tăng chiều sâu biến đổi: bổ sung thêm 1 lớp đổi biến/đánh giá ẩn, tăng tính khéo léo của điều kiện ràng buộc hoặc tham số, tăng độ phân hóa của phương án nhiễu (trắc nghiệm) và tăng số bước lập luận chặt chẽ (>= min_solution_steps + 2 bước đối với câu tự luận/VDC).
+  + Loại bỏ mọi lối giải tắt tầm thường; bài toán mới phải tinh tế, chặt chẽ và có nghiệm/đáp số đẹp, kiểm chứng chính xác 100%.`;
+  }
+
+  if (mode === "olympiad_hsg") {
+    return `=== CHẾ ĐỘ MỨC ĐỘ: NÂNG CAO CHUẨN HSG CẤP TỈNH / QUỐC GIA (KHÔNG ĐỔI DẠNG CÂU HỎI) ===
+- Cấp độ đề gốc tham chiếu: "${rigorLabel}".
+${commonAntiDowngradeFloor}
+- YÊU CẦU CHUẨN HSG CHUYÊN SÂU:
+  + Giữ nguyên 100% dạng câu hỏi, cấu trúc các phần/ý và chuyên đề của đề gốc, đồng thời đẩy toàn bộ câu vận dụng / vận dụng cao / tự luận lên chuẩn đề thi chọn Học sinh giỏi Cấp Tỉnh / Thành phố / Quốc gia.
+  + BẮT BUỘC sử dụng kỹ thuật tư duy sâu tương xứng đẳng cấp HSG: hàm đặc trưng ẩn, đánh giá bất đẳng thức nhiều bước (AM-GM chọn điểm rơi, Cauchy-Schwarz/Holder, tiếp tuyến, đổi biến lượng giác/đại số), phương trình hàm/dãy số truy hồi sâu, số học đồng dư/LTE/cấp số nguyên, tổ hợp bất biến/Dirichlet/đếm song ánh, hình học cần kẻ đường phụ/tứ giác nội tiếp/điểm cố định/hàng điểm điều hòa hoặc hình học không gian tối ưu đa bước.
+  + MỌI bài tự luận HSG phải đủ chiều sâu (tối thiểu >= max(6, min_solution_steps + 2) bước biến đổi logic), đề bài phát biểu chuẩn mực học thuật, nghiệm/kết quả kiểm chứng chính xác 100%.`;
+  }
+
+  return `=== CHẾ ĐỘ MỨC ĐỘ: GIỮ NGUYÊN 100% MỨC ĐỘ & DẠNG CÂU HỎI NHƯ ĐỀ GỐC (MẶC ĐỊNH) ===
+- Cấp độ đề gốc tham chiếu: "${rigorLabel}".
+${commonAntiDowngradeFloor}
+- YÊU CẦU TƯƠNG ĐƯƠNG 100% (STRICT ISOMORPHIC RIGOR):
+  + TỪNG CÂU HỎI trong đề mới PHẢI đạt ĐÚNG 100% mức độ khó, bậc biểu thức, độ phức tạp tham số, độ dài số bước giải (>= min_solution_steps của câu gốc), độ tinh tế bẫy tư duy và tầm cỡ học thuật của câu tương ứng trong đề gốc.
+  + Đặc biệt nếu đề gốc là ĐỀ THI HỌC SINH GIỎI (HSG cấp Huyện/Tỉnh/Thành phố/Quốc gia) hoặc có các câu Vận dụng cao chuyên sâu: MỌI câu tương ứng trong đề mới PHẢI đạt đúng đẳng cấp HSG tương đương đề gốc (giữ nguyên số tầng biến đổi, độ khó của bổ đề/đường phụ/bất đẳng thức/chứng minh), TUYỆT ĐỐI KHÔNG tự ý "làm mềm" hay đơn giản hóa thành bài tập luyện tập phổ thông!`;
+}
+
+/**
+ * Comprehensive publication-grade SVG specification injected into Stage 2A & SVG repair calls.
+ */
+export const COMPLETE_SVG_DRAWING_RULES = `QUY CHUẨN VẼ HÌNH MINH HỌA <svg> ĐẦY ĐỦ 100% CHI TIẾT (BẮT BUỘC TUÂN THỦ):
+1. KHUNG HÌNH & LỀ AN TOÀN:
+   - Dùng \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">\` (hoặc \`viewBox="0 0 420 280"\` với đồ thị/hình phẳng rộng).
+   - Luôn có nền trắng \`<rect width="100%" height="100%" fill="#ffffff"/>\` ở đầu SVG và giữ lề an toàn ít nhất $28\\text{px}$ ở cả 4 phía để KHÔNG BAO GIỜ bị cắt mất chữ, nhãn đỉnh hay mũi tên trục.
+2. VẼ ĐẦY ĐỦ 100% MỌI ĐỐI TƯỢNG CÓ TRONG ĐỀ BÀI (TUYỆT ĐỐI KHÔNG VẼ THIẾU HAY VẼ SƠ SÀI):
+   - **Hình học phẳng (Tam giác, Tứ giác, Đường tròn, Tiếp tuyến, Đường phụ)**:
+     + Vẽ ĐẦY ĐỦ tất cả đường tròn (\`<circle fill="none" stroke="#0f172a" stroke-width="1.8"/>\`), tất cả cạnh đa giác, đường chéo, đường cao, trung tuyến, phân giác, tiếp tuyến, cát tuyến và giao điểm được nhắc tới trong đề bài mới.
+     + MỌI điểm/đỉnh/tâm đường tròn PHẢI có chấm tròn đặc \`<circle cx="..." cy="..." r="3" fill="#0f172a"/>\` và nhãn chữ \`<text>\` đi kèm.
+     + MỌI chân đường vuông góc (đường cao, bán kính vuông góc tiếp tuyến, góc vuông giả thiết) PHẢI có ký hiệu góc vuông bằng \`<polyline>\` nhỏ ($9\\text{px} \\times 9\\text{px}$).
+   - **Hình học không gian 3D (Chóp, Lăng trụ, Hình hộp, Nón, Trụ, Cầu)**:
+     + Phối cảnh chuẩn sách giáo khoa Toán: MỌI cạnh nhìn thấy vẽ nét liền (\`stroke="#0f172a" stroke-width="1.8"\`), MỌI cạnh khuất, đường chéo đáy khuất và đường cao/trục bên trong vẽ **nét đứt** (\`stroke="#334155" stroke-width="1.4" stroke-dasharray="6,4"\`).
+     + Hình nón/trụ/cầu: đáy tròn/vòng xích đạo PHẢI vẽ đầy đủ nửa trước nét liền + nửa sau nét đứt (bằng 2 thẻ \`<path>\` cung elip), kèm trục tâm nét đứt, bán kính $R$, đường cao $h$ và ký hiệu góc vuông tại tâm đáy.
+     + ĐẦY ĐỦ 100% nhãn tất cả các đỉnh ($S, A, B, C, D, A', B', C', D', O, H, M, N...$) và kích thước nếu đề bài có ghi trên hình.
+   - **Đồ thị hàm số & Hệ trục tọa độ $Oxy$**:
+     + Vẽ đầy đủ 2 trục $Ox$, $Oy$ màu \`#0f172a\` có đầu mũi tên (bằng \`<polygon>\`), gốc $O$, nhãn \`x\`, \`y\`.
+     + Vẽ đầy đủ các đường tiệm cận (đứng/ngang/xiên) bằng **nét đứt**, đường gióng tọa độ nét đứt từ điểm cực trị/giao điểm xuống trục, chấm tròn tại các điểm đặc biệt và đầy đủ số vạch chia tọa độ khớp 100% với hàm số đề mới.
+     + Đường cong đồ thị vẽ mượt bằng \`<path d="M ... C ..." fill="none" stroke="#1d4ed8" stroke-width="2.2"/>\` đi chính xác qua cực trị và giao trục.
+   - **Hình mô hình thực tế / Tối ưu hóa / Diện tích miền phẳng**:
+     + Vẽ đầy đủ đường biên, tô màu nhạt bán trong suốt (\`fill="#bfdbfe" fill-opacity="0.45"\`) cho miền cần tính diện tích/thể tích, kèm đường kích thước có mũi tên và ghi đầy đủ số đo mới khớp 100% với đề bài mới.
+3. QUY TẮC NHÃN CHỮ \`<text>\` TRONG SVG:
+   - Dùng \`font-family="Times New Roman, serif" font-size="14" font-weight="bold" fill="#0f172a"\` (in nghiêng \`font-style="italic"\` cho tên điểm/biến).
+   - Đặt tọa độ \`x, y\` của \`<text>\` lệch ra phía ngoài cạnh/đường tròn $10$–$16\\text{px}$ để TUYỆT ĐỐI KHÔNG chồng lên nét vẽ.
+   - TUYỆT ĐỐI KHÔNG dùng dấu \`$\` hay lệnh LaTeX (như \`\\frac\`, \`\\sqrt\`) bên trong thẻ \`<text>\` của SVG — dùng ký tự Unicode chuẩn (\`A'\`, \`O\`, \`x\`, \`y\`, \`α\`, \`π\`, \`√2\`, \`90°\`, \`cm\`, \`m\`).
+   - CẤM TUYỆT ĐỐI hình placeholder, hình chỉ có 2-3 đoạn thẳng sơ sài hoặc thiếu tên đỉnh/điểm.`;
+
+export interface SvgAuditIssue {
+  svgIndex: number;
+  startIndex: number;
+  endIndex: number;
+  svgCode: string;
+  reasons: string[];
+  questionContext: string;
+}
+
+/**
+ * Extracts explicit uppercase geometric point labels mentioned in a Vietnamese math question
+ * (e.g. "S.ABCD", "tam giác ABC", "hình lập phương ABCD.A'B'C'D'", "đường tròn (O)", "điểm M, N, H").
+ */
+export function extractExpectedGeometricLabels(questionText: string): string[] {
+  if (!questionText) return [];
+  const text = questionText
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/\b(?:PHẦN|CÂU|BÀI|THPT|THCS|HSG|OMML|SVG|ABCD\s*PHƯƠNG\s*ÁN)\b/gi, " ");
+  const labels = new Set<string>();
+
+  // 3D pyramid / prism notations: S.ABCD, S.ABC, ABCD.A'B'C'D', ABC.A'B'C'
+  const solidMatches = text.matchAll(
+    /\b([A-Z])\.([A-Z]{3,5})\b|\b([A-Z]{3,4})\.([A-Z]'[A-Z]'[A-Z]'(?:[A-Z]')?)\b/g
+  );
+  for (const m of solidMatches) {
+    if (m[1] && m[2]) {
+      labels.add(m[1]);
+      for (const ch of m[2]) labels.add(ch);
+    }
+    if (m[3] && m[4]) {
+      for (const ch of m[3]) labels.add(ch);
+      const primes = m[4].match(/[A-Z]'/g) || [];
+      primes.forEach((p) => labels.add(p));
+    }
+  }
+
+  // Named polygons: tam giác ABC, tứ giác ABCD, hình vuông ABCD, hình chữ nhật ABCD, hình thoi ABCD, hình bình hành ABCD, hình thang ABCD
+  const polyMatches = text.matchAll(
+    /(?:tam\s+giác|tứ\s+giác|hình\s+(?:vuông|chữ\s+nhật|thoi|bình\s+hành|thang|chóp|lăng\s+trụ|hộp|lập\s+phương))\s+(?:đều\s+|cân\s+|vuông\s+|đứng\s+|tứ\s+giác\s+đều\s+)?\$?([A-Z]{3,4})(?:\.[A-Z']{3,8})?\$?/gi
+  );
+  for (const m of polyMatches) {
+    if (m[1]) {
+      for (const ch of m[1]) labels.add(ch);
+    }
+  }
+
+  // Circles (O), (I)
+  const circleMatches = text.matchAll(/đường\s+tròn\s+\$?\(([OI])(?:;[^)]+)?\)\$?/gi);
+  for (const m of circleMatches) {
+    if (m[1]) labels.add(m[1].toUpperCase());
+  }
+
+  // Coordinate system Oxy / Oxyz
+  if (/\bOxy\b/i.test(text) || /đồ\s+thị\s+hàm\s+số/i.test(text)) {
+    labels.add("O");
+    labels.add("x");
+    labels.add("y");
+  }
+
+  return Array.from(labels).slice(0, 12);
+}
+
+/**
+ * Evaluates whether a single <svg>...</svg> block is complete and publication-grade.
+ * Returns an array of defect reasons (empty array = valid & complete).
+ */
+export function inspectSvgCompleteness(
+  svgCode: string,
+  questionContext = ""
+): string[] {
+  const reasons: string[] = [];
+  const raw = String(svgCode || "").trim();
+
+  if (!raw || !/^<svg\b/i.test(raw) || !/<\/svg>\s*$/i.test(raw)) {
+    reasons.push("Thiếu thẻ mở <svg> hoặc bị cắt cụt thiếu thẻ đóng </svg>");
+    return reasons;
+  }
+
+  if (!/viewBox\s*=\s*["'][^"']+["']/i.test(raw)) {
+    reasons.push("Thiếu thuộc tính viewBox nên hình dễ bị cắt lệch");
+  }
+
+  // Strip background white rect before counting actual drawing primitives
+  const withoutBgRect = raw.replace(
+    /<rect\b[^>]*width\s*=\s*["'](?:100%|\d+(?:\.\d+)?)["'][^>]*fill\s*=\s*["'](?:#fff|#ffffff|white|none)["'][^>]*\/?>/gi,
+    ""
+  );
+  const primitives =
+    withoutBgRect.match(/<(?:line|path|circle|ellipse|polygon|polyline|rect)\b/gi) || [];
+
+  if (primitives.length < 5) {
+    reasons.push(`Hình vẽ quá sơ sài (chỉ có ${primitives.length} nét/đối tượng hình học, cần >= 5)`);
+  }
+
+  // Extract visible text labels inside <text>...</text>
+  const textLabels: string[] = [];
+  const textRe = /<text\b[^>]*>([\s\S]*?)<\/text>/gi;
+  let tm: RegExpExecArray | null;
+  while ((tm = textRe.exec(raw)) !== null) {
+    const cleaned = tm[1].replace(/<[^>]+>/g, "").trim();
+    if (cleaned) textLabels.push(cleaned);
+  }
+
+  if (textLabels.length < 2) {
+    reasons.push(`Thiếu nhãn chữ trên hình (chỉ có ${textLabels.length} nhãn <text>, cần >= 2)`);
+  }
+
+  const joinedLabels = textLabels.join(" ");
+  if (
+    /hình\s*minh\s*họa|placeholder|todo|chưa\s*vẽ|diagram\s*here/i.test(joinedLabels)
+  ) {
+    reasons.push("Chứa nhãn giữ chỗ (placeholder) thay vì hình vẽ thực tế");
+  }
+
+  if (/\$[^$]+\$|\\(?:frac|sqrt|alpha|beta|pi|vec)\b/.test(joinedLabels)) {
+    reasons.push("Chứa cú pháp LaTeX ($...$ hoặc \\frac) bên trong thẻ <text> của SVG");
+  }
+
+  // Check coverage of expected geometric vertices / axes from the question text
+  const expectedLabels = extractExpectedGeometricLabels(questionContext);
+  if (expectedLabels.length >= 3) {
+    const labelSet = new Set(
+      textLabels.flatMap((t) =>
+        t
+          .replace(/[′’`]/g, "'")
+          .split(/[\s,;:=()]+/)
+          .filter(Boolean)
+      )
+    );
+    const missing = expectedLabels.filter((lbl) => {
+      if (labelSet.has(lbl)) return false;
+      // Also allow label appearing as substring in e.g. "S(0;0)" or "(O)"
+      return !textLabels.some((t) => t.replace(/[′’`]/g, "'").includes(lbl));
+    });
+    // Flag if >= 2 major vertices/labels (or >= 35% of expected vertices) are missing
+    if (missing.length >= 2 && missing.length / expectedLabels.length >= 0.34) {
+      reasons.push(
+        `Thiếu nhãn đỉnh/trục quan trọng so với đề bài: ${missing.join(", ")}`
+      );
+    }
+  }
+
+  // 3D solid check: if question describes a 3D solid (chóp / lăng trụ / hình hộp / lập phương / nón / trụ),
+  // ensure dashed hidden lines exist (stroke-dasharray)
+  if (
+    /(?:hình\s+chóp|lăng\s+trụ|hình\s+hộp|hình\s+lập\s+phương|hình\s+nón|hình\s+trụ|mặt\s+cầu|khối\s+chóp|tứ\s+diện)/i.test(
+      questionContext
+    ) &&
+    !/stroke-dasharray/i.test(raw)
+  ) {
+    reasons.push("Hình không gian 3D thiếu nét đứt (stroke-dasharray) cho các cạnh khuất/đường cao");
+  }
+
+  return reasons;
+}
+
+/**
+ * Splits examMarkdown into question blocks and finds:
+ * 1. Existing <svg> blocks that fail completeness audit
+ * 2. Questions that explicitly require an SVG (either from blueprint or phrases like "như hình vẽ", "hình bên")
+ *    yet have NO <svg> at all.
+ */
+export interface QuestionBlock {
+  index: number;
+  header: string;
+  qNumber: number | null;
+  startIndex: number;
+  endIndex: number;
+  content: string;
+}
+
+export function splitExamIntoQuestionBlocks(examMarkdown: string): QuestionBlock[] {
+  const md = String(examMarkdown || "");
+  const headerRe =
+    /(?:^|\n)[ \t]*(?:<strong>|\*{1,2})?(?:Câu|Bài)\s+(\d+)\b[^\n]*/gi;
+  const starts: Array<{ idx: number; header: string; qNum: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = headerRe.exec(md)) !== null) {
+    const startPos = m[0].startsWith("\n") ? m.index + 1 : m.index;
+    starts.push({
+      idx: startPos,
+      header: m[0].trim(),
+      qNum: Number(m[1]) || 0
+    });
+  }
+
+  const blocks: QuestionBlock[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const cur = starts[i];
+    const nextIdx = i + 1 < starts.length ? starts[i + 1].idx : md.length;
+    blocks.push({
+      index: i,
+      header: cur.header,
+      qNumber: cur.qNum || null,
+      startIndex: cur.idx,
+      endIndex: nextIdx,
+      content: md.slice(cur.idx, nextIdx)
+    });
+  }
+  return blocks;
+}
+
+export interface SvgRepairTask {
+  kind: "replace_existing" | "insert_missing";
+  blockIndex: number;
+  questionHeader: string;
+  questionText: string;
+  existingSvg?: string;
+  visualDescription?: string;
+  visualElements?: string[];
+  reasons: string[];
+}
+
+const QUESTION_REFERS_TO_FIGURE_RE =
+  /(?:như\s+hình\s+vẽ|hình\s+vẽ\s+(?:bên|dưới|sau)|hình\s+bên|đồ\s+thị\s+(?:hàm\s+số\s+)?(?:như\s+hình|bên\s+dưới|sau\s+đây)|mô\s+hình\s+như\s+hình|xem\s+hình\s+vẽ|hình\s+minh\s+họa\s+(?:bên|dưới|sau))/i;
+
+/**
+ * Audits all SVGs and SVG-requiring questions in examMarkdown and produces targeted repair tasks.
+ */
+export function auditExamMarkdownSvgs(
+  examMarkdown: string,
+  blueprintItems: Array<{
+    id?: string;
+    topic?: string;
+    requires_svg?: boolean;
+    visual_description?: string;
+    visual_elements?: string[];
+  }> = []
+): SvgRepairTask[] {
+  const tasks: SvgRepairTask[] = [];
+  const blocks = splitExamIntoQuestionBlocks(examMarkdown);
+  if (blocks.length === 0) return tasks;
+
+  // Map blueprint items that require SVG by numeric question number or order
+  const svgBlueprintItems = blueprintItems.filter(
+    (it) =>
+      Boolean(it?.requires_svg) ||
+      Boolean(
+        it?.visual_description &&
+          /hình|đồ\s+thị|đường\s+tròn|tam\s+giác|tứ\s+giác|chóp|lăng\s+trụ|nón|trụ|cầu|parabol|hệ\s+trục/i.test(
+            it.visual_description
+          ) &&
+          !/bảng\s+(?:tần\s+số|số\s+liệu|biến\s+thiên|giá\s+trị|phân\s+bố)/i.test(
+            it.visual_description
+          )
+      )
+  );
+
+  const findMatchingBlueprintItem = (block: QuestionBlock) => {
+    if (svgBlueprintItems.length === 0) return undefined;
+    const qNum = block.qNumber;
+    // Match by question number inside blueprint item id (e.g., "Câu 5", "Bài 4", "Phần I - Câu 8")
+    if (qNum !== null) {
+      const byNum = svgBlueprintItems.find((it) => {
+        const idNumMatch = String(it.id || "").match(/(?:Câu|Bài)\s*(\d+)\b/i);
+        return idNumMatch && Number(idNumMatch[1]) === qNum;
+      });
+      if (byNum) return byNum;
+    }
+    return undefined;
+  };
+
+  for (const block of blocks) {
+    const svgMatches = block.content.match(/<svg\b[\s\S]*?<\/svg>/gi) || [];
+    const matchedBp = findMatchingBlueprintItem(block);
+    const refersToFigure = QUESTION_REFERS_TO_FIGURE_RE.test(block.content);
+
+    // Check unclosed <svg> tag inside this block
+    const hasOpenSvg = /<svg\b/i.test(block.content);
+    if (hasOpenSvg && svgMatches.length === 0) {
+      tasks.push({
+        kind: "replace_existing",
+        blockIndex: block.index,
+        questionHeader: block.header,
+        questionText: block.content,
+        existingSvg: block.content.slice(block.content.search(/<svg\b/i)),
+        visualDescription: matchedBp?.visual_description,
+        visualElements: matchedBp?.visual_elements,
+        reasons: ["Thẻ <svg> bị cắt cụt (thiếu thẻ đóng </svg>)"]
+      });
+      continue;
+    }
+
+    if (svgMatches.length > 0) {
+      for (const svgCode of svgMatches) {
+        const reasons = inspectSvgCompleteness(svgCode, block.content);
+        if (reasons.length > 0) {
+          tasks.push({
+            kind: "replace_existing",
+            blockIndex: block.index,
+            questionHeader: block.header,
+            questionText: block.content,
+            existingSvg: svgCode,
+            visualDescription: matchedBp?.visual_description,
+            visualElements: matchedBp?.visual_elements,
+            reasons
+          });
+        }
+      }
+    } else if (refersToFigure || matchedBp?.requires_svg) {
+      tasks.push({
+        kind: "insert_missing",
+        blockIndex: block.index,
+        questionHeader: block.header,
+        questionText: block.content,
+        visualDescription: matchedBp?.visual_description,
+        visualElements: matchedBp?.visual_elements,
+        reasons: [
+          matchedBp?.requires_svg
+            ? `Blueprint yêu cầu hình vẽ (${matchedBp.id || block.header}) nhưng đề mới chưa có thẻ <svg>`
+            : "Câu hỏi có nhắc tới hình vẽ/đồ thị nhưng chưa chèn thẻ <svg>"
+        ]
+      });
+    }
+  }
+
+  return tasks;
+}
+
+/**
+ * Extracts and cleans a single <svg>...</svg> from an AI SVG-synthesis response.
+ */
+export function extractCleanSvgBlock(rawAiResponse: string): string | null {
+  if (!rawAiResponse) return null;
+  let s = String(rawAiResponse)
+    .replace(/```(?:svg|xml|html)?\s*/gi, "")
+    .replace(/```/g, "")
+    .trim();
+  const m = s.match(/<svg\b[\s\S]*?<\/svg>/i);
+  if (!m) return null;
+  let svg = m[0].trim();
+  if (!/xmlns\s*=/i.test(svg)) {
+    svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  if (!/viewBox\s*=/i.test(svg)) {
+    svg = svg.replace(/^<svg\b/i, '<svg viewBox="0 0 440 320"');
+  }
+  // Remove stray $ delimiters inside <text>...</text> if any slipped through
+  svg = svg.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi, (_full, attrs, inner) => {
+    const cleaned = String(inner).replace(/\$/g, "");
+    return `<text${attrs}>${cleaned}</text>`;
+  });
+  return svg;
+}
+
+/**
+ * Compacts any <svg>...</svg> occurring inside a Markdown table line onto one line
+ * so Markdown table rows are never broken.
+ */
+export function compactInlineTableSvgs(markdown: string): string {
+  if (!markdown || !/<svg\b/i.test(markdown)) return markdown;
+  return markdown.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svg, offset) => {
+    const lineStart = markdown.lastIndexOf("\n", offset) + 1;
+    const prefix = markdown.slice(lineStart, offset);
+    if (/^\s*\|/.test(prefix)) {
+      return svg.replace(/\r?\n\s*/g, " ").replace(/>\s+</g, "><");
+    }
+    return svg;
+  });
+}
+
+/**
+ * Applies repaired/synthesized SVG blocks back into examMarkdown safely.
+ */
+export function applySvgRepairsToExamMarkdown(
+  examMarkdown: string,
+  repairs: Array<{ task: SvgRepairTask; newSvg: string }>
+): string {
+  if (!repairs || repairs.length === 0) return examMarkdown;
+  const blocks = splitExamIntoQuestionBlocks(examMarkdown);
+  if (blocks.length === 0) return examMarkdown;
+
+  // Apply replacements from last block to first so earlier string indices stay valid
+  const sorted = [...repairs].sort((a, b) => b.task.blockIndex - a.task.blockIndex);
+  let updated = examMarkdown;
+
+  for (const { task, newSvg } of sorted) {
+    const block = blocks[task.blockIndex];
+    if (!block) continue;
+
+    let newBlockContent = block.content;
+    if (task.kind === "replace_existing" && task.existingSvg) {
+      if (newBlockContent.includes(task.existingSvg)) {
+        newBlockContent = newBlockContent.replace(task.existingSvg, `\n\n${newSvg}\n\n`);
+      } else {
+        newBlockContent = newBlockContent.replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/i, `\n\n${newSvg}\n\n`);
+      }
+    } else {
+      // Insert cleanly right before multiple-choice A. or true/false a) if present, else at end of question stem
+      const optionSplitMatch = newBlockContent.match(
+        /\n[ \t]*(?:(?:\*{0,2}|<strong>)A\.|(?:\*{0,2}|<strong>)a\)|a\))/
+      );
+      if (optionSplitMatch && typeof optionSplitMatch.index === "number") {
+        const pos = optionSplitMatch.index;
+        newBlockContent =
+          newBlockContent.slice(0, pos).trimEnd() +
+          `\n\n${newSvg}\n` +
+          newBlockContent.slice(pos);
+      } else {
+        newBlockContent = `${newBlockContent.trimEnd()}\n\n${newSvg}\n\n`;
+      }
+    }
+
+    updated =
+      updated.slice(0, block.startIndex) +
+      newBlockContent +
+      updated.slice(block.endIndex);
+  }
+
+  return updated.replace(/\n{3,}/g, "\n\n");
+}

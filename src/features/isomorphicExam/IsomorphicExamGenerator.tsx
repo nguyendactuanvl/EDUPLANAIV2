@@ -22,7 +22,9 @@ import {
   Table,
   BookOpen,
   Sliders,
-  Check
+  Check,
+  ShieldCheck,
+  TrendingUp
 } from "lucide-react";
 import mammoth from "mammoth";
 import { apiFetch } from "../../lib/apiFetch";
@@ -33,7 +35,9 @@ import { unflattenMarkdownTables } from "../../lib/bbtRenderer";
 import { wrapNakedLatexExpressions, fixDisplayMathTrailingPunctuation } from "../../lib/utils";
 import {
   ISOMORPHIC_PRESETS,
+  ISOMORPHIC_DIFFICULTY_OPTIONS,
   IsomorphicPresetId,
+  IsomorphicDifficultyMode,
   ExamBlueprint,
   DEFAULT_ISOMORPHIC_BLUEPRINT,
   DEFAULT_ISOMORPHIC_MATRIX_MARKDOWN,
@@ -243,6 +247,7 @@ export function IsomorphicExamGenerator() {
     ISOMORPHIC_PRESETS[0].defaultSchoolSubName
   );
   const [examCode, setExamCode] = useState<string>(ISOMORPHIC_PRESETS[0].defaultExamCode);
+  const [difficultyMode, setDifficultyMode] = useState<IsomorphicDifficultyMode>("same_as_original");
   const [customNotes, setCustomNotes] = useState<string>("");
 
   // 4. 2-Step Pipeline States
@@ -446,6 +451,7 @@ export function IsomorphicExamGenerator() {
           rawText: sourceText,
           files: uploadedFiles,
           presetId: selectedPreset,
+          difficultyMode,
           customNotes,
           isCustomSource: sourceOrigin === "custom"
         })
@@ -497,8 +503,11 @@ export function IsomorphicExamGenerator() {
     setErrorMsg(null);
     setPipelineStage("stage2_generating");
     setPipelineProgress(65);
+    const activeDifficultyMeta =
+      ISOMORPHIC_DIFFICULTY_OPTIONS.find((opt) => opt.id === difficultyMode) ||
+      ISOMORPHIC_DIFFICULTY_OPTIONS[0];
     setPipelineStatusText(
-      `Giai đoạn 2/2: Đang sinh Đề đẳng cấu (Mã đề ${activeCode}), vẽ hình SVG & lập Hướng dẫn chấm chi tiết...`
+      `Giai đoạn 2/2: Đang sinh Đề đẳng cấu (Mã đề ${activeCode} • ${activeDifficultyMeta.guaranteeTag}), hoàn thiện hình SVG & lập Hướng dẫn chấm...`
     );
 
     try {
@@ -508,6 +517,8 @@ export function IsomorphicExamGenerator() {
         body: JSON.stringify({
           blueprint: activeBp,
           presetId: selectedPreset,
+          difficultyMode,
+          sourceReferenceText: sourceText ? sourceText.slice(0, 12000) : "",
           examCode: activeCode,
           schoolName,
           schoolSubName,
@@ -920,6 +931,78 @@ export function IsomorphicExamGenerator() {
                   className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-emerald-400 font-bold"
                 />
               </div>
+            </div>
+
+            {/* Difficulty Level Selector (Strict Non-Downgrade Guarantee) */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-700/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Tùy chọn Mức độ Đề tương tự</span>
+                </label>
+                <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Không bao giờ giảm độ khó</span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                {ISOMORPHIC_DIFFICULTY_OPTIONS.map((opt) => {
+                  const isActive = difficultyMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setDifficultyMode(opt.id)}
+                      className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                        isActive
+                          ? opt.id === "same_as_original"
+                            ? "bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/50 shadow-md"
+                            : opt.id === "harder"
+                            ? "bg-amber-950/60 border-amber-400 ring-1 ring-amber-400/50 shadow-md"
+                            : "bg-rose-950/60 border-rose-400 ring-1 ring-rose-400/50 shadow-md"
+                          : "bg-slate-900/75 border-slate-700/80 hover:bg-slate-900 hover:border-slate-600"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                              isActive
+                                ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                                : "border-slate-500"
+                            }`}
+                          >
+                            {isActive && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                          </span>
+                          <span>{opt.label}</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                            isActive
+                              ? opt.id === "same_as_original"
+                                ? "bg-emerald-500 text-slate-950"
+                                : opt.id === "harder"
+                                ? "bg-amber-400 text-slate-950"
+                                : "bg-rose-400 text-slate-950"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {opt.badge}
+                        </span>
+                      </div>
+                      <p className="mt-1 pl-5 text-[11px] text-slate-300 leading-relaxed">
+                        {opt.shortDesc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-700/70 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                <strong className="text-emerald-300">Cam kết chuẩn độ khó:</strong> Kể cả khi thầy/cô không chọn tùy chọn nào, hệ thống luôn mặc định giữ nguyên <strong>100% mức độ khó và dạng câu hỏi</strong> như đề gốc (tuyệt đối không làm dễ đi), đồng thời kiểm tra và vẽ đầy đủ chi tiết từng hình minh họa SVG.
+              </p>
             </div>
 
             <div>

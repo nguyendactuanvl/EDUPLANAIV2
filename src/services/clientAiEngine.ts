@@ -5,6 +5,17 @@ import {
   getUploadedFileById,
   directBrowserFetch,
 } from "../lib/apiFetch";
+import {
+  normalizeIsomorphicDifficultyMode,
+  detectHighRigorExam,
+  buildDifficultyCalibrationDirective,
+  COMPLETE_SVG_DRAWING_RULES,
+  auditExamMarkdownSvgs,
+  inspectSvgCompleteness,
+  extractCleanSvgBlock,
+  applySvgRepairsToExamMarkdown,
+  compactInlineTableSvgs
+} from "../features/isomorphicExam/isomorphicQualityHelpers";
 
 let mammothPromise: Promise<any> | null = null;
 async function getMammoth() {
@@ -7108,10 +7119,12 @@ app.post("/api/isomorphic-exam/extract-blueprint", async (req, res) => {
       rawText = "",
       files = [],
       presetId = "periodic_7991",
+      difficultyMode = "same_as_original",
       customNotes = "",
       isCustomSource = false
     } = req.body || {};
     const presetInfo = ISOMORPHIC_PRESET_GUIDES[presetId] || ISOMORPHIC_PRESET_GUIDES.periodic_7991;
+    const normalizedDifficultyMode = normalizeIsomorphicDifficultyMode(difficultyMode);
 
     if (!String(rawText).trim() && (!Array.isArray(files) || files.length === 0)) {
       return res.status(400).json({ error: "Vui lòng tải lên tệp đề gốc (PDF/Word/Ảnh) hoặc dán nội dung đề gốc." });
@@ -7139,19 +7152,24 @@ app.post("/api/isomorphic-exam/extract-blueprint", async (req, res) => {
     const customPriorityDirective =
       isCustomSource || hasUploadedFiles || String(customNotes || "").trim()
         ? `\nNGUYÊN TẮC TỐI THƯỢNG KHI NGƯỜI DÙNG ĐƯA ĐỀ GỐC LÊN:
-- PHẢI BÁM SÁT 100% ĐỀ GỐC NGƯỜI DÙNG ĐÃ CUNG CẤP (giữ trung thực tuyệt đối tên kỳ thi, môn học, khối lớp, thời gian, tổng thang điểm, từng phần thi, số lượng câu hỏi, số ý nhỏ a/b/c/d, điểm số và kiến thức của từng câu trong đề gốc).
-- TUYỆT ĐỐI KHÔNG tự ý thay đổi cấu trúc, khối lớp hay tổng điểm theo mẫu Preset nếu đề gốc thực tế khác với Preset!
+- PHẢI BÁM SÁT 100% ĐỀ GỐC NGƯỜI DÙNG ĐÃ CUNG CẤP (giữ trung thực tuyệt đối tên kỳ thi, môn học, khối lớp, thời gian, tổng thang điểm, từng phần thi, số lượng câu hỏi, số ý nhỏ a/b/c/d, điểm số, mức độ khó thực tế và dạng toán của từng câu trong đề gốc).
+- TUYỆT ĐỐI KHÔNG tự ý thay đổi cấu trúc, khối lớp, tổng điểm hay làm giảm độ khó của đề gốc theo mẫu Preset!
 ${String(customNotes || "").trim() ? `- YÊU CẦU BỔ SUNG CỦA NGƯỜI DÙNG (BẮT BUỘC GHI NHẬN VÀ TÍCH HỢP VÀO BLUEPRINT): "${String(customNotes).trim()}"` : ""}`
         : "";
 
-    const extractionPrompt = `Bạn là Chuyên gia Đo lường và Đánh giá trong Giáo dục (Bộ GD&ĐT).
-Nhiệm vụ GIAI ĐOẠN 1 (BLUEPRINT EXTRACTION): Phân tích sâu toàn bộ đề thi gốc được cung cấp (từ tệp đính kèm và/hoặc văn bản). Chế độ tham chiếu hiện tại: "${presetInfo.name}".
+    const extractionPrompt = `Bạn là Chuyên gia Đo lường và Đánh giá trong Giáo dục & Hội đồng Ra đề thi Học sinh giỏi Quốc gia (Bộ GD&ĐT).
+Nhiệm vụ GIAI ĐOẠN 1 (BLUEPRINT EXTRACTION): Phân tích thật sâu toàn bộ đề thi gốc được cung cấp (từ tệp đính kèm và/hoặc văn bản). Chế độ tham chiếu hiện tại: "${presetInfo.name}".
 ${customPriorityDirective}
 
-YÊU CẦU BẮT BUỘC:
-1. Quét và liệt kê ĐẦY ĐỦ 100% TẤT CẢ các câu hỏi và từng ý nhỏ (a, b, c, d hoặc 1, 2, 3...) từ đầu đến cuối đề gốc. TUYỆT ĐỐI KHÔNG gộp câu, KHÔNG tóm tắt đại ý, KHÔNG bỏ sót bất kỳ câu hay ý nhỏ nào.
-2. Mọi công thức toán học trong các trường văn bản của JSON phải viết đúng chuẩn LaTeX bọc trong $...$ (ví dụ: $y = ax^2 + bx + c$, $\\Delta > 0$). KHÔNG đặt từ tiếng Việt có dấu bên trong cặp dấu $...$. Luôn dùng \\frac thay cho \\dfrac.
-3. Nếu câu gốc có bảng số liệu, bảng biến thiên (BBT), hình vẽ hình học hoặc đồ thị hàm số, phải mô tả thật chi tiết trong trường "visual_description" và đánh dấu đúng "requires_svg": true (nếu là hình học/đồ thị/hình minh họa) hoặc "requires_table": true (nếu là bảng số liệu/bảng biến thiên).
+YÊU CẦU BẮT BUỘC ĐỂ KHÔNG BAO GIỜ MẤT ĐỘ KHÓ HAY VẼ THIẾU HÌNH:
+1. Quét và liệt kê ĐẦY ĐỦ 100% TẤT CẢ các câu hỏi và từng ý nhỏ (a, b, c, d hoặc 1, 2, 3...) từ đầu đến cuối đề gốc. TUYỆT ĐỐI KHÔNG gộp câu, KHÔNG tóm tắt sơ sài, KHÔNG bỏ sót bất kỳ câu hay ý nhỏ nào.
+2. ĐÁNH GIÁ CHÍNH XÁC ĐẲNG CẤP & ĐỘ SÂU ĐỀ GỐC:
+   - Xác định rõ "exam_rigor_tier" trong metadata (VD: "HSG Cấp Tỉnh / Thành phố", "HSG Cấp Huyện", "Chọn đội tuyển HSG Quốc gia", "Tuyển sinh lớp 10 Chuyên", "Thi Tốt nghiệp THPT", "Kiểm tra định kỳ").
+   - Với MỖI câu/ý: ghi rõ "difficulty_tier" (độ sâu thực tế của câu), "min_solution_steps" (số bước suy luận/biến đổi tối thiểu để giải hoàn chỉnh), "original_summary" (ghi ĐẦY ĐỦ biểu thức, bậc phương trình, điều kiện ràng buộc, số ẩn/tham số và các yêu cầu của câu gốc — KHÔNG rút gọn 1 dòng mơ hồ!), "original_problem_structure" (mô tả kiến trúc bài toán bắt buộc phải bảo toàn) và "core_technique" (liệt kê đầy đủ bổ đề, bất đẳng thức, hàm đặc trưng, phép biến đổi, đường phụ hình học và bẫy tư duy).
+3. TRÍCH XUẤT ĐẦY ĐỦ 100% CHI TIẾT HÌNH VẼ & BẢNG BIỂU:
+   - Nếu câu gốc có hình vẽ hình học (2D/3D), đồ thị hàm số, hình mô hình thực tế, hoặc đề bài nhắc tới "hình vẽ bên", "đồ thị sau", "hình bên", hoặc là bài hình học/tối ưu không gian cần hình minh họa: BẮT BUỘC đặt "requires_svg": true, mô tả thật chi tiết trong "visual_description", VÀ liệt kê ĐẦY ĐỦ từng đối tượng cần vẽ trong mảng "visual_elements" (TẤT CẢ tên đỉnh/điểm, cạnh thấy nét liền, cạnh khuất nét đứt, đường tròn/tâm/tiếp tuyến, đường cao & ký hiệu góc vuông, hệ trục Oxy/mũi tên, tiệm cận nét đứt, điểm cực trị/giao điểm, miền tô đậm, số đo kích thước).
+   - Nếu câu gốc có bảng số liệu thống kê, bảng tần số, bảng phân bố hoặc bảng biến thiên (BBT): đặt "requires_table": true và mô tả đầy đủ các cột/hàng trong "visual_description".
+4. Mọi công thức toán học trong các trường văn bản của JSON phải viết đúng chuẩn LaTeX bọc trong $...$ (ví dụ: $y = ax^2 + bx + c$, $\\Delta > 0$). KHÔNG đặt từ tiếng Việt có dấu bên trong cặp dấu $...$. Luôn dùng \\frac thay cho \\dfrac.
 
 ${combinedSourceText ? `NỘI DUNG VĂN BẢN ĐỀ GỐC:\n"""\n${combinedSourceText}\n"""\n` : ""}
 
@@ -7164,6 +7182,7 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ THEO Đ
     "duration": "Thời gian làm bài (VD: 90 phút, 150 phút)",
     "total_points": 10,
     "exam_format": "100% Trắc nghiệm | 100% Tự luận | Kết hợp Trắc nghiệm + Tự luận",
+    "exam_rigor_tier": "Cấp độ kỳ thi thực tế (VD: HSG Cấp Tỉnh/TP, HSG Cấp Huyện, Tuyển sinh Chuyên, THPT QG, Kiểm tra định kỳ)",
     "preset_id": "${presetId}",
     "preset_name": "${presetInfo.name}"
   },
@@ -7189,17 +7208,21 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ THEO Đ
   },
   "items": [
     {
-      "id": "Phần I - Câu 1 (hoặc Câu 1a, Câu 2b...)",
+      "id": "Phần I - Câu 1 (hoặc Câu 1a, Bài 2b...)",
       "section": "PHẦN I",
       "question_type": "multiple_choice | true_false | short_answer | essay",
       "points": 0.25,
       "topic": "Tên Chương / Chuyên đề kiến thức",
       "subtopic": "Đơn vị kiến thức cụ thể",
       "cognitive_level": "Nhận biết | Thông hiểu | Vận dụng | Vận dụng cao",
-      "original_summary": "Tóm tắt đề bài và số liệu của câu gốc (có công thức $...$)",
-      "core_technique": "Kỹ thuật giải cốt lõi, công thức đặc trưng và bẫy tư duy của câu gốc",
+      "difficulty_tier": "Đánh giá độ sâu chi tiết (VD: HSG Cấp Tỉnh - Biến đổi đa bước sâu / VDC phân hóa / Vận dụng / Thông hiểu / Nhận biết)",
+      "min_solution_steps": 4,
+      "original_summary": "Trích yếu ĐẦY ĐỦ đề bài, công thức, bậc biểu thức, tham số, điều kiện và từng ý của câu gốc (có công thức $...$)",
+      "original_problem_structure": "Cấu trúc toán học bắt buộc bảo toàn (số biến, bậc PT/BĐT, số ý liên hoàn, dạng chứng minh/tối ưu/biện luận)",
+      "core_technique": "Kỹ thuật giải cốt lõi, bổ đề/định lý đặc trưng, đường phụ và bẫy tư duy của câu gốc",
       "real_world_context": "Bối cảnh thực tế trong câu gốc (nếu không có thì để chuỗi rỗng)",
-      "visual_description": "Mô tả chi tiết bảng số liệu, bảng biến thiên hoặc hình vẽ hình học/đồ thị trong câu gốc (nếu không có thì để chuỗi rỗng)",
+      "visual_description": "Mô tả chi tiết 100% bảng số liệu, bảng biến thiên hoặc hình vẽ hình học/đồ thị trong câu gốc (nếu không có thì để chuỗi rỗng)",
+      "visual_elements": ["Liệt kê từng đối tượng cụ thể bắt buộc phải có trên hình SVG (đỉnh, cạnh liền, cạnh khuất nét đứt, đường tròn, góc vuông, trục, tiệm cận, nhãn...) nếu requires_svg = true, ngược lại để mảng rỗng []"],
       "requires_svg": false,
       "requires_table": false
     }
@@ -7208,12 +7231,20 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ THEO Đ
 
     parts.push({ text: extractionPrompt });
 
+    const stage1NeedsHighThinking =
+      presetId === "gifted_student" ||
+      normalizedDifficultyMode !== "same_as_original" ||
+      hasUploadedFiles;
+
     const response = await generateWithFallback(req, {
       preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
       contents: [{ role: "user", parts }],
       config: {
         responseMimeType: "application/json",
-        maxOutputTokens: 65536
+        maxOutputTokens: 65536,
+        thinkingConfig: {
+          thinkingLevel: stage1NeedsHighThinking ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM
+        }
       }
     });
 
@@ -7250,6 +7281,8 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
     const {
       blueprint,
       presetId = "periodic_7991",
+      difficultyMode = "same_as_original",
+      sourceReferenceText = "",
       examCode = "101",
       schoolName = "SỞ GIÁO DỤC VÀ ĐÀO TẠO",
       schoolSubName = "TRƯỜNG THPT / THCS CHUYÊN ĐỀ",
@@ -7262,6 +7295,27 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
     }
 
     const presetInfo = ISOMORPHIC_PRESET_GUIDES[presetId] || ISOMORPHIC_PRESET_GUIDES.periodic_7991;
+    const normalizedDifficultyMode = normalizeIsomorphicDifficultyMode(difficultyMode);
+    const isHsgExam = detectHighRigorExam({
+      presetId,
+      difficultyMode: normalizedDifficultyMode,
+      examTitle: blueprint?.metadata?.exam_title,
+      examRigorTier: blueprint?.metadata?.exam_rigor_tier,
+      customNotes,
+      items: blueprint?.items
+    });
+    const difficultyDirective = buildDifficultyCalibrationDirective({
+      difficultyMode: normalizedDifficultyMode,
+      examRigorTier: blueprint?.metadata?.exam_rigor_tier,
+      examTitle: blueprint?.metadata?.exam_title,
+      isHsgExam
+    });
+    const difficultyModeLabel =
+      normalizedDifficultyMode === "olympiad_hsg"
+        ? "Nâng cao chuẩn HSG Cấp Tỉnh / Quốc gia (không đổi dạng câu hỏi)"
+        : normalizedDifficultyMode === "harder"
+        ? "Nâng cao hơn đề gốc (+1 bậc tư duy, không đổi dạng câu hỏi)"
+        : "Giữ nguyên 100% mức độ & dạng câu hỏi như đề gốc (Mặc định)";
     const totalItems = blueprint.items.length;
     const sectionsList: any[] = Array.isArray(blueprint.sections) ? blueprint.sections : [];
 
@@ -7517,6 +7571,12 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
     const normalizeServerLatex = (raw: string): string => {
       if (!raw) return "";
       let s = stripCodeFenceWrapper(raw);
+      const svgVault: string[] = [];
+      s = s.replace(/<svg\b[\s\S]*?<\/svg>/gi, (m) => {
+        const idx = svgVault.length;
+        svgVault.push(m);
+        return `@@SRV_SVG_${idx}@@`;
+      });
       const fixInner = (inner: string) => {
         let f = inner.replace(/\\dfrac\b/g, "\\frac");
         const tv: string[] = [];
@@ -7534,7 +7594,8 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
       s = wrapNakedServerLatex(s);
       s = s.replace(/\$\$([\s\S]*?)\$\$/g, (_m, body) => `$$${fixInner(body)}$$`);
       s = s.replace(/(?<!\$)\$(?!\$)([^$\n]+?)(?<!\$)\$(?!\$)/g, (_m, body) => `$${fixInner(body)}$`);
-      return s;
+      s = s.replace(/@@SRV_SVG_(\d+)@@/g, (_m, idx) => svgVault[Number(idx)] || "");
+      return compactInlineTableSvgs(s);
     };
 
     // Group blueprint items per section so AI sees an unmistakable checklist
@@ -7582,24 +7643,41 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
         .map((g) => {
           const sec = g.section;
           const itemsDesc = g.items
-            .map(
-              (it: any, idx: number) =>
-                `  - Mục ${idx + 1} [${it.id} | ${it.points}đ | Mức độ: ${it.cognitive_level} | Loại: ${it.question_type}]: Chủ đề "${it.topic}" (${it.subtopic || ""}). Kỹ thuật gốc: ${it.core_technique}.${it.real_world_context ? ` Bối cảnh gốc: ${it.real_world_context}.` : ""}${it.requires_table ? " [BẮT BUỘC CÓ BẢNG MARKDOWN ĐA DÒNG]" : ""}${it.requires_svg ? " [BẮT BUỘC CÓ HÌNH <svg>]" : ""}`
-            )
+            .map((it: any, idx: number) => {
+              const stepMeta = it.min_solution_steps
+                ? ` | Tối thiểu >= ${it.min_solution_steps} bước giải`
+                : "";
+              const tierMeta = it.difficulty_tier ? ` | Cấp độ khó: ${it.difficulty_tier}` : "";
+              const origSummaryMeta = it.original_summary
+                ? `\n    + Đề gốc tham chiếu (PHẢI đạt độ khó >= 100%, giữ nguyên dạng, thay mới 100% số liệu): ${it.original_summary}`
+                : "";
+              const structMeta = it.original_problem_structure
+                ? `\n    + Cấu trúc toán học bắt buộc bảo toàn: ${it.original_problem_structure}`
+                : "";
+              const visualDescMeta = it.visual_description
+                ? `\n    + Mô tả hình vẽ/bảng gốc: ${it.visual_description}`
+                : "";
+              const visualElemsMeta =
+                Array.isArray(it.visual_elements) && it.visual_elements.length > 0
+                  ? `\n    + Danh sách chi tiết BẮT BUỘC vẽ đủ 100% trên <svg>: ${it.visual_elements.join(" ; ")}`
+                  : "";
+              return `  - Mục ${idx + 1} [${it.id} | ${it.points}đ | Mức độ: ${it.cognitive_level}${tierMeta}${stepMeta} | Loại: ${it.question_type}]: Chủ đề "${it.topic}" (${it.subtopic || ""}). Kỹ thuật gốc: ${it.core_technique}.${it.real_world_context ? ` Bối cảnh gốc: ${it.real_world_context}.` : ""}${it.requires_table ? " [BẮT BUỘC CÓ BẢNG MARKDOWN ĐA DÒNG]" : ""}${it.requires_svg ? " [BẮT BUỘC CÓ HÌNH <svg> ĐẦY ĐỦ 100% CHI TIẾT]" : ""}${origSummaryMeta}${structMeta}${visualDescMeta}${visualElemsMeta}`;
+            })
             .join("\n");
           return `### ${sec.title || sec.section_id} (Mã phần: "${sec.section_id}" | Loại: ${sec.format_type} | Số câu bắt buộc: ${sec.question_count || g.items.length} câu | Tổng điểm: ${sec.total_points}đ)\n${sec.description ? `Mô tả: ${sec.description}\n` : ""}${itemsDesc}`;
         })
         .join("\n\n");
 
-    const sharedSystemRules = `Bạn là Chuyên gia Ra đề thi & Thẩm định Ma trận Đề thi cấp Quốc gia (Bộ GD&ĐT).
+    const sharedSystemRules = `Bạn là Chuyên gia Ra đề thi Học sinh giỏi & Thẩm định Ma trận Đề thi cấp Quốc gia (Bộ GD&ĐT).
 TUÂN THỦ NGHIÊM NGẶT CÁC QUY TẮC BẤT BIẾN SAU:
 1. BÁM SÁT 100% JSON BLUEPRINT ĐỀ GỐC VÀ YÊU CẦU NGƯỜI DÙNG:
 - ${isCustomSource ? "NGƯỜI DÙNG ĐÃ TẢI LÊN / NHẬP ĐỀ GỐC RIÊNG: Bắt buộc bám 100% môn học, khối lớp, tên kỳ thi, thời gian, tổng điểm, từng phần thi và số câu trong JSON Blueprint." : `Bám sát 100% JSON Blueprint và quy chuẩn chế độ "${presetInfo.name}".`}
 ${customNotes ? `- YÊU CẦU BẮT BUỘC CỦA NGƯỜI DÙNG: "${customNotes}"` : ""}
 
-2. ĐẲNG CẤU 100% & CHÍNH XÁC TOÁN HỌC:
-- Giữ nguyên cấu trúc các phần, số lượng câu (${totalItems} mục/ý), số ý nhỏ (a, b, c, d), phân bổ điểm và mức độ nhận thức.
-- Thay đổi HOÀN TOÀN số liệu, hàm số, phương trình, bối cảnh thực tế nhưng giữ đúng kỹ thuật giải ("core_technique"). Tự kiểm tra tính đúng đắn để nghiệm đẹp, đáp án chính xác 100%.
+2. ĐẲNG CẤU 100%, CAM KẾT KHÔNG BAO GIỜ GIẢM ĐỘ KHÓ & CHÍNH XÁC TOÁN HỌC:
+${difficultyDirective}
+- Giữ nguyên cấu trúc các phần, số lượng câu (${totalItems} mục/ý), số ý nhỏ (a, b, c, d), phân bổ điểm và dạng câu hỏi của từng câu.
+- Thay đổi HOÀN TOÀN số liệu, hàm số, phương trình, bối cảnh thực tế nhưng giữ đúng kỹ thuật giải ("core_technique") và đạt đúng tầm độ khó yêu cầu. Tự kiểm tra tính đúng đắn để nghiệm đẹp, đáp án chính xác 100%.
 
 3. CHỐNG TÓM TẮT TUYỆT ĐỐI (ZERO LAZINESS):
 - TUYỆT ĐỐI CẤM viết tóm tắt, cấm viết "(Các câu hỏi về... tương đương đề gốc)", cấm viết gợi ý vắn tắt kiểu "(a) Tính cạnh chóp. (b) Bài toán trải phẳng...". MỌI câu hỏi từ Câu 1 đến câu cuối cùng PHẢI là đề bài hoàn chỉnh, đầy đủ dữ kiện sẵn sàng in phát cho thí sinh làm bài!
@@ -7609,7 +7687,9 @@ ${customNotes ? `- YÊU CẦU BẮT BUỘC CỦA NGƯỜI DÙNG: "${customNotes}
 - BẮT BUỘC dùng lệnh LaTeX chuẩn có dấu gạch chéo: \\log, \\ln, \\sin, \\cos, \\tan, \\cot, \\lim, \\frac{a}{b} (LUÔN dùng \\frac thay cho \\dfrac, KHÔNG viết $log$, $ln$, hay $2/3$ thô trong câu toán học trừ khi cần thiết, dùng $\\frac{2}{3}$).
 - Nếu kết thúc hệ phương trình $$\\begin{cases} ... \\end{cases}$$ là hết câu, đặt dấu chấm vào bên trong trước dấu đóng ($$\\begin{cases} ... \\end{cases}.$$) để dấu chấm không bị rớt xuống thành một dòng trống riêng.
 - TUYỆT ĐỐI KHÔNG đặt chữ tiếng Việt có dấu hoặc thẻ <br/> bên trong cặp dấu $...$.
-- BẢNG MARKDOWN: Mọi bảng (bảng số liệu ghép nhóm, bảng tần số, BBT, bảng ma trận, bảng HDC) BẮT BUỘC có 1 dòng trống phía trước và 1 dòng trống phía sau, và MỖI HÀNG CỦA BẢNG PHẢI NẰM TRÊN 1 DÒNG RIÊNG BIỆT (TUYỆT ĐỐI KHÔNG viết cả bảng trên cùng 1 dòng với câu dẫn!).`;
+- BẢNG MARKDOWN: Mọi bảng (bảng số liệu ghép nhóm, bảng tần số, BBT, bảng ma trận, bảng HDC) BẮT BUỘC có 1 dòng trống phía trước và 1 dòng trống phía sau, và MỖI HÀNG CỦA BẢNG PHẢI NẰM TRÊN 1 DÒNG RIÊNG BIỆT (TUYỆT ĐỐI KHÔNG viết cả bảng trên cùng 1 dòng với câu dẫn!).
+
+5. ${COMPLETE_SVG_DRAWING_RULES}`;
 
     // =========================================================================
     // PASS 2A: SINH DUY NHẤT ĐỀ THI HOÀN CHỈNH (DEDICATED FULL EXAM GENERATION)
@@ -7619,6 +7699,7 @@ ${customNotes ? `- YÊU CẦU BẮT BUỘC CỦA NGƯỜI DÙNG: "${customNotes}
     const gradeMeta = blueprint?.metadata?.grade || "";
     const durationMeta = blueprint?.metadata?.duration || "90 phút";
     const totalPointsMeta = blueprint?.metadata?.total_points || 10;
+    const trimmedSourceRef = String(sourceReferenceText || "").trim().slice(0, 9000);
 
     const pass2AExamPrompt = `Hãy biên soạn **DUY NHẤT PHẦN ĐỀ THI HOÀN CHỈNH** (KHÔNG viết Ma trận, KHÔNG viết Đáp án/Hướng dẫn chấm ở bước này) cho bộ Đề đẳng cấu **Mã đề: ${examCode}**.
 
@@ -7628,6 +7709,9 @@ THÔNG TIN HÀNH CHÍNH ĐỀ THI:
 - Kỳ thi: ${examTitleMeta}
 - Môn: ${subjectMeta} ${gradeMeta ? `- ${gradeMeta}` : ""} | Thời gian làm bài: ${durationMeta} | Tổng điểm: ${totalPointsMeta}
 - Mã đề: ${examCode}
+- Chế độ mức độ: ${difficultyModeLabel}
+
+${difficultyDirective}
 
 QUY TẮC TRÌNH BÀY BẮT BUỘC ĐỂ XUẤT WORD/PDF ĐẸP 100%:
 1. **TIÊU ĐỀ ĐẦU TRANG (HEADER)**: BẮT BUỘC trình bày bằng **Bảng 2 cột Markdown** chuẩn đề thi Việt Nam để không bao giờ bị dính chữ vào nhau:
@@ -7642,22 +7726,18 @@ QUY TẮC TRÌNH BÀY BẮT BUỘC ĐỂ XUẤT WORD/PDF ĐẸP 100%:
 - Ở Phần I (Trắc nghiệm 4 lựa chọn): ngay sau đề bài câu hỏi, xuống dòng viết rõ 4 phương án \`A. ...   B. ...   C. ...   D. ...\` (hoặc mỗi phương án một dòng bắt đầu bằng \`A. \`, \`B. \`, \`C. \`, \`D. \`).
 - Ở Phần II (Đúng / Sai): mỗi câu phải có đầy đủ dẫn nhập + ĐÚNG 4 ý \`a)\`, \`b)\`, \`c)\`, \`d)\` trên 4 dòng riêng biệt.
 - Ở Phần III (Trả lời ngắn): mỗi câu phải có đầy đủ đề bài toán học hoàn chỉnh, số liệu mới hoàn toàn, kết quả tính ra số gọn gàng.
-- Ở Phần Tự luận (PHẦN IV / B. TỰ LUẬN): MỖI BÀI/CÂU PHẢI VIẾT ĐẦY ĐỦ ĐỀ BÀI CHI TIẾT, ĐỦ GIẢ THIẾT VÀ YÊU CẦU TỪNG Ý (a), (b), kèm thang điểm từng câu/ý. NGHIÊM CẤM viết tóm tắt đại ý!
+- Ở Phần Tự luận (PHẦN IV / B. TỰ LUẬN): MỖI BÀI/CÂU PHẢI VIẾT ĐẦY ĐỦ ĐỀ BÀI CHI TIẾT, ĐỦ GIẢ THIẾT VÀ YÊU CẦU TỪNG Ý (a), (b), (c)... kèm thang điểm từng câu/ý. Đạt ĐÚNG chiều sâu tư duy theo chế độ mức độ đã chọn! NGHIÊM CẤM viết tóm tắt đại ý hoặc làm dễ đi!
 
-3. **BẢNG SỐ LIỆU & HÌNH VẼ SVG**:
-- Nếu câu hỏi có bảng số liệu thống kê (ví dụ Câu 12) hoặc bảng phân bố hoặc BBT: Phải xuống dòng, cách 1 dòng trống trước và sau bảng, viết chuẩn Markdown nhiều dòng:
-  Ví dụ:
-  \`\`\`
-  | Nhóm | $[0; 20)$ | $[20; 40)$ | $[40; 60)$ |
-  | :--- | :---: | :---: | :---: |
-  | Tần số | $5$ | $10$ | $15$ |
-  \`\`\`
-- Nếu mục có \`[BẮT BUỘC CÓ HÌNH <svg>]\`, nhúng trực tiếp mã \`<svg viewBox="0 0 360 240" width="340" height="220" xmlns="http://www.w3.org/2000/svg">...</svg>\` sắc nét ngay trong câu hỏi đó.
+3. **BẢNG SỐ LIỆU & HÌNH VẼ SVG ĐẦY ĐỦ 100% CHI TIẾT**:
+- Nếu câu hỏi có bảng số liệu thống kê hoặc bảng phân bố hoặc BBT: Phải xuống dòng, cách 1 dòng trống trước và sau bảng, viết chuẩn Markdown nhiều dòng.
+- Nếu mục có \`[BẮT BUỘC CÓ HÌNH <svg> ĐẦY ĐỦ 100% CHI TIẾT]\` hoặc là bài hình học/đồ thị/mô hình thực tế có hình vẽ: nhúng trực tiếp mã \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` vẽ ĐẦY ĐỦ 100% mọi đỉnh, điểm, cạnh thấy nét liền, cạnh khuất nét đứt, đường tròn, tiếp tuyến, ký hiệu góc vuông, hệ trục mũi tên, tiệm cận nét đứt, đường cong mượt, kích thước và nhãn chữ \`<text>\` KHÔNG chồng lấn!
 
 DANH SÁCH ĐẦY ĐỦ TẤT CẢ CÁC PHẦN & TỪNG CÂU HỎI BẮT BUỘC PHẢI VIẾT TRỌN VẸN 100% (KHÔNG ĐƯỢC BỎ SÓT BẤT KỲ PHẦN NÀO):
 ${formatSectionChecklist(groupedSections)}
-
+${trimmedSourceRef ? `\nVĂN BẢN ĐỀ GỐC THAM CHIẾU TRỰC TIẾP (CHỈ DÙNG ĐỂ ĐỐI CHIẾU ĐÚNG ĐỘ KHÓ >= 100% & DẠNG CÂU HỎI — BẮT BUỘC THAY MỚI 100% SỐ LIỆU/HÀM SỐ/BIỂU THỨC):\n"""\n${trimmedSourceRef}\n"""\n` : ""}
 Kết thúc đề thi bằng dòng: \`--- HẾT ---\`. Không cần bất kỳ lời bình nào ngoài nội dung Đề thi.`;
+
+    const stage2ThinkingLevel = isHsgExam ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
 
     const pass2ARes = await generateWithFallback(req, {
       preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
@@ -7665,7 +7745,7 @@ Kết thúc đề thi bằng dòng: \`--- HẾT ---\`. Không cần bất kỳ l
       config: {
         systemInstruction: sharedSystemRules,
         maxOutputTokens: 65536,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM }
+        thinkingConfig: { thinkingLevel: stage2ThinkingLevel }
       }
     });
 
@@ -7820,7 +7900,7 @@ QUY TẮC BẮT BUỘC:
           config: {
             systemInstruction: sharedSystemRules,
             maxOutputTokens: 65536,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM }
+            thinkingConfig: { thinkingLevel: stage2ThinkingLevel }
           }
         });
 
@@ -7889,12 +7969,86 @@ QUY TẮC BẮT BUỘC:
     );
 
     // =========================================================================
+    // PASS 2A-SVG: AUTOMATED SVG COMPLETENESS AUDIT & PARALLEL REPAIR PASS
+    // =========================================================================
+    try {
+      const svgRepairTasks = auditExamMarkdownSvgs(examMarkdown, blueprint.items || []).slice(0, 6);
+      if (svgRepairTasks.length > 0) {
+        console.warn(
+          `[Isomorphic Stage 2A-SVG Audit] Repairing ${svgRepairTasks.length} missing/incomplete SVG figure(s):`,
+          svgRepairTasks.map((t) => `${t.questionHeader} (${t.reasons.join("; ")})`).join(" | ")
+        );
+
+        const svgRepairResults = await Promise.allSettled(
+          svgRepairTasks.map(async (task) => {
+            const cleanQuestionText = task.questionText
+              .replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/gi, "[VỊ TRÍ CẦN VẼ LẠI HÌNH SVG HOÀN CHỈNH]")
+              .trim()
+              .slice(0, 2600);
+            const elementsChecklist =
+              Array.isArray(task.visualElements) && task.visualElements.length > 0
+                ? `\nDANH SÁCH CHI TIẾT BẮT BUỘC VẼ ĐẦY ĐỦ 100% TRÊN HÌNH:\n- ${task.visualElements.join("\n- ")}`
+                : "";
+            const svgPrompt = `Bạn là Họa sĩ Kỹ thuật Toán học (chuyên vẽ hình đề thi Học sinh giỏi chuẩn GeoGebra / TikZ bằng SVG).
+Nhiệm vụ: Vẽ DUY NHẤT MỘT hình minh họa \`<svg>\` HOÀN CHỈNH 100% CHI TIẾT, chính xác hình học và tuyệt đối KHÔNG thiếu bất kỳ đỉnh, điểm, cạnh, nét đứt, đường tròn, ký hiệu vuông góc, trục hay nhãn nào cho câu hỏi sau đây:
+
+NỘI DUNG CÂU HỎI TRONG ĐỀ MỚI:
+"""
+${cleanQuestionText}
+"""
+${task.visualDescription ? `\nMÔ TẢ HÌNH VẼ THAM CHIẾU TỪ ĐỀ GỐC (cập nhật đúng theo tên điểm & số liệu của câu hỏi mới ở trên):\n${task.visualDescription}` : ""}${elementsChecklist}
+
+LỖI HÌNH CŨ CẦN KHẮC PHỤC TRIỆT ĐỂ:
+- ${task.reasons.join("\n- ")}
+
+${COMPLETE_SVG_DRAWING_RULES}
+
+BẮT BUỘC CHỈ TRẢ VỀ DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` HOÀN CHỈNH (KHÔNG kèm giải thích, KHÔNG kèm markdown code fence).`;
+
+            const svgRes = await generateWithFallback(req, {
+              preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+              contents: [{ role: "user", parts: [{ text: svgPrompt }] }],
+              config: {
+                maxOutputTokens: 16384,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM }
+              }
+            });
+
+            const newSvg = extractCleanSvgBlock(svgRes?.text || "");
+            if (!newSvg) return null;
+            const remainingIssues = inspectSvgCompleteness(newSvg, cleanQuestionText);
+            if (remainingIssues.length === 0 || remainingIssues.length < task.reasons.length || task.kind === "insert_missing") {
+              return { task, newSvg };
+            }
+            return null;
+          })
+        );
+
+        const completedRepairs = svgRepairResults
+          .filter(
+            (r): r is PromiseFulfilledResult<{ task: (typeof svgRepairTasks)[number]; newSvg: string } | null> =>
+              r.status === "fulfilled" && Boolean(r.value)
+          )
+          .map((r) => r.value!);
+
+        if (completedRepairs.length > 0) {
+          examMarkdown = compactInlineTableSvgs(
+            applySvgRepairsToExamMarkdown(examMarkdown, completedRepairs)
+          );
+        }
+      }
+    } catch (svgAuditErr) {
+      console.warn("[Isomorphic Stage 2A-SVG Repair Notice]:", svgAuditErr);
+    }
+
+    // =========================================================================
     // PASS 2B & PASS 2C (SONG SONG): SINH ĐÁP ÁN CHI TIẾT & BẢNG ĐỐI CHIẾU MA TRẬN
     // =========================================================================
     const pass2BGradingPrompt = `Dựa trên **ĐỀ THI ĐẲNG CẤU HOÀN CHỈNH** (Mã đề ${examCode}) dưới đây và JSON Blueprint gốc, hãy biên soạn **ĐẦY ĐỦ 100% ĐÁP ÁN – HƯỚNG DẪN CHẤM – THANG ĐIỂM CHI TIẾT**.
+Chế độ mức độ đề thi: ${difficultyModeLabel}.
 
 YÊU CẦU BẮT BUỘC:
-1. Giải chính xác và đầy đủ 100% tất cả các câu hỏi và từng ý nhỏ từ đầu đến cuối đề (CẤM bỏ sót câu nào, CẤM viết "(Các câu còn lại làm tương tự)").
+1. Giải chính xác tuyệt đối và đầy đủ 100% tất cả các câu hỏi và từng ý nhỏ từ đầu đến cuối đề (CẤM bỏ sót câu nào, CẤM viết "(Các câu còn lại làm tương tự)"). Với bài HSG / Vận dụng cao phải trình bày lập luận chặt chẽ, tường minh từng bổ đề, điều kiện dấu bằng xảy ra và kiểm chứng đầy đủ.
 2. Nếu đề có Trắc nghiệm (Phần I ABCD / Phần II Đúng-Sai / Phần III Trả lời ngắn):
    - Lập **Bảng đáp án nhanh** chuẩn cho từng phần.
    - Viết **Lời giải chi tiết từng bước** cho MỌI câu hỏi (với Phần II Đúng/Sai phải chứng minh/giải thích rõ từng ý a, b, c, d vì sao Đúng hay Sai).
@@ -7902,16 +8056,17 @@ YÊU CẦU BẮT BUỘC:
    - BẮT BUỘC trình bày bằng **Bảng 3 cột chuẩn Bộ/Sở GD&ĐT**:
      | Câu / Ý | Nội dung lời giải chi tiết từng bước | Điểm |
      | :---: | :--- | :---: |
-   - Chia nhỏ điểm đến từng bước $0,25$ điểm (có $0,25$đ vẽ hình nếu là bài hình học; nhúng \`<svg>\` kèm đường phụ đứt nét nếu cần). Dùng \`<br/>\` bên ngoài dấu \`$...$\` để xuống dòng trong cùng ô bảng.
+   - Chia nhỏ điểm đến từng bước $0,25$ điểm (có $0,25$đ vẽ hình nếu là bài hình học; nếu nhúng \`<svg>\` kèm đường phụ đứt nét vào ô bảng thì vẽ đầy đủ chi tiết các điểm/đường phụ và viết gọn trên 1 dòng để không làm vỡ bảng Markdown). Dùng \`<br/>\` bên ngoài dấu \`$...$\` để xuống dòng trong cùng ô bảng.
 4. Công thức Toán học dùng chuẩn LaTeX \`$...$\` hoặc \`$$...$$\`, luôn dùng \`\\frac\`, \`\\log\`, \`\\ln\`, \`\\sin\`, \`\\cos\`.
 
 ĐỀ THI ĐẲNG CẤU (MÃ ĐỀ ${examCode}):
 ${examMarkdown}`;
 
     const pass2CMatrixPrompt = `Dựa trên JSON Blueprint đề gốc và Đề thi đẳng cấu (Mã đề ${examCode}) dưới đây, hãy xuất **PHẦN MA TRẬN – BẢN ĐẶC TẢ – ĐỐI CHIẾU ĐẲNG CẤU** chuẩn Công văn 7991/BGDĐT (chỉ xuất phần Ma trận & Đối chiếu, không lặp lại toàn văn đề thi hay lời giải).
+Chế độ mức độ đã áp dụng: **${difficultyModeLabel}** (Cam kết giữ nguyên 100% dạng câu hỏi và không bao giờ giảm độ khó so với đề gốc).
 
 Gồm 3 mục rõ ràng:
-1. **Thông tin chung & Thống kê tỷ lệ 4 mức độ nhận thức** (Nhận biết - Thông hiểu - Vận dụng - Vận dụng cao).
+1. **Thông tin chung, Chế độ mức độ & Thống kê tỷ lệ 4 mức độ nhận thức** (Nhận biết - Thông hiểu - Vận dụng - Vận dụng cao).
 2. **Bảng Ma trận & Bản đặc tả Đề thi** dạng bảng Markdown đầy đủ cột: \`| TT | Chương / Chủ đề | Nội dung / Đơn vị kiến thức | Mức độ | Số câu/ý | Điểm |\`.
 3. **Bảng đối chiếu Đẳng cấu từng câu/ý (${totalItems} mục)**:
 \`| Câu / Ý | Chuyên đề & Mức độ | Kỹ thuật giải giữ nguyên từ đề gốc | Biến đổi Đẳng cấu ở Đề mới (Mã ${examCode}) | Điểm |\`
@@ -7928,7 +8083,8 @@ ${examMarkdown}`;
         contents: [{ role: "user", parts: [{ text: pass2BGradingPrompt }] }],
         config: {
           systemInstruction: sharedSystemRules,
-          maxOutputTokens: 65536
+          maxOutputTokens: 65536,
+          thinkingConfig: { thinkingLevel: stage2ThinkingLevel }
         }
       }),
       generateWithFallback(req, {

@@ -1,3 +1,9 @@
+export type {
+  IsomorphicDifficultyMode,
+  IsomorphicDifficultyOption
+} from "./isomorphicQualityHelpers";
+export { ISOMORPHIC_DIFFICULTY_OPTIONS } from "./isomorphicQualityHelpers";
+
 export type IsomorphicPresetId =
   | "periodic_7991"
   | "grade10_entrance"
@@ -11,6 +17,7 @@ export interface BlueprintMetadata {
   duration: string;
   total_points: number;
   exam_format: string;
+  exam_rigor_tier?: string;
   preset_id?: string;
   preset_name?: string;
 }
@@ -43,10 +50,14 @@ export interface BlueprintItem {
   topic: string;
   subtopic?: string;
   cognitive_level: "Nhận biết" | "Thông hiểu" | "Vận dụng" | "Vận dụng cao" | string;
+  difficulty_tier?: string;
+  min_solution_steps?: number;
   original_summary?: string;
+  original_problem_structure?: string;
   core_technique: string;
   real_world_context: string;
   visual_description: string;
+  visual_elements?: string[];
   requires_svg?: boolean;
   requires_table?: boolean;
 }
