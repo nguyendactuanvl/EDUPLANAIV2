@@ -1704,7 +1704,17 @@ app.all("/api/extract-data", async (req, res) => {
   }
   
     try {
-      const { file, type } = resolveSingleFile(req.body);
+      const reqBody = req.body || {};
+      const resolved = resolveSingleFile(reqBody);
+      const rawFile: string = typeof resolved.file === "string" ? resolved.file : "";
+      const type: string = reqBody.type || resolved.type || "";
+      const fileName: string = String(reqBody.fileName || resolved.name || reqBody.name || "");
+      const explicitMime: string = String(reqBody.mimeType || "");
+
+      if (!rawFile) {
+        throw new Error("Không tìm thấy dữ liệu tệp tin tải lên.");
+      }
+
       let promptText = "";
       let responseSchema;
       
@@ -1755,7 +1765,7 @@ Trả về danh sách các tiết học/lịch công tác.`;
           required: ["students"]
         };
       } else if (type === "students") {
-        promptText = "Trích xuất danh sách họ và tên học sinh từ tài liệu đính kèm. Bỏ qua các tiêu đề, STT, cột điểm, chỉ lấy họ và tên.";
+        promptText = "Trích xuất danh sách họ và tên học sinh từ tài liệu đính kèm. Bỏ qua các tiêu đề, STT, cột điểm, ngày sinh, giới tính, chỉ lấy đầy đủ họ và tên từng học sinh.";
         responseSchema = {
           type: Type.OBJECT,
           properties: {
@@ -1778,24 +1788,113 @@ Trả về danh sách các tiết học/lịch công tác.`;
       } else {
         throw new Error("Invalid extract type");
       }
-      
-      const matches = file.match(/^data:([a-zA-Z0-9\/\+\-\.]+);base64,(.+)$/);
-      if (!matches) throw new Error("Invalid file format");
-      
-      const parts = [
-        { text: promptText },
-        {
-          inlineData: {
-            mimeType: matches[1],
-            data: matches[2]
-          }
+
+      let detectedMime = explicitMime.trim().toLowerCase();
+      let cleanBase64 = rawFile.trim();
+      const dataUrlMatch = cleanBase64.match(/^data:([^;,]*)(?:;[^,]*)*;base64,([\s\S]+)$/i);
+      if (dataUrlMatch) {
+        if (dataUrlMatch[1]) {
+          detectedMime = dataUrlMatch[1].trim().toLowerCase();
         }
-      ];
+        cleanBase64 = dataUrlMatch[2].replace(/\s+/g, "");
+      } else {
+        cleanBase64 = cleanBase64.replace(/\s+/g, "");
+      }
+
+      if (!cleanBase64) {
+        throw new Error("Tệp tin rỗng hoặc không hợp lệ.");
+      }
+
+      const lowerName = fileName.toLowerCase();
+      if (!detectedMime || detectedMime === "application/octet-stream") {
+        if (lowerName.endsWith(".pdf")) detectedMime = "application/pdf";
+        else if (lowerName.endsWith(".png")) detectedMime = "image/png";
+        else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) detectedMime = "image/jpeg";
+        else if (lowerName.endsWith(".webp")) detectedMime = "image/webp";
+        else if (lowerName.endsWith(".gif")) detectedMime = "image/gif";
+        else if (lowerName.endsWith(".docx")) detectedMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        else if (lowerName.endsWith(".doc")) detectedMime = "application/msword";
+        else if (lowerName.endsWith(".xlsx")) detectedMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        else if (lowerName.endsWith(".xls")) detectedMime = "application/vnd.ms-excel";
+        else if (lowerName.endsWith(".csv")) detectedMime = "text/csv";
+        else if (lowerName.endsWith(".txt")) detectedMime = "text/plain";
+        else if (cleanBase64.startsWith("JVBERi0")) detectedMime = "application/pdf";
+        else if (cleanBase64.startsWith("iVBORw0KGgo")) detectedMime = "image/png";
+        else if (cleanBase64.startsWith("/9j/")) detectedMime = "image/jpeg";
+        else if (cleanBase64.startsWith("R0lGOD")) detectedMime = "image/gif";
+        else if (cleanBase64.startsWith("UklGR")) detectedMime = "image/webp";
+        else detectedMime = "image/png";
+      }
+
+      const isDocx =
+        lowerName.endsWith(".docx") ||
+        detectedMime.includes("wordprocessingml");
+      const isExcel =
+        lowerName.endsWith(".xlsx") ||
+        lowerName.endsWith(".xls") ||
+        detectedMime.includes("spreadsheetml") ||
+        detectedMime.includes("ms-excel");
+      const isLegacyDoc =
+        (lowerName.endsWith(".doc") && !lowerName.endsWith(".docx")) ||
+        detectedMime === "application/msword";
+      const isPlainText =
+        lowerName.endsWith(".txt") ||
+        lowerName.endsWith(".csv") ||
+        detectedMime.startsWith("text/");
+
+      let parts: any[] = [];
+      const fileBuffer = Buffer.from(cleanBase64, "base64");
+
+      if (isDocx) {
+        const extracted = await mammoth.extractRawText({ buffer: fileBuffer });
+        const docText = String(extracted?.value || "").trim();
+        if (!docText) {
+          throw new Error("Không đọc được nội dung văn bản từ tệp Word (.docx).");
+        }
+        parts = [{ text: `${promptText}\n\nNỘI DUNG TÀI LIỆU WORD:\n${docText}` }];
+      } else if (isLegacyDoc) {
+        const extractor = new WordExtractor();
+        const extractedDoc = await extractor.extract(fileBuffer);
+        const docText = String(extractedDoc?.getBody?.() || "").trim();
+        if (!docText) {
+          throw new Error("Không đọc được nội dung văn bản từ tệp Word (.doc).");
+        }
+        parts = [{ text: `${promptText}\n\nNỘI DUNG TÀI LIỆU WORD:\n${docText}` }];
+      } else if (isExcel) {
+        const workbook = XLSX.read(fileBuffer, { type: "buffer" });
+        const sheetTexts = (workbook.SheetNames || [])
+          .map((sName) => {
+            const ws = workbook.Sheets[sName];
+            return ws ? `--- Sheet: ${sName} ---\n${XLSX.utils.sheet_to_csv(ws)}` : "";
+          })
+          .filter(Boolean)
+          .join("\n\n")
+          .trim();
+        if (!sheetTexts) {
+          throw new Error("Không đọc được dữ liệu từ tệp Excel.");
+        }
+        parts = [{ text: `${promptText}\n\nNỘI DUNG BẢNG TÍNH EXCEL:\n${sheetTexts}` }];
+      } else if (isPlainText) {
+        const decodedText = fileBuffer.toString("utf-8").trim();
+        if (!decodedText) {
+          throw new Error("Tệp văn bản không có nội dung.");
+        }
+        parts = [{ text: `${promptText}\n\nNỘI DUNG VĂN BẢN:\n${decodedText}` }];
+      } else {
+        parts = [
+          { text: promptText },
+          {
+            inlineData: {
+              mimeType: detectedMime,
+              data: cleanBase64
+            }
+          }
+        ];
+      }
       
       const payloadOptions = {
         contents: [{ role: "user", parts }],
         config: {
-          temperature: 0.1,
           responseMimeType: "application/json",
           responseSchema
         }

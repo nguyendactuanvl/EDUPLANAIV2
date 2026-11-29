@@ -164,40 +164,56 @@ export function Gamification() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            
           },
-          body: JSON.stringify({ file: base64, type: "students" })
+          body: JSON.stringify({
+            file: base64,
+            type: "students",
+            fileName: file.name,
+            mimeType: file.type || ""
+          })
         });
         const text = await res.text();
         const data = parseApiResponse<any>(text);
-        
-        if (data.students && Array.isArray(data.students)) {
-          const newStudents = data.students.map((name: string, i: number) => ({
-            id: `hs_${Date.now()}_${i}`,
-            name, role: "", isFixed: false
-          }));
-          
+
+        if (!res.ok) {
+          throw new Error(data?.error || data?.message || "Không thể trích xuất danh sách học sinh từ tệp này.");
+        }
+
+        if (data.students && Array.isArray(data.students) && data.students.length > 0) {
+          const newStudents = data.students
+            .map((name: any) => String(name || "").trim())
+            .filter(Boolean)
+            .map((name: string, i: number) => ({
+              id: `hs_${Date.now()}_${i}`,
+              name, role: "", isFixed: false
+            }));
+
+          if (newStudents.length === 0) {
+            showDialog('alert', "Lỗi: Không tìm thấy tên học sinh trong tệp đã tải lên.");
+            return;
+          }
+
           if (students.length > 0) {
-            showDialog('confirm_upload', "Lớp này đã có danh sách. Ghi đè (Xóa cũ) hay Thêm nối tiếp?", 
+            showDialog('confirm_upload', "Lớp này đã có danh sách. Ghi đè (Xóa cũ) hay Thêm nối tiếp?",
               () => {
                  saveStudents(newStudents);
-                 showDialog('alert', `Trích xuất thành công ${data.students.length} học sinh!`);
-              }, 
+                 showDialog('alert', `Trích xuất thành công ${newStudents.length} học sinh!`);
+              },
               () => {
                  saveStudents([...students, ...newStudents]);
-                 showDialog('alert', `Trích xuất thành công ${data.students.length} học sinh!`);
+                 showDialog('alert', `Trích xuất thành công ${newStudents.length} học sinh!`);
               }
             );
           } else {
              saveStudents(newStudents);
-             showDialog('alert', `Trích xuất thành công ${data.students.length} học sinh!`);
+             showDialog('alert', `Trích xuất thành công ${newStudents.length} học sinh!`);
           }
         } else {
-          showDialog('alert', "Lỗi: Không tìm thấy tên học sinh");
+          showDialog('alert', "Lỗi: Không tìm thấy tên học sinh trong tệp đã tải lên.");
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(err);
-        showDialog('alert', "Lỗi: " + (err.message || "Có lỗi xảy ra khi trích xuất. Vui lòng kiểm tra API Key."));
+        showDialog('alert', "Lỗi: " + (err?.message || "Có lỗi xảy ra khi trích xuất. Vui lòng kiểm tra lại tệp hoặc API Key."));
       } finally {
         setIsExtractingSt(false);
         e.target.value = '';
@@ -502,8 +518,8 @@ export function Gamification() {
                 
                 <label className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md shadow-sm border cursor-pointer transition-colors ${isExtractingSt ? 'bg-slate-100 text-slate-400 border-slate-200' : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'}`}>
                   {isExtractingSt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{isExtractingSt ? "Đang quét AI..." : "Tải Danh sách (Ảnh/PDF)"}</span>
-                  <input type="file" className="hidden" accept="image/*,.pdf,.doc,.docx" onChange={handleStUpload} disabled={isExtractingSt} />
+                  <span className="hidden sm:inline">{isExtractingSt ? "Đang quét AI..." : "Tải Danh sách (Ảnh/PDF/Word/Excel)"}</span>
+                  <input type="file" className="hidden" accept="image/*,.pdf,.doc,.docx,.xlsx,.xls,.csv,.txt" onChange={handleStUpload} disabled={isExtractingSt} />
                 </label>
 
               <div className="flex w-full mt-2 sm:mt-0 gap-2 flex-wrap">
