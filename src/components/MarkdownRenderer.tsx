@@ -527,9 +527,23 @@ const isGenuineChoiceOptionText = (rawText: string): boolean => {
   return true;
 };
 
+const EXAM_END_MARKER_PREVIEW_RE =
+  /^\s*(?:\*{0,2}|_{0,2})(?:[-–—=*~·•]\s*){2,}H[Ếế]T\.?(?:\s*[-–—=*~·•]){2,}(?:\*{0,2}|_{0,2})\s*$/i;
+
 const markdownFullComponents = {
   script: () => null,
   p: ({ node, children, ...props }: any) => {
+    const plainText = getNodePlainText(children).trim();
+    if (/^[\\]+$/.test(plainText)) {
+      return null;
+    }
+    if (EXAM_END_MARKER_PREVIEW_RE.test(plainText)) {
+      return (
+        <div className="my-5 text-center font-bold tracking-wide text-slate-900" {...cleanProps(props)}>
+          {children}
+        </div>
+      );
+    }
     const firstChild = React.Children.toArray(children)[0];
     const isQuestion = typeof firstChild === 'string' && /^\s*(?:\*\*)?(?:Câu|Bài|\d+\.)\s*\d*/i.test(firstChild);
     return (
@@ -829,8 +843,21 @@ export const MarkdownRenderer = React.memo(({
     // Normalize array and table environments (repair \begin{array} column specifiers and remove inner blank lines)
     res = normalizeArrayAndTableEnvironments(res);
 
-    // Clean leaked undefined/null strings
+    // Clean leaked undefined/null strings and stray standalone backslash lines outside math/code blocks
     res = res.replace(/(?<![a-zA-Z0-9_\$])(?:undefined|null)(?![a-zA-Z0-9_\$])/g, () => '');
+    {
+      const savedBlocks: string[] = [];
+      res = res.replace(/```[\s\S]*?```|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, (m) => {
+        const idx = savedBlocks.length;
+        savedBlocks.push(m);
+        return `\uE038${idx}\uE039`;
+      });
+      res = res
+        .replace(/^[ \t]*\\+[ \t]*$/gm, '')
+        .replace(/^[ \t]*\\+(?=(?:[-–—=*~·•]\s*){2,}H[Ếế]T)/gmi, '')
+        .replace(/([^\s\\])[ \t]*\\[ \t]*$/gm, '$1');
+      res = res.replace(/\uE038(\d+)\uE039/g, (_m, idx) => savedBlocks[Number(idx)] || '');
+    }
 
     // 1. Chuyển đổi trực tiếp các BẢNG BIẾN THIÊN (BBT) Markdown table sang <svg-wrapper>
     // (Bỏ qua khi disableAutoBbtSvg = true, ví dụ ở chức năng PDF sang Word để giữ nguyên ảnh gốc 100%)

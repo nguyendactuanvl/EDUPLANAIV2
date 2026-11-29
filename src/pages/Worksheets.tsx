@@ -7,7 +7,7 @@ import { BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveCon
 import { 
   BookOpen, Download, AlertCircle, Edit3, Eye, Printer, Share2, Copy, CheckCircle2, 
   ExternalLink, Upload, FileText, Palette, LayoutTemplate, GitFork, Sparkles, Zap, Image as ImageIcon, Sliders, Check,
-  TrendingUp, BarChart2, Plus, Box, BarChart3, School, User, Wand2, Users, BarChart, Loader2, FileSpreadsheet, Trash2, RefreshCw, X, ShieldCheck, Key
+  TrendingUp, BarChart2, Plus, Box, BarChart3, School, User, Wand2, Users, BarChart, Loader2, FileSpreadsheet, Trash2, RefreshCw, X, ShieldCheck, Key, Columns2
 } from "lucide-react";
 import { StudentExamView } from "./StudentExamView";
 import * as XLSX from "xlsx";
@@ -1996,6 +1996,24 @@ export function Worksheets() {
     });
   };
 
+  const handleExportWordTwoColumn = async () => {
+    await runAfterPreviewReady(async (el) => {
+      const cleanTitle = sanitizeExportName(customLessonName);
+      const blob = await exportHtmlToWord(
+        el,
+        `PhieuHocTap_${cleanTitle}_2Cot_TietKiemGiay.docx`,
+        'omml',
+        false,
+        { layout: 'two-column', showPageNumbers: true }
+      );
+      if (blob) {
+        showToast("✅ Đã tải file Word 2 cột tiết kiệm giấy (có đường kẻ chia cột & đánh số trang)!");
+      } else {
+        showToast("⚠️ Có lỗi khi xuất file Word 2 cột. Vui lòng thử lại.");
+      }
+    });
+  };
+
   const splitContent = (content: string) => {
     // Attempt to split content at first heading or question block mentioning "Bài tập", "Trắc nghiệm", "Câu 1", "Luyện tập"
     const regex = /(?:PHẦN BÀI TẬP|BÀI TẬP|CÂU HỎI TRẮC NGHIỆM|##\s*Bài tập|##\s*Luyện tập|Câu 1:|Câu 1\.|###\s*A\.\s*Trắc nghiệm|##\s*A\.\s*TRẮC NGHIỆM|##\s*Bài tập tự luyện)/i;
@@ -3784,6 +3802,17 @@ export function Worksheets() {
                 >
                   <Download className="w-4 h-4 text-indigo-100" />
                   <span>Xuất Word (MathType)</span>
+                </button>
+
+                {/* Export Word 2 cột in tiết kiệm giấy (có đường chia cột & đánh số trang) */}
+                <button
+                  type="button"
+                  onClick={handleExportWordTwoColumn}
+                  className="px-3.5 py-1.5 sm:py-2 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-md transition-all bg-sky-600 hover:bg-sky-700 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ring-2 ring-sky-400/30"
+                  title="Tải file Word (.docx) định dạng 2 cột in tiết kiệm giấy đẹp mắt, có đường kẻ chia giữa 2 cột và tự động đánh số trang"
+                >
+                  <Columns2 className="w-4 h-4 text-sky-100" />
+                  <span>Word 2 cột (Tiết kiệm giấy)</span>
                 </button>
 
                 {/* Export Word (Ảnh) */}

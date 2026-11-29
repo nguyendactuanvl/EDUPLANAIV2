@@ -4579,8 +4579,8 @@ ${!isSinglePageMode ? '- Giữ đúng thứ tự trang 1, 2, 3... của file g�
 ${figureInstruction}
 
 3. LATEX CHUẨN:
-- Bọc MỌI biến số đơn ($x$, $y$, $m$), tập số ($\\mathbb{R}$, $\\mathbb{Z}$, $\\mathbb{N}$), biểu thức, giới hạn ($\\lim_{x \\to 2^+}$), lượng giác ($\\sin x$, $\\cos x$), phương trình, bất phương trình, tọa độ, vectơ ($\\overrightarrow{AB}$, $\\vec{u}$) và phương án chứa toán trong $...$ hoặc $$...$$.
-- Dùng \\frac (không dùng \\dfrac), \\ge, \\le (luôn có dấu cách sau \\ge, \\le, \\neq); không bọc câu tiếng Việt trong dấu $.
+- Bọc MỌI biến số đơn ($x$, $y$, $m$), tập số ($\\mathbb{R}$, $\\mathbb{Z}$, $\\mathbb{N}$), biểu thức, giới hạn ($\\lim_{x \\to 2^+}$), lượng giác ($\\sin x$, $\\cos x$, $\\tan x$, $\\cot x$), lôgarit ($\\ln x$, $\\log_a b$), phương trình, bất phương trình, tọa độ, vectơ ($\\overrightarrow{AB}$, $\\vec{u}$) và phương án chứa toán trong $...$ hoặc $$...$$. Luôn có dấu \\ trước \\sin, \\cos, \\tan, \\cot, \\lim, \\ln, \\log (vd: $P = 10\\cos\\alpha$, KHÔNG viết $10cos\\alpha$).
+- Dùng \\frac (không dùng \\dfrac), \\ge, \\le (luôn có dấu cách sau \\ge, \\le, \\neq); không bọc câu tiếng Việt trong dấu $; TUYỆT ĐỐI KHÔNG xuất dòng chỉ chứa dấu \\ hoặc \\\\ lẻ loi ngoài khối toán.
 
 Chỉ xuất nội dung Markdown đã số hóa, không thêm lời chào hay giải thích.`;
 

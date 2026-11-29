@@ -5,7 +5,7 @@ import {
   Upload, X, FileText, Loader2, Download, AlertCircle, 
   Clipboard, CheckCircle2, Clock, Layers, Sliders, Sparkles, Zap, Wand2,
   Image as ImageIcon, Scissors, FileCode, Palette, TrendingUp,
-  Plus, Trash2, ChevronLeft, ChevronRight
+  Plus, Trash2, ChevronLeft, ChevronRight, Columns2
 } from 'lucide-react';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { parseApiResponse, normalizeOcrChoicesAndFormatting, normalizeMathText } from '../lib/utils';
@@ -260,6 +260,20 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
     /^[ \t]*(?:\*{0,2}|_{0,2})Trang\s+\d+\s*\/\s*\d+(?:\s*[-–—|]\s*(?:Mã\s*đề\s*[\w-]+|[^\n]{1,40}))?(?:\*{0,2}|_{0,2})[ \t]*$/gmi,
     ''
   );
+
+  // Strip stray standalone backslash lines ("\" or "\\") and leading escape before "----- HẾT -----" outside math blocks
+  const mathProtected: string[] = [];
+  text = text.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, (m) => {
+    const idx = mathProtected.length;
+    mathProtected.push(m);
+    return `\uE026${encodePuaNum(idx)}\uE027`;
+  });
+  text = text
+    .replace(/^[ \t]*\\+[ \t]*$/gm, '')
+    .replace(/^[ \t]*\\+(?=(?:[-–—=*~·•]\s*){2,}H[Ếế]T)/gmi, '')
+    .replace(/([^\s\\])[ \t]*\\[ \t]*$/gm, '$1')
+    .replace(/\n{3,}/g, '\n\n');
+  text = text.replace(/\uE026([\uE200-\uE209]+)\uE027/g, (_m, enc) => mathProtected[decodePuaNum(enc)] || '');
 
   // Ensure line break before PHẦN I / PHẦN II / PHẦN III if glued to title
   text = text.replace(/([^\n])(PHẦN\s+[IVX]+[\.\:\s])/g, '$1\n\n$2');
@@ -1426,6 +1440,17 @@ export function PdfToWord() {
     );
   };
 
+  const handleExportWordTwoColumn = () => {
+    if (!resultText || !exportRef.current) return;
+    exportHtmlToWord(
+      exportRef.current,
+      `TaiLieu_DaChuyenDoi_${new Date().getTime()}_2Cot_TietKiemGiay.docx`,
+      'omml',
+      false,
+      { layout: 'two-column', showPageNumbers: true }
+    );
+  };
+
   const handleExportLatex = () => {
     if (!resultText) return;
     const rawName = selectedFile
@@ -2041,6 +2066,14 @@ export function PdfToWord() {
                   title={isUploading ? 'Đang số hóa đầy đủ các trang theo đúng thứ tự gốc...' : 'Xuất file Word (.docx) công thức chuẩn Word MathType'}
                 >
                   <Download className="w-4 h-4" /> Xuất Word (MathType)
+                </button>
+                <button 
+                  onClick={handleExportWordTwoColumn}
+                  disabled={isUploading}
+                  className="flex items-center gap-2 px-4 py-2 bg-sky-600 text-white rounded-lg hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm font-bold text-xs cursor-pointer ring-2 ring-sky-400/30"
+                  title={isUploading ? 'Đang số hóa đầy đủ các trang theo đúng thứ tự gốc...' : 'Tải file Word (.docx) định dạng 2 cột in tiết kiệm giấy đẹp mắt, có đường kẻ chia giữa 2 cột và tự động đánh số trang'}
+                >
+                  <Columns2 className="w-4 h-4 text-sky-100" /> Word 2 cột (Tiết kiệm giấy)
                 </button>
                 <button 
                   onClick={handleExportLatex}

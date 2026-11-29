@@ -231,11 +231,31 @@ export function fixTrigAndMathSyntax(text: string): string {
   // 1. Cân bằng \left và \right phòng chống lỗi KaTeX/MathJax "Missing \left or extra \right"
   s = fixUnbalancedLeftRight(s);
 
-  // 2. Sửa các lệnh lượng giác/logarit/giới hạn/lượng giác ngược dính chữ hoặc dính số (vd: \sinA -> \sin A, \cosB -> \cos B, cos60 -> \cos 60, \cos 30 -> \cos 30)
+  // 2. Sửa các lệnh lượng giác/logarit/giới hạn/lượng giác ngược dính chữ hoặc dính số (vd: \sinA -> \sin A, \cosB -> \cos B, cos60 -> \cos 60, 10cos\alpha -> 10\cos\alpha)
   s = s.replace(/(?<![\\a-zA-Z])(arcsin|arccos|arctan|sin|cos|tan|cot)(?=\d)/g, '\\$1 ');
-  s = s.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g, (mathSeg) =>
-    mathSeg.replace(/(?<![\\a-zA-Z])(arcsin|arccos|arctan|sin|cos|tan|cot)(?![a-zA-Z])(?=\s*(?:\d|[A-Za-z]\b|\\|\(|\{|\^))/g, '\\$1')
-  );
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g, (mathSeg) => {
+    const protectedText: string[] = [];
+    let inner = mathSeg.replace(/\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt)\s*\{[^{}]*\}/g, (m) => {
+      const idx = protectedText.length;
+      protectedText.push(m);
+      return `\uE032${idx}\uE033`;
+    });
+    inner = inner
+      .replace(
+        /(?<![\\a-zA-Z])(arcsin|arccos|arctan|sinh|cosh|tanh|coth|sin|cos|tan|cot|lim|ln|log)(?![a-zA-Z])(?=\s*(?:\d|[A-Za-z]\b|\\|\(|\{|\^|_))/g,
+        '\\$1'
+      )
+      .replace(
+        /(?<![\\a-zA-Z])(arcsin|arccos|arctan|sin|cos|tan|cot)(?=[xyzabtnu](?![a-zA-Z]))/g,
+        '\\$1 '
+      );
+    inner = inner.replace(/\uE032(\d+)\uE033/g, (_m, idx) => protectedText[Number(idx)] || '');
+    inner = inner.replace(
+      /(\d)(\\(?:text|mathrm)\s*\{\s*(?:mm|cm|dm|km|m|kg|g|ml|l|s|h|Hz|kHz|MHz|mA|kV|kW|kJ)\s*\})/g,
+      '$1\\,$2'
+    );
+    return inner;
+  });
   s = s.replace(/\\(sin|cos|tan|cot|lim|ln|log|arcsin|arccos|arctan)(?!h\b)([A-Za-z0-9])(?![a-zA-Z])/g, (_m, fn, arg) => `\\${fn} ${arg}`);
 
   // 3. Chuẩn hóa khoảng cách quanh dấu $$ và dọn dẹp số lượng $ thừa
@@ -550,11 +570,8 @@ export function fixBrokenLatexSyntax(text: string): string {
   s = s.replace(/\\sqrt\{([^{}]*)\$([^{}]*)\}/g, '\\sqrt{$1$2}');
   s = s.replace(/\\vec\{([^{}]*)\$([^{}]*)\}/g, '\\vec{$1$2}');
 
-  // 2. Fix sub/superscript brackets when opening brace is missing: u_n + 1} -> u_{n+1}, u_k - 1} -> u_{k-1}
-  s = s.replace(/\b([uSa-zA-Z])_([a-zA-Z0-9]+)\s*\+\s*(\d+)\}/g, '$1_{$2+$3}');
-  s = s.replace(/\b([uSa-zA-Z])_([a-zA-Z0-9]+)\s*-\s*(\d+)\}/g, '$1_{$2-$3}');
-  s = s.replace(/\b([uSa-zA-Z])_\{([a-zA-Z0-9]+)\}\s*-\s*(\d+)\}/g, '$1_{$2-$3}');
-  s = s.replace(/\b([uSa-zA-Z])_\{([a-zA-Z0-9]+)\}\s*\+\s*(\d+)\}/g, '$1_{$2+$3}');
+  // 2. Fix orphan subscript closing brace ONLY when unbalanced at brace depth 0 (never eat closing `}` of \frac{...}{...u_n + 1} or \sqrt{a_n + 1})
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g, (seg) => repairOrphanSubscriptBraceInTex(seg));
 
   // 3. Fix space after backslash in arrows: \ Leftrightarrow -> \Leftrightarrow, \ Rightarrow -> \Rightarrow
   s = s.replace(/\\\s+(Leftrightarrow|Rightarrow|Leftarrow|iff|implies)\b/gi, '\\$1');
@@ -2840,13 +2857,31 @@ export function wrapUnenclosedLatexMath(text: string): string {
   return s;
 }
 
+function stripStrayBackslashLines(input: string): string {
+  if (!input || !input.includes('\\')) return input;
+  const protectedBlocks: string[] = [];
+  let s = input.replace(/```[\s\S]*?```|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, (m) => {
+    const idx = protectedBlocks.length;
+    protectedBlocks.push(m);
+    return `\uE034${idx}\uE035`;
+  });
+  // Remove standalone lines containing only stray backslashes (e.g. "\" or "\\") outside math/code blocks
+  s = s.replace(/^[ \t]*\\+[ \t]*$/gm, '');
+  // Remove leading backslash escaping dash-wrapped exam-end marker (e.g. "\----- HẾT -----")
+  s = s.replace(/^[ \t]*\\+(?=(?:[-–—=*~·•]\s*){2,}H[Ếế]T)/gmi, '');
+  // Remove trailing lone backslash hard-breaks at end of prose lines (e.g. "... biểu thức $P$. \")
+  s = s.replace(/([^\s\\])[ \t]*\\[ \t]*$/gm, '$1');
+  s = s.replace(/\n{3,}/g, '\n\n');
+  return s.replace(/\uE034(\d+)\uE035/g, (_m, idx) => protectedBlocks[Number(idx)] || '');
+}
+
 export function preprocessMathText(
   text: any,
   options?: { preserveOriginalNumbering?: boolean }
 ): string {
   if (text === null || text === undefined) return '';
   const { masked: mediaMasked, tokens: mediaTokens } = protectHtmlMediaTags(String(text));
-  let str = mediaMasked;
+  let str = stripStrayBackslashLines(mediaMasked);
   str = fixAndMergeMathArrows(str);
   str = wrapUnenclosedLatexMath(str);
   str = cleanSectionTitles(str);
@@ -2864,9 +2899,57 @@ export function preprocessMathText(
   str = formatQuickAnswerTables(str);
   str = cleanSectionTitles(str);
   str = fixAndMergeMathArrows(str);
+  str = stripStrayBackslashLines(str);
   return restoreHtmlMediaTags(str, mediaTokens);
 }
 
+
+/**
+ * Safely repairs orphan subscript closing braces like `u_n+1}` -> `u_{n+1}` or `u_{n}-1}` -> `u_{n-1}`
+ * ONLY when the formula has more unescaped `}` than `{` AND brace nesting depth before the match is 0.
+ * Never steals legitimate closing `}` from `\frac{u_n}{7(n+1)u_n + 1}`, `\sqrt{a_n + 1}`, `2^{x_1 + 1}`, etc.
+ */
+function repairOrphanSubscriptBraceInTex(tex: string): string {
+  if (!tex || !tex.includes('}')) return tex;
+  const openCount = (tex.match(/(?<!\\)\{/g) || []).length;
+  const closeCount = (tex.match(/(?<!\\)\}/g) || []).length;
+  if (closeCount <= openCount) return tex;
+
+  let out = tex;
+  const patterns: [RegExp, (m: RegExpExecArray) => string][] = [
+    [/\b([uSa-zA-Z])_([a-zA-Z0-9]+)\s*([+-])\s*(\d+)\}/g, (m) => `${m[1]}_{${m[2]}${m[3]}${m[4]}}`],
+    [/\b([uSa-zA-Z])_\{([a-zA-Z0-9]+)\}\s*([+-])\s*(\d+)\}/g, (m) => `${m[1]}_{${m[2]}${m[3]}${m[4]}}`],
+  ];
+
+  for (const [re, replacer] of patterns) {
+    let excess = (out.match(/(?<!\\)\}/g) || []).length - (out.match(/(?<!\\)\{/g) || []).length;
+    if (excess <= 0) break;
+
+    let res = '';
+    let lastIdx = 0;
+    let m: RegExpExecArray | null;
+    re.lastIndex = 0;
+    while (excess > 0 && (m = re.exec(out)) !== null) {
+      let depth = 0;
+      for (let i = 0; i < m.index; i++) {
+        if (out[i] === '\\' && (out[i + 1] === '{' || out[i + 1] === '}')) {
+          i++;
+          continue;
+        }
+        if (out[i] === '{') depth++;
+        else if (out[i] === '}' && depth > 0) depth--;
+      }
+      if (depth === 0) {
+        res += out.slice(lastIdx, m.index) + replacer(m);
+        lastIdx = m.index + m[0].length;
+        excess--;
+      }
+    }
+    res += out.slice(lastIdx);
+    out = res;
+  }
+  return out;
+}
 
 /**
  * Hàm tiền xử lý nhẹ dành riêng cho chuỗi LaTeX bên trong cặp dấu $...$ của MathJax preFilter.
@@ -2917,13 +3000,42 @@ export function cleanInnerMathLatex(tex: any): string {
   s = s.replace(/\\geq(?![a-zA-Z])/g, '\\ge ');
   s = s.replace(/\\leq(?![a-zA-Z])/g, '\\le ');
   s = s.replace(/\\{2,}(Leftarrow|Rightarrow|Leftrightarrow|iff|implies)\b/gi, '\\$1');
-  s = s.replace(/\b([uSa-zA-Z])_([a-zA-Z0-9]+)\s*\+\s*(\d+)\}/g, '$1_{$2+$3}');
-  s = s.replace(/\b([uSa-zA-Z])_([a-zA-Z0-9]+)\s*-\s*(\d+)\}/g, '$1_{$2-$3}');
+  // Fix un-escaped trig/log/lim operators inside pure TeX (skipping \text/\mathrm/\operatorname)
+  const textTokens: string[] = [];
+  s = s.replace(/\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt)\s*\{[^{}]*\}/g, (m) => {
+    const idx = textTokens.length;
+    textTokens.push(m);
+    return `\uE036${idx}\uE037`;
+  });
+  s = s.replace(
+    /(?<![\\a-zA-Z])(arcsin|arccos|arctan|sinh|cosh|tanh|coth|sin|cos|tan|cot|lim|ln|log)(?![a-zA-Z])(?=\s*(?:\d|[A-Za-z]\b|\\|\(|\{|\^|_))/g,
+    '\\$1'
+  );
+  s = s.replace(
+    /(?<![\\a-zA-Z])(arcsin|arccos|arctan|sin|cos|tan|cot)(?=[xyzabtnu](?![a-zA-Z]))/g,
+    '\\$1 '
+  );
+  s = s.replace(/\uE036(\d+)\uE037/g, (_m, idx) => textTokens[Number(idx)] || '');
+  s = s.replace(
+    /(\d)(\\(?:text|mathrm)\s*\{\s*(?:mm|cm|dm|km|m|kg|g|ml|l|s|h|Hz|kHz|MHz|mA|kV|kW|kJ)\s*\})/g,
+    '$1\\,$2'
+  );
+  s = repairOrphanSubscriptBraceInTex(s);
   s = s.replace(/\\frac\s*\{\s*u_?1\s*\(\s*1\s*-\s*q\s*\^?\s*\{?n\}?\s*\)\s*\}\s*\{\s*1\s*\}\s*-\s*q\s*\}/g, '\\frac{u_1(1-q^n)}{1-q}');
   s = s.replace(/\\frac\s*\{\s*u_?1\s*\(\s*q\s*\^?\s*\{?n\}?\s*-\s*1\s*\)\s*\}\s*\{\s*1\s*\}\s*-\s*q\s*\}/g, '\\frac{u_1(q^n-1)}{q-1}');
   s = repairUnbalancedMathBraces(s);
   s = s.replace(/\\frac\s+([\+\-]?[0-9a-zA-Z_\^\(\)\+\-\s]+)\}\s*\{([^{}\$\n]+)\}/g, '\\frac{$1}{$2}');
   s = s.replace(/\\frac\s*\{([^{}\$\n]+)\}\s+([\+\-]?[0-9a-zA-Z_\^\(\)\+\-\s]+)\}/g, '\\frac{$1}{$2}');
+
+  // Đóng ngoặc nhọn còn thiếu bên trong \begin{cases}...\end{cases} TRƯỚC \end{cases} để tránh nuốt \end{cases}
+  s = s.replace(/(\\begin\s*\{cases\*?\})([\s\S]*?)(\\end\s*\{cases\*?\})/gi, (full, b, body, e) => {
+    const o = (body.match(/(?<!\\)\{/g) || []).length;
+    const c = (body.match(/(?<!\\)\}/g) || []).length;
+    if (o > c) {
+      return `${b}${body}${'}'.repeat(Math.min(20, o - c))}${e}`;
+    }
+    return full;
+  });
 
   // Sửa lỗi Extra close brace or missing open brace: cân bằng ngoặc nhọn { và } trong biểu thức TeX
   const openCount = (s.match(/(?<!\\)\{/g) || []).length;
