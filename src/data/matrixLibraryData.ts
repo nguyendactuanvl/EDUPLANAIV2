@@ -1,6 +1,31 @@
 // ============================================================================
 // DATA TYPES
 // ============================================================================
+import {
+  TEMPLATE_TOAN_10_CK1,
+  TEMPLATE_TOAN_10_GK2,
+  TEMPLATE_TOAN_10_CK2,
+  TEMPLATE_TOAN_11_GK1_NEW,
+  TEMPLATE_TOAN_11_CK1,
+  TEMPLATE_TOAN_11_GK2,
+  TEMPLATE_TOAN_11_CK2,
+  TEMPLATE_TOAN_12_GK1_NEW,
+  TEMPLATE_TOAN_12_CK1,
+  TEMPLATE_TOAN_12_GK2,
+  TEMPLATE_TOAN_12_CK2
+} from './mathMatrixTemplatesGDPT2018';
+
+export {
+  TEMPLATE_TOAN_10_CK1,
+  TEMPLATE_TOAN_10_GK2,
+  TEMPLATE_TOAN_10_CK2,
+  TEMPLATE_TOAN_11_CK1,
+  TEMPLATE_TOAN_11_GK2,
+  TEMPLATE_TOAN_11_CK2,
+  TEMPLATE_TOAN_12_CK1,
+  TEMPLATE_TOAN_12_GK2,
+  TEMPLATE_TOAN_12_CK2
+};
 
 export interface MatrixRowItem {
   id: string;
@@ -571,33 +596,8 @@ export interface ExamMatrixTemplate {
   topicsList: string[];
 }
 
-// 1. MÔN TOÁN 11 - GIỮA KÌ I (MẪU CHUẨN THPT EDUPLAN AI 2026-2027)
-export const TEMPLATE_TOAN_11_GK1: ExamMatrixTemplate = {
-  id: 'matrix_toan_11_gk1',
-  subjectId: 'toan',
-  subjectName: 'Toán học',
-  grade: '11',
-  semester: 'Giữa kì I',
-  title: 'Đề kiểm tra Giữa học kì I Môn Toán - Khối 11 (Chuẩn GDPT 2018 - THPT EDUPLAN AI)',
-  badge: 'Khung ma trận 19 cột THPT EDUPLAN AI 2026-2027',
-  description: 'Mẫu ma trận 19 cột và bản đặc tả chi tiết 28 lệnh hỏi (Nhiều lựa chọn 12 câu, Đúng-Sai 2 câu 8 ý, Trả lời ngắn 4 câu, Tự luận 4 câu; Tỉ lệ 40% - 30% - 30%).',
-  durationMinutes: 90,
-  totalPoints: 10,
-  competencyHeaders: {
-    c1: 'Biết',
-    c2: 'Hiểu',
-    c3: 'Vận dụng'
-  },
-  qCounts: { mc: 12, tf: 2, sa: 4, essay: 4 },
-  matrixRows: VINHLOC_MATRIX_11,
-  specUnits: VINHLOC_SPEC_11,
-  topicsList: [
-    'Hàm số lượng giác và phương trình lượng giác',
-    'Dãy số. Cấp số cộng và cấp số nhân',
-    'Các số đặc trưng đo xu thế trung tâm của mẫu số liệu ghép nhóm',
-    'Quan hệ song song trong không gian'
-  ]
-};
+// 1. MÔN TOÁN 11 - GIỮA KÌ I (MẪU CHUẨN THPT EDUPLAN AI - KNTT)
+export const TEMPLATE_TOAN_11_GK1: ExamMatrixTemplate = TEMPLATE_TOAN_11_GK1_NEW;
 
 // 2. MÔN TOÁN 10 - GIỮA KÌ I (MẪU KHUNG 19 CỘT THPT EDUPLAN AI)
 export const TEMPLATE_TOAN_10_GK1: ExamMatrixTemplate = {
@@ -626,31 +626,8 @@ export const TEMPLATE_TOAN_10_GK1: ExamMatrixTemplate = {
   ]
 };
 
-// 3. MÔN TOÁN 12 - GIỮA KÌ I (MẪU KHUNG 19 CỘT THPT EDUPLAN AI)
-export const TEMPLATE_TOAN_12_GK1: ExamMatrixTemplate = {
-  id: 'matrix_toan_12_gk1',
-  subjectId: 'toan',
-  subjectName: 'Toán học',
-  grade: '12',
-  semester: 'Giữa kì I',
-  title: 'Đề kiểm tra Giữa học kì I Môn Toán - Khối 12 (Chuẩn GDPT 2018 - THPT EDUPLAN AI)',
-  badge: 'Khung ma trận 19 cột THPT EDUPLAN AI 2026-2027',
-  description: 'Mẫu ma trận 19 cột và bản đặc tả chuẩn GDPT 2018 theo định dạng THPT EDUPLAN AI (Ứng dụng đạo hàm khảo sát hàm số, Vectơ và Hệ trục tọa độ Oxyz; Tỉ lệ 40% - 30% - 30%).',
-  durationMinutes: 90,
-  totalPoints: 10,
-  competencyHeaders: {
-    c1: 'Biết',
-    c2: 'Hiểu',
-    c3: 'Vận dụng'
-  },
-  qCounts: { mc: 12, tf: 2, sa: 4, essay: 4 },
-  matrixRows: VINHLOC_MATRIX_12,
-  specUnits: VINHLOC_SPEC_12,
-  topicsList: [
-    'Ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số',
-    'Tọa độ của vectơ trong không gian'
-  ]
-};
+// 3. MÔN TOÁN 12 - GIỮA KÌ I (MẪU KHUNG 19 CỘT THPT EDUPLAN AI - KNTT)
+export const TEMPLATE_TOAN_12_GK1: ExamMatrixTemplate = TEMPLATE_TOAN_12_GK1_NEW;
 
 // 4. MÔN VẬT LÍ 11 - GIỮA KÌ I
 export const TEMPLATE_VAT_LI_11_GK1: ExamMatrixTemplate = {
@@ -1111,9 +1088,20 @@ export const TEMPLATE_NGU_VAN_11_GK1: ExamMatrixTemplate = {
 
 // DANH MỤC TẤT CẢ MẪU MA TRẬN TRONG THƯ VIỆN
 export const ALL_MATRIX_TEMPLATES: ExamMatrixTemplate[] = [
-  TEMPLATE_TOAN_11_GK1,
+  // Bộ đầy đủ 12 mẫu Môn Toán GDPT 2018 (Khối 10, 11, 12 × GK1, CK1, GK2, CK2)
   TEMPLATE_TOAN_10_GK1,
+  TEMPLATE_TOAN_10_CK1,
+  TEMPLATE_TOAN_10_GK2,
+  TEMPLATE_TOAN_10_CK2,
+  TEMPLATE_TOAN_11_GK1,
+  TEMPLATE_TOAN_11_CK1,
+  TEMPLATE_TOAN_11_GK2,
+  TEMPLATE_TOAN_11_CK2,
   TEMPLATE_TOAN_12_GK1,
+  TEMPLATE_TOAN_12_CK1,
+  TEMPLATE_TOAN_12_GK2,
+  TEMPLATE_TOAN_12_CK2,
+  // Các môn học khác
   TEMPLATE_VAT_LI_11_GK1,
   TEMPLATE_HOA_HOC_11_GK1,
   TEMPLATE_SINH_HOC_11_GK1,

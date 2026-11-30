@@ -179,7 +179,7 @@ export function ExamGenerator() {
   const [selectedStatsExamId, setSelectedStatsExamId] = useState<string>("");
   const [showCompetencyMatrixModal, setShowCompetencyMatrixModal] = useState(false);
   const [showAiMatrixSuggestModal, setShowAiMatrixSuggestModal] = useState(false);
-  const [matrixViewMode, setMatrixViewMode] = useState<'competency' | 'standard'>('competency');
+  const [matrixViewMode, setMatrixViewMode] = useState<'competency' | 'standard'>('standard');
   const [competencyMatrixRows, setCompetencyMatrixRows] = useState<MatrixRowItem[]>(SAMPLE_COMPETENCY_MATRIX_11);
   const [competencySpecRows, setCompetencySpecRows] = useState<SpecUnitItem[]>(SAMPLE_SPEC_LIST_11);
 
@@ -3100,18 +3100,18 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
                           <button
                             type="button"
+                            onClick={() => setMatrixViewMode('standard')}
+                            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${matrixViewMode === 'standard' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-700 hover:bg-white'}`}
+                          >
+                            <span>Ma trận theo dạng trắc nghiệm (Truyền thống)</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setMatrixViewMode('competency')}
                             className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${matrixViewMode === 'competency' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-700 hover:bg-white'}`}
                           >
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>Ma trận Năng lực & Bảng đặc tả (Mẫu hình ảnh)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setMatrixViewMode('standard')}
-                            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${matrixViewMode === 'standard' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-700 hover:bg-white'}`}
-                          >
-                            <span>Ma trận theo dạng trắc nghiệm (Truyền thống)</span>
                           </button>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">

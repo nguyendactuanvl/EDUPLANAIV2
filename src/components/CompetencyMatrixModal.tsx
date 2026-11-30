@@ -1248,7 +1248,7 @@ export function CompetencyMatrixModal({
                     ))}
                   </div>
 
-                  {/* Lọc Khối Lớp */}
+                  {/* Thanh lọc nhanh 2 tầng: Tầng 1 - Khối */}
                   <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
                     <span className="text-[11px] font-bold text-slate-400 px-1.5">Khối:</span>
                     {['all', '10', '11', '12'].map(gr => (
@@ -1262,7 +1262,32 @@ export function CompetencyMatrixModal({
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                         }`}
                       >
-                        {gr === 'all' ? 'Tất cả' : `Lớp ${gr}`}
+                        {gr === 'all' ? 'Tất cả' : `Khối ${gr}`}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Thanh lọc nhanh 2 tầng: Tầng 2 - Kì kiểm tra */}
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                    <span className="text-[11px] font-bold text-slate-400 px-1.5">Kì kiểm tra:</span>
+                    {[
+                      { id: 'all', label: 'Tất cả' },
+                      { id: 'Giữa kì I', label: 'Giữa kì I' },
+                      { id: 'Cuối kì I', label: 'Cuối kì I' },
+                      { id: 'Giữa kì II', label: 'Giữa kì II' },
+                      { id: 'Cuối kì II', label: 'Cuối kì II' }
+                    ].map(sem => (
+                      <button
+                        key={sem.id}
+                        type="button"
+                        onClick={() => setSemesterFilter(sem.id)}
+                        className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                          semesterFilter === sem.id
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                        }`}
+                      >
+                        {sem.label}
                       </button>
                     ))}
                   </div>
@@ -2620,22 +2645,22 @@ export function PedagogicalMatrixExportView({
               {/* Dòng 2: Tổng số điểm */}
               <tr className="bg-slate-50 font-bold text-center">
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>Tổng số điểm</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.vd ? vlTotals.scores.nlc.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.vd ? vlTotals.scores.ds.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.vd ? vlTotals.scores.tln.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.biet ? vlTotals.scores.tl.biet.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.vd.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.vd.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold text-emerald-800">10.0đ</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.vd ? vlTotals.scores.nlc.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.vd ? vlTotals.scores.ds.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.vd ? vlTotals.scores.tln.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.biet ? vlTotals.scores.tl.biet.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.vd.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.vd.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold text-emerald-800">{vlTotals.scores.totalScore.toFixed(1)}đ</td>
               </tr>
 
               {/* Dòng 3: Tỉ lệ % */}
@@ -2643,9 +2668,9 @@ export function PedagogicalMatrixExportView({
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>Tỉ lệ %</td>
                 <td className="border border-black p-1 text-center font-bold" colSpan={9}>70% (TNKQ: 7.0 điểm)</td>
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>30% (Tự luận: 3.0 điểm)</td>
-                <td className="border border-black p-1 text-center font-bold">40%</td>
-                <td className="border border-black p-1 text-center font-bold">30%</td>
-                <td className="border border-black p-1 text-center font-bold">30%</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.biet / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.hieu / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.vd / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
                 <td className="border border-black p-1 text-center font-bold text-emerald-800">100%</td>
               </tr>
             </tbody>
@@ -3441,22 +3466,22 @@ export function CompetencyMatrixInlineView({
               {/* Dòng 2: Tổng số điểm */}
               <tr className="bg-slate-50 font-bold text-center">
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>Tổng số điểm</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.vd ? vlTotals.scores.nlc.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.vd ? vlTotals.scores.ds.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.vd ? vlTotals.scores.tln.vd.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.biet ? vlTotals.scores.tl.biet.toFixed(1) : '-'}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.vd.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.biet.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.hieu.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.vd.toFixed(1)}</td>
-                <td className="border border-black p-1 text-center font-bold text-emerald-800">10.0đ</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.nlc.vd ? vlTotals.scores.nlc.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.ds.vd ? vlTotals.scores.ds.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tln.vd ? vlTotals.scores.tln.vd.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.biet ? vlTotals.scores.tl.biet.toFixed(2) : '-'}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tl.vd.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.biet.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.hieu.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold">{vlTotals.scores.tong.vd.toFixed(2)}</td>
+                <td className="border border-black p-1 text-center font-bold text-emerald-800">{vlTotals.scores.totalScore.toFixed(1)}đ</td>
               </tr>
 
               {/* Dòng 3: Tỉ lệ % */}
@@ -3464,9 +3489,9 @@ export function CompetencyMatrixInlineView({
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>Tỉ lệ %</td>
                 <td className="border border-black p-1 text-center font-bold" colSpan={9}>70% (TNKQ: 7.0 điểm)</td>
                 <td className="border border-black p-1 text-center font-bold" colSpan={3}>30% (Tự luận: 3.0 điểm)</td>
-                <td className="border border-black p-1 text-center font-bold">40%</td>
-                <td className="border border-black p-1 text-center font-bold">30%</td>
-                <td className="border border-black p-1 text-center font-bold">30%</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.biet / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.hieu / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
+                <td className="border border-black p-1 text-center font-bold">{`${Number(((vlTotals.scores.tong.vd / (vlTotals.scores.totalScore || 10)) * 100).toFixed(1)).toString().replace('.', ',')}%`}</td>
                 <td className="border border-black p-1 text-center font-bold text-emerald-800">100%</td>
               </tr>
             </tbody>
