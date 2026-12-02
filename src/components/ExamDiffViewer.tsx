@@ -20,6 +20,7 @@ import {
 import { MathView } from './MathView';
 import { cleanQuestionStem, sanitizeExamQuestion, safePrompt } from '../lib/utils';
 import { exportHtmlToWord, downloadAllExamImagesFromElement } from '../lib/exportUtils';
+import { SECTION_NAMES, SECTION_ROMAN, computePerSectionMeta, groupQuestionsBySection, identifyQuestionSection } from '../lib/examMixer';
 
 export interface Question {
   id: number;
@@ -35,6 +36,8 @@ export interface Question {
   imageUrl?: string;
   hasFigure?: boolean;
   originalId?: number;
+  partNumber?: number;
+  originalPartNumber?: number;
   solution?: string;
   explanation?: string;
 }
@@ -361,11 +364,17 @@ export function ExamDiffViewer({
         <h2 style="text-align: center; font-weight: bold; font-size: 16pt;">${examTitle.toUpperCase()}</h2>
         <p style="text-align: center; font-style: italic; font-size: 11pt;">Mã đề thi: ${activeExam.code}</p>
         <hr style="margin: 15px 0;" />
-        ${activeExam.questions
+        ${computePerSectionMeta(activeExam.questions)
           .map(
-            (q, idx) => `
+            (meta) => {
+              const q = meta.question;
+              const secHeader = meta.isFirstOfSection
+                ? `<p style="font-weight: bold; text-transform: uppercase; margin-top: 12pt; margin-bottom: 6pt;">${SECTION_NAMES[meta.section] || `PHẦN ${meta.section}`}</p>`
+                : '';
+              return `
+          ${secHeader}
           <div style="margin-bottom: 15px;">
-            <p><strong>Câu ${idx + 1}:</strong> ${q.content}</p>
+            <p><strong>Câu ${meta.partNumber}:</strong> ${q.content}</p>
             ${
               q.options
                 ? `<div style="margin-left: 20px;">
@@ -374,7 +383,8 @@ export function ExamDiffViewer({
                 : ''
             }
           </div>
-        `
+        `;
+            }
           )
           .join('')}
       `;
@@ -626,16 +636,16 @@ export function ExamDiffViewer({
                 <div className="bg-slate-800/80 px-4 py-2.5 border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-3">
                     <span className="font-bold text-slate-200 text-sm">
-                      Câu {pair.originalIndex + 1} (Đề gốc)
+                      Câu {pair.originalQ.partNumber || pair.shuffledQ.originalPartNumber || (pair.originalIndex + 1)} (Đề gốc)
                     </span>
                     <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
                     <span className="font-bold text-emerald-400 text-sm">
-                      Câu {pair.shuffledIndex + 1} (Mã {selectedCode})
+                      Câu {pair.shuffledQ.partNumber || (pair.shuffledIndex + 1)} (Mã {selectedCode})
                     </span>
 
                     {pair.originalQ.section && (
                       <span className="text-[10px] bg-slate-700 text-slate-300 px-2 py-0.5 rounded font-medium">
-                        Phần {pair.originalQ.section}
+                        Phần {SECTION_ROMAN[pair.originalQ.section] || pair.originalQ.section}
                       </span>
                     )}
                   </div>
@@ -711,7 +721,7 @@ export function ExamDiffViewer({
                 {isEditing && (
                   <div className="p-4 bg-slate-800/90 border-b border-slate-700 space-y-3">
                     <label className="block text-xs font-bold text-slate-300">
-                      Chỉnh sửa trực tiếp nội dung Đề trộn (Mã {selectedCode} - Câu {pair.shuffledIndex + 1}):
+                      Chỉnh sửa trực tiếp nội dung Đề trộn (Mã {selectedCode} - Phần {SECTION_ROMAN[identifyQuestionSection(pair.shuffledQ)]} - Câu {pair.shuffledQ.partNumber || (pair.shuffledIndex + 1)}):
                     </label>
                     <textarea
                       rows={3}
@@ -756,7 +766,7 @@ export function ExamDiffViewer({
                   <div className="p-4 space-y-3 bg-slate-900/40">
                     <div className="flex items-center justify-between text-xs text-slate-400 pb-1 border-b border-slate-800/60">
                       <span className="font-bold text-slate-300">📄 ĐỀ GỐC (Đề số 01)</span>
-                      <span>Thứ tự: Câu {pair.originalIndex + 1}</span>
+                      <span>Thứ tự: Phần {SECTION_ROMAN[identifyQuestionSection(pair.originalQ)]} - Câu {pair.originalQ.partNumber || (pair.originalIndex + 1)}</span>
                     </div>
 
                     {/* Original Content Rendered */}
@@ -810,7 +820,7 @@ export function ExamDiffViewer({
                   <div className="p-4 space-y-3 bg-slate-900/80">
                     <div className="flex items-center justify-between text-xs text-slate-400 pb-1 border-b border-slate-800/60">
                       <span className="font-bold text-emerald-400">🔀 ĐỀ ĐÃ TRỘN (Mã {selectedCode})</span>
-                      <span>Thứ tự: Câu {pair.shuffledIndex + 1}</span>
+                      <span>Thứ tự: Phần {SECTION_ROMAN[identifyQuestionSection(pair.shuffledQ)]} - Câu {pair.shuffledQ.partNumber || (pair.shuffledIndex + 1)}</span>
                     </div>
 
                     {/* Shuffled Content Rendered with highlight for visual tokens */}
@@ -884,10 +894,18 @@ export function ExamDiffViewer({
             </div>
 
             <div className="space-y-6 text-sm leading-relaxed">
-              {activeExam.questions.map((q, idx) => (
-                <div key={idx} className="space-y-2 border-b border-slate-100 pb-4">
+              {computePerSectionMeta(activeExam.questions).map((meta, idx) => {
+                const q = meta.question;
+                return (
+                <React.Fragment key={idx}>
+                  {meta.isFirstOfSection && (
+                    <div className="font-bold text-base uppercase text-slate-900 pt-2 border-t border-slate-200 first:border-t-0">
+                      {SECTION_NAMES[meta.section] || `PHẦN ${meta.section}`}
+                    </div>
+                  )}
+                  <div className="space-y-2 border-b border-slate-100 pb-4">
                   <div className="font-semibold text-slate-900 flex items-start gap-1.5">
-                    <span className="font-bold shrink-0">Câu {idx + 1}:</span>
+                    <span className="font-bold shrink-0">Câu {meta.partNumber}:</span>
                     <div className="flex-1">
                       <MathView content={q.content} />
                     </div>
@@ -914,40 +932,52 @@ export function ExamDiffViewer({
                       ))}
                     </div>
                   )}
-                </div>
-              ))}
+                  </div>
+                </React.Fragment>
+                );
+              })}
             </div>
 
             {/* ANSWER KEY MATRIX AT BOTTOM */}
             <div className="pt-6 border-t-2 border-slate-800 space-y-3">
               <h4 className="font-bold text-center text-base uppercase">BẢNG ĐÁP ÁN MÃ ĐỀ {selectedCode}</h4>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse border border-slate-400 text-xs text-center">
-                  <thead>
-                    <tr className="bg-slate-100 font-bold">
-                      <th className="border border-slate-400 p-1.5">Câu</th>
-                      {activeExam.questions.slice(0, 20).map((_, i) => (
-                        <th key={i} className="border border-slate-400 p-1 w-7">{i + 1}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td className="border border-slate-400 p-1 font-bold bg-slate-50">Đ.Án</td>
-                      {activeExam.questions.slice(0, 20).map((q, i) => {
-                        const ansChar =
-                          q.correctOptionIndex !== undefined
-                            ? String.fromCharCode(65 + q.correctOptionIndex)
-                            : q.correctAnswer || '-';
-                        return (
-                          <td key={i} className="border border-slate-400 p-1 font-mono font-bold text-emerald-800">
-                            {ansChar}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  </tbody>
-                </table>
+              <div className="space-y-3 overflow-x-auto">
+                {groupQuestionsBySection(activeExam.questions).map((group) => (
+                  <div key={group.section} className="space-y-1">
+                    <div className="text-xs font-bold uppercase text-slate-700">
+                      {SECTION_NAMES[group.section]}
+                    </div>
+                    <table className="w-full border-collapse border border-slate-400 text-xs text-center">
+                      <thead>
+                        <tr className="bg-slate-100 font-bold">
+                          <th className="border border-slate-400 p-1.5 w-14">Câu</th>
+                          {group.items.map((meta) => (
+                            <th key={meta.globalIndex} className="border border-slate-400 p-1 min-w-[28px]">{meta.partNumber}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td className="border border-slate-400 p-1 font-bold bg-slate-50">Đ.Án</td>
+                          {group.items.map((meta) => {
+                            const q = meta.question;
+                            const ansChar =
+                              q.correctOptionIndex !== undefined
+                                ? String.fromCharCode(65 + q.correctOptionIndex)
+                                : q.tfStatements
+                                ? q.tfStatements.map(s => (s.correct ? 'Đ' : 'S')).join('')
+                                : q.correctAnswer || (group.section === 4 ? 'TL' : '-');
+                            return (
+                              <td key={meta.globalIndex} className="border border-slate-400 p-1 font-mono font-bold text-emerald-800">
+                                {ansChar}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

@@ -16,7 +16,14 @@ import {
 import { HeaderConfig } from '../lib/headerConfig';
 import { fixMath, cleanQuestionStem, cleanOptionText } from '../lib/utils';
 import { autoEnrichTextWithVisuals } from '../lib/bbtRenderer';
-import { identifyQuestionSection, SECTION_NAMES } from '../lib/examMixer';
+import {
+  identifyQuestionSection,
+  SECTION_NAMES,
+  SECTION_ROMAN,
+  computePerSectionMeta,
+  groupQuestionsBySection,
+  formatPerSectionQuestionLabel
+} from '../lib/examMixer';
 
 export interface OriginalDossierQuestion {
   type?: 'mc' | 'tf' | 'sa' | 'essay' | 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'ESSAY';
@@ -37,6 +44,7 @@ export interface OriginalDossierQuestion {
   imageUrl?: string;
   hasFigure?: boolean;
   section?: 1 | 2 | 3 | 4;
+  partNumber?: number;
 }
 
 interface OriginalExamFullDossierExportProps {
@@ -160,12 +168,30 @@ export function OriginalExamFullDossierExport({
   matrixStructure
 }: OriginalExamFullDossierExportProps) {
   const enrichedQuestions = useMemo(() => {
-    return questions.map((q) => ({
-      ...q,
-      content: autoEnrichTextWithVisuals(q.content || q.question || q.text || '', false, q.options),
-      solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
-    }));
+    const withSec = questions.map((q) => {
+      const sec = ((q.section as 1 | 2 | 3 | 4) || identifyQuestionSection(q as any)) as 1 | 2 | 3 | 4;
+      return {
+        ...q,
+        section: sec,
+        content: autoEnrichTextWithVisuals(q.content || q.question || q.text || '', false, q.options),
+        solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
+      };
+    });
+    // Giữ thứ tự chuẩn 4 phần (I -> II -> III -> IV), bảo toàn thứ tự gốc trong mỗi phần
+    return [...withSec].sort((a, b) => (a.section || 1) - (b.section || 1));
   }, [questions]);
+
+  const perSectionMeta = useMemo(
+    () => computePerSectionMeta(enrichedQuestions),
+    [enrichedQuestions]
+  );
+
+  const groupedSections = useMemo(
+    () => groupQuestionsBySection(enrichedQuestions),
+    [enrichedQuestions]
+  );
+
+  const hasMultipleSections = groupedSections.length > 1;
 
   const effectiveStructure = useMemo(() => {
     if (matrixStructure && matrixStructure.length > 0) return matrixStructure;
@@ -346,14 +372,12 @@ export function OriginalExamFullDossierExport({
           </tbody>
         </table>
 
-        {/* Original Questions List */}
-        {enrichedQuestions.map((q, idx) => {
-          const currentSec = (q.section || identifyQuestionSection(q as any)) as 1 | 2 | 3 | 4;
-          const prevSec =
-            idx > 0
-              ? ((enrichedQuestions[idx - 1].section || identifyQuestionSection(enrichedQuestions[idx - 1] as any)) as 1 | 2 | 3 | 4)
-              : null;
-          const isNewSection = currentSec && currentSec !== prevSec;
+        {/* Original Questions List (đánh số lại từ Câu 1 trong từng Phần) */}
+        {perSectionMeta.map((meta, idx) => {
+          const q = meta.question;
+          const currentSec = meta.section;
+          const isNewSection = meta.isFirstOfSection;
+          const partNum = meta.partNumber;
           const isMC = q.type === 'mc' || q.type === 'MULTIPLE_CHOICE' || (currentSec === 1 && Array.isArray(q.options) && q.options.length > 0);
           const isTF = q.type === 'tf' || q.type === 'TRUE_FALSE' || (currentSec === 2 && Array.isArray(q.tfStatements) && q.tfStatements.length > 0);
 
@@ -365,17 +389,17 @@ export function OriginalExamFullDossierExport({
                     {SECTION_NAMES[currentSec] || `PHẦN ${currentSec}`}
                   </div>
                   <div style={{ fontSize: '10pt', fontStyle: 'italic', color: '#334155', marginTop: '2pt', marginBottom: '4pt' }}>
-                    {currentSec === 1 && 'Thí sinh trả lời từ câu hỏi này. Mỗi câu hỏi chỉ chọn một phương án trả lời.'}
-                    {currentSec === 2 && 'Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.'}
-                    {currentSec === 3 && 'Thí sinh ghi câu trả lời/kết quả tính toán vào phiếu trả lời (Mỗi câu là một số có tối đa 4 ký tự).'}
-                    {currentSec === 4 && 'Thí sinh trình bày lời giải chi tiết vào giấy làm bài.'}
+                    {currentSec === 1 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. Mỗi câu hỏi thí sinh chỉ chọn một phương án.`}
+                    {currentSec === 2 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.`}
+                    {currentSec === 3 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. (Ghi kết quả là số có tối đa 4 ký tự vào phiếu trả lời).`}
+                    {currentSec === 4 && `Thí sinh trình bày lời giải chi tiết từ câu 1 đến câu ${meta.sectionTotal} vào giấy làm bài.`}
                   </div>
                 </div>
               )}
 
               <div className="question-block" style={{ marginBottom: '10pt', pageBreakInside: 'avoid' }}>
                 <div style={{ fontSize: '12pt', marginBottom: '3pt' }}>
-                  <strong>Câu {idx + 1}:</strong>{' '}
+                  <strong>Câu {partNum}:</strong>{' '}
                   <MarkdownRenderer
                     className="markdown-body"
                     content={cleanQuestionStem(q.content || '', q.options, q.tfStatements)}
@@ -386,7 +410,7 @@ export function OriginalExamFullDossierExport({
                   <div style={{ textAlign: 'center', margin: '6pt 0' }}>
                     <img
                       src={q.imageUrl}
-                      alt={`Hình minh họa Câu ${idx + 1}`}
+                      alt={`Hình minh họa Phần ${SECTION_ROMAN[currentSec]} - Câu ${partNum}`}
                       style={{ maxWidth: '420px', maxHeight: '280px', objectFit: 'contain', display: 'inline-block' }}
                     />
                   </div>
@@ -515,55 +539,74 @@ export function OriginalExamFullDossierExport({
           BẢNG ĐÁP ÁN ĐỀ GỐC ({examName || `MÔN ${subject || 'TOÁN'} - KHỐI ${grade || ''}`})
         </div>
 
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            border: '1px solid black',
-            textAlign: 'center',
-            fontSize: '11pt',
-            fontFamily: '"Times New Roman", Times, serif',
-            marginBottom: '16pt'
-          }}
-        >
-          <tbody>
-            {Array.from({ length: Math.ceil(enrichedQuestions.length / 10) }).map((_, rowIndex) => {
-              const slice = enrichedQuestions.slice(rowIndex * 10, rowIndex * 10 + 10);
-              return (
-                <React.Fragment key={rowIndex}>
-                  <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 'bold' }}>
-                    {slice.map((__, colIndex) => (
-                      <td key={`h-${colIndex}`} style={{ border: '1px solid black', padding: '4pt 2pt', width: '10%' }}>
-                        Câu {rowIndex * 10 + colIndex + 1}
-                      </td>
-                    ))}
-                    {Array.from({ length: 10 - slice.length }).map((__, emptyIdx) => (
-                      <td key={`eh-${emptyIdx}`} style={{ border: '1px solid black', padding: '4pt 2pt', width: '10%' }} />
-                    ))}
-                  </tr>
-                  <tr>
-                    {slice.map((q, colIndex) => {
-                      const ans = getAnswerDisplay(q);
-                      const isSimple = q.type === 'mc' || q.type === 'tf' || q.type === 'MULTIPLE_CHOICE' || q.type === 'TRUE_FALSE';
+        <div style={{ marginBottom: '16pt' }}>
+          {groupedSections.map((group) => {
+            const colsPerRow = Math.min(10, Math.max(group.items.length, 1));
+            const rowCount = Math.ceil(group.items.length / colsPerRow);
+            return (
+              <div key={`ans-sec-${group.section}`} style={{ marginBottom: '10pt' }}>
+                <div style={{ fontWeight: 'bold', fontSize: '11pt', textTransform: 'uppercase', marginBottom: '4pt', color: '#0f172a' }}>
+                  {group.sectionName}
+                </div>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '1px solid black',
+                    textAlign: 'center',
+                    fontSize: '11pt',
+                    fontFamily: '"Times New Roman", Times, serif'
+                  }}
+                >
+                  <tbody>
+                    {Array.from({ length: rowCount }).map((_, rowIndex) => {
+                      const slice = group.items.slice(rowIndex * colsPerRow, rowIndex * colsPerRow + colsPerRow);
                       return (
-                        <td key={`a-${colIndex}`} style={{ border: '1px solid black', padding: '5pt 2pt', fontWeight: 'bold' }}>
-                          {!isSimple ? (
-                            <MarkdownRenderer className="markdown-body inline-block" content={fixMath(ans)} />
-                          ) : (
-                            ans
-                          )}
-                        </td>
+                        <React.Fragment key={rowIndex}>
+                          <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 'bold' }}>
+                            {slice.map((item, colIndex) => (
+                              <td
+                                key={`h-${colIndex}`}
+                                style={{ border: '1px solid black', padding: '4pt 2pt', width: `${100 / colsPerRow}%` }}
+                              >
+                                Câu {item.partNumber}
+                              </td>
+                            ))}
+                            {Array.from({ length: colsPerRow - slice.length }).map((__, emptyIdx) => (
+                              <td
+                                key={`eh-${emptyIdx}`}
+                                style={{ border: '1px solid black', padding: '4pt 2pt', width: `${100 / colsPerRow}%` }}
+                              />
+                            ))}
+                          </tr>
+                          <tr>
+                            {slice.map((item, colIndex) => {
+                              const q = item.question;
+                              const ans = getAnswerDisplay(q);
+                              const isSimple = q.type === 'mc' || q.type === 'tf' || q.type === 'MULTIPLE_CHOICE' || q.type === 'TRUE_FALSE';
+                              return (
+                                <td key={`a-${colIndex}`} style={{ border: '1px solid black', padding: '5pt 2pt', fontWeight: 'bold' }}>
+                                  {!isSimple ? (
+                                    <MarkdownRenderer className="markdown-body inline-block" content={fixMath(ans)} />
+                                  ) : (
+                                    ans
+                                  )}
+                                </td>
+                              );
+                            })}
+                            {Array.from({ length: colsPerRow - slice.length }).map((__, emptyIdx) => (
+                              <td key={`ea-${emptyIdx}`} style={{ border: '1px solid black', padding: '5pt 2pt' }} />
+                            ))}
+                          </tr>
+                        </React.Fragment>
                       );
                     })}
-                    {Array.from({ length: 10 - slice.length }).map((__, emptyIdx) => (
-                      <td key={`ea-${emptyIdx}`} style={{ border: '1px solid black', padding: '5pt 2pt' }} />
-                    ))}
-                  </tr>
-                </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+                  </tbody>
+                </table>
+              </div>
+            );
+          })}
+        </div>
 
         {/* Detailed Solutions Section */}
         <div
@@ -580,36 +623,53 @@ export function OriginalExamFullDossierExport({
         </div>
 
         <div>
-          {enrichedQuestions.map((q, qIdx) => {
+          {perSectionMeta.map((meta, qIdx) => {
+            const q = meta.question;
             const ans = getAnswerDisplay(q);
             const solText = (q.solution || q.explanation || '').trim();
             return (
-              <div
-                key={`sol-${q.id || qIdx}`}
-                style={{
-                  marginBottom: '8pt',
-                  paddingBottom: '6pt',
-                  borderBottom: '1px dashed #cbd5e1',
-                  pageBreakInside: 'avoid',
-                  fontSize: '11.5pt'
-                }}
-              >
-                <div style={{ fontWeight: 'bold', marginBottom: '2pt' }}>
-                  Câu {qIdx + 1}:{' '}
-                  <span style={{ color: '#047857' }}>
-                    (Đáp án: {ans || 'Tự luận'})
-                  </span>
-                </div>
-                {solText ? (
-                  <div>
-                    <MarkdownRenderer className="markdown-body" content={fixMath(solText)} />
-                  </div>
-                ) : (
-                  <div style={{ fontStyle: 'italic', color: '#475569' }}>
-                    Đáp án đúng: {ans || 'Theo hướng dẫn chấm tự luận.'}
+              <React.Fragment key={`sol-${q.id || qIdx}`}>
+                {meta.isFirstOfSection && (
+                  <div
+                    style={{
+                      fontWeight: 'bold',
+                      fontSize: '11.5pt',
+                      textTransform: 'uppercase',
+                      marginTop: qIdx > 0 ? '12pt' : '4pt',
+                      marginBottom: '6pt',
+                      color: '#0f172a',
+                      pageBreakAfter: 'avoid'
+                    }}
+                  >
+                    {SECTION_NAMES[meta.section] || `PHẦN ${meta.section}`}
                   </div>
                 )}
-              </div>
+                <div
+                  style={{
+                    marginBottom: '8pt',
+                    paddingBottom: '6pt',
+                    borderBottom: '1px dashed #cbd5e1',
+                    pageBreakInside: 'avoid',
+                    fontSize: '11.5pt'
+                  }}
+                >
+                  <div style={{ fontWeight: 'bold', marginBottom: '2pt' }}>
+                    Câu {meta.partNumber}:{' '}
+                    <span style={{ color: '#047857' }}>
+                      (Đáp án: {ans || 'Tự luận'})
+                    </span>
+                  </div>
+                  {solText ? (
+                    <div>
+                      <MarkdownRenderer className="markdown-body" content={fixMath(solText)} />
+                    </div>
+                  ) : (
+                    <div style={{ fontStyle: 'italic', color: '#475569' }}>
+                      Đáp án đúng: {ans || 'Theo hướng dẫn chấm tự luận.'}
+                    </div>
+                  )}
+                </div>
+              </React.Fragment>
             );
           })}
         </div>
@@ -803,8 +863,9 @@ export function OriginalExamFullDossierExport({
                           const matchingQs = subData.subQs.filter((q) => getLevelBucket(q.level) === lvl);
                           const qNumbers = matchingQs
                             .map((q) => {
-                              const qIdx = enrichedQuestions.indexOf(q);
-                              return qIdx >= 0 ? `Câu ${qIdx + 1}` : '';
+                              const foundMeta = perSectionMeta.find((m) => m.question === q);
+                              if (!foundMeta) return '';
+                              return formatPerSectionQuestionLabel(foundMeta.section, foundMeta.partNumber, hasMultipleSections);
                             })
                             .filter(Boolean)
                             .join(', ');

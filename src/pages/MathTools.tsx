@@ -1,8 +1,8 @@
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, Suspense } from "react";
 import { 
   Calculator, BarChart3, ArrowUpDown, Plus, Trash2, Copy, Check, FileSpreadsheet, 
   HelpCircle, RefreshCw, Printer, Download, Sparkles, BookOpen, Layers, CheckCircle2, 
-  Info, AlertTriangle, Cpu, TrendingUp, SlidersHorizontal, ChevronRight, Compass, Wand2, Zap
+  Info, AlertTriangle, Cpu, TrendingUp, SlidersHorizontal, ChevronRight, Compass, Wand2, Zap, Sigma, Loader2
 } from "lucide-react";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -19,6 +19,8 @@ import { MathFormulaFixer } from "../components/math-tools/MathFormulaFixer";
 import { MathImageReproducerAnd3D } from "../components/math-tools/MathImageReproducerAnd3D";
 import { VectorChapterTools } from "../components/math-tools/VectorChapterTools";
 import { FeatureQuickGuideBanner } from "../components/FeatureQuickGuideBanner";
+
+const IntegralCalculusTool = React.lazy(() => import("../components/math-tools/integral/IntegralCalculusTool"));
 
 
 // ==========================================
@@ -107,7 +109,7 @@ export function MathTools() {
   const [showCalculator, setShowCalculator] = useState(false);
   const [showGeoGebra, setShowGeoGebra] = useState(false);
 
-  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "sim_3d" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors">("graphing");
+  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "sim_3d" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors" | "integral_calculus">("graphing");
 
   // Main module view: Grade 10 (Ungrouped) or Grade 11-12 (Grouped)
   const [activeModule, setActiveModule] = useState<"grade10" | "grade11_12">("grade10");
@@ -916,6 +918,19 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
               <span>8. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
             </button>
+
+            <button
+              onClick={() => setMainSubsystem("integral_calculus")}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                mainSubsystem === "integral_calculus"
+                  ? "bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/60"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+              )}
+            >
+              <Sigma className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>9. ∫ Nguyên hàm - Tích phân 12</span>
+            </button>
           </div>
         </div>
       </header>
@@ -933,6 +948,13 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             </p>
           </div>
           <div className="flex overflow-x-auto no-scrollbar items-center gap-2 pb-0.5 sm:pb-0">
+            <button
+              onClick={() => setMainSubsystem("integral_calculus")}
+              className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-emerald-400/50 shrink-0 whitespace-nowrap"
+              title="Mở module Nguyên hàm – Tích phân và Ứng dụng 3D (Toán 12 KNTT)"
+            >
+              <Sigma className="w-3.5 h-3.5 text-white shrink-0" /> Nguyên hàm – Tích phân 12
+            </button>
             <button
               onClick={() => setMainSubsystem("reproduce_image")}
               className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-blue-400/50 shrink-0 whitespace-nowrap"
@@ -1049,6 +1071,26 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
       {mainSubsystem === "vectors" && (
         <div className="flex-1 flex flex-col p-4 max-w-7xl mx-auto w-full">
           <VectorChapterTools />
+        </div>
+      )}
+
+      {/* RENDER PHÂN HỆ 9: NGUYÊN HÀM - TÍCH PHÂN & ỨNG DỤNG TOÁN 12 (KNTT) */}
+      {mainSubsystem === "integral_calculus" && (
+        <div className="flex-1 flex flex-col p-3 sm:p-5 max-w-7xl mx-auto w-full">
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 flex flex-col items-center justify-center gap-3 text-slate-600">
+                  <Loader2 className="w-7 h-7 animate-spin text-emerald-600" />
+                  <span className="text-sm font-bold text-slate-800">
+                    Đang tải công cụ Nguyên hàm – Tích phân 12...
+                  </span>
+                </div>
+              }
+            >
+              <IntegralCalculusTool />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       )}
 

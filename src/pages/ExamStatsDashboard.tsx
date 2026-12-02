@@ -10,6 +10,7 @@ import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import { fetchExamFromCloud, saveExamToCloud, fetchSubmissionsFromGoogleSheets } from "../lib/cloudExamStore";
 import { registerExamUrlMapping } from "../lib/smartRouter";
+import { getSubmissionTimestampMs } from "../lib/resultDateUtils";
 
 interface Submission {
   studentName?: string;
@@ -474,8 +475,8 @@ export function ExamStatsDashboard({ initialExamId, onBackToExam }: ExamStatsDas
     result.sort((a, b) => {
       const scoreA = a.totalScore !== undefined ? Number(a.totalScore) : (a.score !== undefined ? Number(a.score) : 0);
       const scoreB = b.totalScore !== undefined ? Number(b.totalScore) : (b.score !== undefined ? Number(b.score) : 0);
-      const timeA = new Date(a.submittedAt || a.timestamp || 0).getTime();
-      const timeB = new Date(b.submittedAt || b.timestamp || 0).getTime();
+      const timeA = getSubmissionTimestampMs(a);
+      const timeB = getSubmissionTimestampMs(b);
 
       if (sortBy === "score_desc") return scoreB - scoreA;
       if (sortBy === "score_asc") return scoreA - scoreB;

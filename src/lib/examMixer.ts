@@ -4,6 +4,9 @@ import { cleanOptionText } from './utils';
 export interface MixerQuestion {
   id: number;
   originalId?: number;
+  partNumber?: number;
+  originalPartNumber?: number;
+  originalSection?: 1 | 2 | 3 | 4;
   type?: "mc" | "tf" | "sa" | "essay" | "MULTIPLE_CHOICE" | "TRUE_FALSE" | "SHORT_ANSWER" | "ESSAY" | string;
   content: string;
   options?: string[];
@@ -20,6 +23,13 @@ export interface MixerQuestion {
   hasFigure?: boolean;
   section?: 1 | 2 | 3 | 4;
 }
+
+export const SECTION_ROMAN: Record<1 | 2 | 3 | 4, string> = {
+  1: "I",
+  2: "II",
+  3: "III",
+  4: "IV"
+};
 
 export const SECTION_NAMES: Record<1 | 2 | 3 | 4, string> = {
   1: "PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn",
@@ -104,6 +114,95 @@ export function identifyQuestionSection(q: any): 1 | 2 | 3 | 4 {
   }
 
   return 1;
+}
+
+/**
+ * Tính số thứ tự câu hỏi bắt đầu lại từ Câu 1 trong từng Phần (Phần I, II, III, IV).
+ * Không làm thay đổi id duy nhất của từng câu hỏi.
+ */
+export function computePerSectionMeta<T extends Record<string, any>>(
+  questions: T[]
+): Array<{
+  question: T;
+  globalIndex: number;
+  section: 1 | 2 | 3 | 4;
+  partNumber: number;
+  sectionTotal: number;
+  isFirstOfSection: boolean;
+}> {
+  const sectionTotals: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const resolvedSections = (questions || []).map(
+    (q) => ((q.section as 1 | 2 | 3 | 4) || identifyQuestionSection(q)) as 1 | 2 | 3 | 4
+  );
+  resolvedSections.forEach((sec) => {
+    sectionTotals[sec] += 1;
+  });
+
+  const counters: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  return (questions || []).map((q, idx) => {
+    const sec = resolvedSections[idx];
+    counters[sec] += 1;
+    const prevSec = idx > 0 ? resolvedSections[idx - 1] : null;
+    return {
+      question: q,
+      globalIndex: idx,
+      section: sec,
+      partNumber: counters[sec],
+      sectionTotal: sectionTotals[sec],
+      isFirstOfSection: idx === 0 || prevSec !== sec
+    };
+  });
+}
+
+/**
+ * Gom nhóm danh sách câu hỏi theo từng Phần (I, II, III, IV), mỗi phần đánh số từ Câu 1.
+ */
+export function groupQuestionsBySection<T extends Record<string, any>>(
+  questions: T[]
+): Array<{
+  section: 1 | 2 | 3 | 4;
+  sectionName: string;
+  shortName: string;
+  roman: string;
+  items: Array<{ question: T; globalIndex: number; partNumber: number }>;
+}> {
+  const buckets: Record<1 | 2 | 3 | 4, Array<{ question: T; globalIndex: number; partNumber: number }>> = {
+    1: [],
+    2: [],
+    3: [],
+    4: []
+  };
+
+  (questions || []).forEach((q, idx) => {
+    const sec = ((q.section as 1 | 2 | 3 | 4) || identifyQuestionSection(q)) as 1 | 2 | 3 | 4;
+    buckets[sec].push({
+      question: q,
+      globalIndex: idx,
+      partNumber: buckets[sec].length + 1
+    });
+  });
+
+  return ([1, 2, 3, 4] as const)
+    .filter((sec) => buckets[sec].length > 0)
+    .map((sec) => ({
+      section: sec,
+      sectionName: SECTION_NAMES[sec],
+      shortName: SECTION_SHORT_NAMES[sec],
+      roman: SECTION_ROMAN[sec],
+      items: buckets[sec]
+    }));
+}
+
+/**
+ * Trả về nhãn câu hỏi ngắn gọn để tra cứu (VD: "P.I - Câu 1" nếu đề có nhiều phần, hoặc "Câu 1" nếu chỉ có 1 phần).
+ */
+export function formatPerSectionQuestionLabel(
+  section: 1 | 2 | 3 | 4,
+  partNumber: number,
+  hasMultipleSections = true
+): string {
+  if (!hasMultipleSections) return `Câu ${partNumber}`;
+  return `P.${SECTION_ROMAN[section]} - Câu ${partNumber}`;
 }
 
 /**
@@ -214,7 +313,7 @@ export interface ShuffledExamResult {
  * Bước 1: Phân loại câu hỏi thành 4 Group (Phần I, II, III, IV)
  * Bước 2: Xáo trộn Fisher-Yates ĐỘC LẬP bên trong từng Group
  * Bước 3: Ghép nối các nhóm theo đúng thứ tự chuẩn GDPT: [...G1, ...G2, ...G3, ...G4]
- * Bước 4: Đánh lại số thứ tự "Câu 1, Câu 2, Câu 3..." liên tục từ đầu đến cuối
+ * Bước 4: Giữ id duy nhất (1..N) để định danh, đồng thời đánh số thứ tự `partNumber` bắt đầu từ Câu 1 trong TỪNG PHẦN
  */
 export function mixExam(
   originalQuestions: MixerQuestion[],
@@ -235,14 +334,21 @@ export function mixExam(
   const results: ShuffledExamResult[] = [];
   const totalExams = Math.min(Math.max(1, numCodes), 24);
 
-  // Gán nhãn section cho từng câu hỏi ban đầu
-  const taggedQuestions: MixerQuestion[] = originalQuestions.map((q, idx) => ({
-    ...q,
-    originalId: q.id || idx + 1,
-    section: identifyQuestionSection(q),
-    solution: q.solution ?? q.explanation ?? "",
-    explanation: q.explanation ?? q.solution ?? ""
-  }));
+  // Gán nhãn section và thứ tự câu gốc theo từng phần (bắt đầu từ 1 cho mỗi phần)
+  const origPartCounters: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const taggedQuestions: MixerQuestion[] = originalQuestions.map((q, idx) => {
+    const sec = identifyQuestionSection(q);
+    origPartCounters[sec] += 1;
+    return {
+      ...q,
+      originalId: q.id || idx + 1,
+      originalSection: sec,
+      originalPartNumber: origPartCounters[sec],
+      section: sec,
+      solution: q.solution ?? q.explanation ?? "",
+      explanation: q.explanation ?? q.solution ?? ""
+    };
+  });
 
   for (let i = 0; i < totalExams; i++) {
     const code = customCodes && customCodes[i]
@@ -258,31 +364,39 @@ export function mixExam(
       const group3 = taggedQuestions.filter(q => q.section === 3);
       const group4 = taggedQuestions.filter(q => q.section === 4);
 
-      // BƯỚC 2: Xáo trộn Fisher-Yates ĐỘC LẬP bên trong từng Group
-      // Group 1: Trắc nghiệm nhiều lựa chọn
+      // BƯỚC 2: Xáo trộn Fisher-Yates ĐỘC LẬP bên trong từng Group & đánh số từ Câu 1 cho từng Phần
       const shuffledG1 = shuffleQuestions ? fisherYatesShuffle(group1) : [...group1];
-      const g1Processed = shuffledG1.map(q => shuffleMultipleChoiceOptions(q, shuffleOptions));
+      const g1Processed = shuffledG1.map((q, pIdx) => ({
+        ...shuffleMultipleChoiceOptions(q, shuffleOptions),
+        partNumber: pIdx + 1
+      }));
 
-      // Group 2: Trắc nghiệm Đúng / Sai
-      // Giữ nguyên cấu trúc các ý con a, b, c, d (chỉ đảo thứ tự câu lớn)
+      // Group 2: Trắc nghiệm Đúng / Sai (giữ nguyên thứ tự các ý a, b, c, d)
       const shuffledG2 = shuffleQuestions ? fisherYatesShuffle(group2) : [...group2];
-      const g2Processed = shuffledG2.map(q => ({
+      const g2Processed = shuffledG2.map((q, pIdx) => ({
         ...q,
-        tfStatements: q.tfStatements ? [...q.tfStatements] : undefined
+        tfStatements: q.tfStatements ? [...q.tfStatements] : undefined,
+        partNumber: pIdx + 1
       }));
 
       // Group 3: Trả lời ngắn / Điền số
       const shuffledG3 = shuffleQuestions ? fisherYatesShuffle(group3) : [...group3];
-      const g3Processed = shuffledG3.map(q => ({ ...q }));
+      const g3Processed = shuffledG3.map((q, pIdx) => ({
+        ...q,
+        partNumber: pIdx + 1
+      }));
 
-      // Group 4: Tự luận (Giữ nguyên vị trí ở cuối đề thi; giữ nguyên thứ tự hoặc đảo nếu cấu hình)
+      // Group 4: Tự luận
       const shuffledG4 = (shuffleEssay && shuffleQuestions) ? fisherYatesShuffle(group4) : [...group4];
-      const g4Processed = shuffledG4.map(q => ({ ...q }));
+      const g4Processed = shuffledG4.map((q, pIdx) => ({
+        ...q,
+        partNumber: pIdx + 1
+      }));
 
       // BƯỚC 3: Ghép nối các nhóm lại theo đúng thứ tự chuẩn GDPT
       const combined = [...g1Processed, ...g2Processed, ...g3Processed, ...g4Processed];
 
-      // BƯỚC 4: Đánh lại số thứ tự "Câu 1, Câu 2, Câu 3..." liên tục từ đầu đến cuối đề
+      // BƯỚC 4: Giữ id duy nhất 1..N (tránh trùng key/toggle), trong khi partNumber là 1..k riêng cho từng phần
       finalQuestionsForCode = combined.map((q, idx) => ({
         ...q,
         id: idx + 1
@@ -290,13 +404,17 @@ export function mixExam(
     } else {
       // Khi tắt cố định theo phần (trộn tự do toàn bộ đề)
       const shuffledAll = shuffleQuestions ? fisherYatesShuffle(taggedQuestions) : [...taggedQuestions];
+      const partCounters: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
       finalQuestionsForCode = shuffledAll.map((q, idx) => {
-        const processed = q.section === 1
+        const sec = q.section || identifyQuestionSection(q);
+        partCounters[sec] += 1;
+        const processed = sec === 1
           ? shuffleMultipleChoiceOptions(q, shuffleOptions)
           : { ...q };
         return {
           ...processed,
-          id: idx + 1
+          id: idx + 1,
+          partNumber: partCounters[sec]
         };
       });
     }
@@ -344,23 +462,26 @@ export function getQuestionAnswerString(q: MixerQuestion): string {
 }
 
 /**
- * Tạo ma trận đáp án TNMaker định dạng CSV
+ * Tạo ma trận đáp án TNMaker định dạng CSV (đánh số theo từng Phần: P.I - Câu 1, P.II - Câu 1...)
  */
 export function generateTNMakerCSV(shuffledExams: ShuffledExamResult[]): string {
   if (!shuffledExams || shuffledExams.length === 0) return '';
   let csvContent = "\uFEFF"; // UTF-8 BOM
-  csvContent += "Câu," + shuffledExams.map(e => e.code).join(",") + "\n";
-  const numQuestions = shuffledExams[0].questions.length;
+  csvContent += "Phần,Câu," + shuffledExams.map(e => e.code).join(",") + "\n";
+  const firstMeta = computePerSectionMeta(shuffledExams[0].questions);
 
-  for (let i = 0; i < numQuestions; i++) {
-    const row: (string | number)[] = [i + 1];
+  for (let i = 0; i < firstMeta.length; i++) {
+    const meta = firstMeta[i];
+    const row: (string | number)[] = [
+      `Phần ${SECTION_ROMAN[meta.section]}`,
+      `Câu ${meta.partNumber}`
+    ];
     for (const exam of shuffledExams) {
       const q = exam.questions[i];
       let ans = "";
       if (q.section === 1 || q.type === 'mc') {
         ans = String.fromCharCode(65 + (q.correctOptionIndex !== undefined ? q.correctOptionIndex : 0));
       } else if (q.section === 2 || (q.type === 'tf' && q.tfStatements)) {
-        // TNMaker thường dùng chuỗi 4 ký tự D/S (Đ/S)
         ans = q.tfStatements ? q.tfStatements.map(s => s.correct ? 'D' : 'S').join('') : 'DDDD';
       } else if (q.section === 3 || q.type === 'sa') {
         ans = (q.correctAnswer || '').replace(/<[^>]*>?/gm, '').trim().substring(0, 15);
@@ -378,9 +499,9 @@ export function generateTNMakerCSV(shuffledExams: ShuffledExamResult[]): string 
 /**
  * Xuất file Excel Bảng Đáp Án Ma Trận & TNMaker chuyên nghiệp
  * Bao gồm:
- * 1. Bảng Đáp Án Ma Trận (Trực quan, phân biệt rõ từng Phần I, II, III, IV)
+ * 1. Bảng Đáp Án Ma Trận (Trực quan, phân biệt rõ từng Phần I, II, III, IV - mỗi phần từ Câu 1)
  * 2. Mẫu Chấm TNMaker (Chuẩn cho App quét phiếu)
- * 3. Bảng Tra Cứu Câu Gốc (Đối chiếu câu gốc sang từng mã đề)
+ * 3. Bảng Tra Cứu Câu Gốc (Đối chiếu câu gốc sang từng mã đề theo từng Phần)
  */
 export function exportTNMakerExcelFile(shuffledExams: ShuffledExamResult[], examName: string): void {
   if (!shuffledExams || shuffledExams.length === 0) {
@@ -390,16 +511,16 @@ export function exportTNMakerExcelFile(shuffledExams: ShuffledExamResult[], exam
 
   try {
     const workbook = XLSX.utils.book_new();
-    const numQuestions = shuffledExams[0].questions.length;
+    const firstMeta = computePerSectionMeta(shuffledExams[0].questions);
+    const numQuestions = firstMeta.length;
 
-    // SHEET 1: BẢNG ĐÁP ÁN MA TRẬN TỔNG HỢP
+    // SHEET 1: BẢNG ĐÁP ÁN MA TRẬN TỔNG HỢP (Đánh số Câu 1 lại cho từng Phần)
     const matrixData: any[] = [];
     for (let i = 0; i < numQuestions; i++) {
-      const firstQ = shuffledExams[0].questions[i];
-      const section = firstQ.section || identifyQuestionSection(firstQ);
+      const meta = firstMeta[i];
       const rowObj: any = {
-        "Câu": i + 1,
-        "Phần": SECTION_SHORT_NAMES[section] || `Phần ${section}`
+        "Phần": SECTION_SHORT_NAMES[meta.section] || `Phần ${meta.section}`,
+        "Câu": `Câu ${meta.partNumber}`
       };
 
       for (const exam of shuffledExams) {
@@ -411,8 +532,8 @@ export function exportTNMakerExcelFile(shuffledExams: ShuffledExamResult[], exam
 
     const wsMatrix = XLSX.utils.json_to_sheet(matrixData);
     wsMatrix['!cols'] = [
-      { wch: 8 },  // Câu
       { wch: 24 }, // Phần
+      { wch: 10 }, // Câu
       ...shuffledExams.map(() => ({ wch: 14 })) // Các mã đề
     ];
     XLSX.utils.book_append_sheet(workbook, wsMatrix, "Ma Trận Đáp Án");
@@ -420,8 +541,10 @@ export function exportTNMakerExcelFile(shuffledExams: ShuffledExamResult[], exam
     // SHEET 2: ĐỊNH DẠNG TNMAKER CHUẨN
     const tnmakerData: any[] = [];
     for (let i = 0; i < numQuestions; i++) {
+      const meta = firstMeta[i];
       const rowObj: any = {
-        "Câu": i + 1
+        "Phần": `P.${SECTION_ROMAN[meta.section]}`,
+        "Câu": meta.partNumber
       };
       for (const exam of shuffledExams) {
         const q = exam.questions[i];
@@ -443,29 +566,41 @@ export function exportTNMakerExcelFile(shuffledExams: ShuffledExamResult[], exam
     const wsTNMaker = XLSX.utils.json_to_sheet(tnmakerData);
     wsTNMaker['!cols'] = [
       { wch: 8 },
+      { wch: 8 },
       ...shuffledExams.map(() => ({ wch: 12 }))
     ];
     XLSX.utils.book_append_sheet(workbook, wsTNMaker, "TNMaker Form");
 
-    // SHEET 3: BẢNG ĐỐI CHIẾU CÂU HỎI ĐỀ GỐC
+    // SHEET 3: BẢNG ĐỐI CHIẾU CÂU HỎI ĐỀ GỐC (theo từng Phần)
     const crossRefData: any[] = [];
-    for (let i = 0; i < numQuestions; i++) {
-      const originalNum = i + 1;
+    // Lấy danh sách câu gốc theo thứ tự originalId tăng dần từ mã đề đầu tiên
+    const origRefs = [...shuffledExams[0].questions]
+      .sort((a, b) => (a.originalId || 0) - (b.originalId || 0));
+
+    for (let i = 0; i < origRefs.length; i++) {
+      const origQ = origRefs[i];
+      const origId = origQ.originalId || i + 1;
+      const origSec = (origQ.originalSection || origQ.section || identifyQuestionSection(origQ)) as 1 | 2 | 3 | 4;
+      const origPartNum = origQ.originalPartNumber || (i + 1);
       const rowObj: any = {
-        "Câu Đề Gốc": originalNum
+        "Phần": SECTION_SHORT_NAMES[origSec] || `Phần ${origSec}`,
+        "Câu Đề Gốc": `P.${SECTION_ROMAN[origSec]} - Câu ${origPartNum}`
       };
 
       for (const exam of shuffledExams) {
-        // Tìm vị trí của câu gốc trong mã đề này
-        const foundIdx = exam.questions.findIndex(q => (q.originalId || 0) === originalNum);
-        rowObj[`Vị trí ở Mã ${exam.code}`] = foundIdx >= 0 ? `Câu ${foundIdx + 1}` : '-';
+        const examMeta = computePerSectionMeta(exam.questions);
+        const found = examMeta.find(m => (m.question.originalId || 0) === origId);
+        rowObj[`Vị trí ở Mã ${exam.code}`] = found
+          ? `P.${SECTION_ROMAN[found.section]} - Câu ${found.partNumber}`
+          : '-';
       }
       crossRefData.push(rowObj);
     }
 
     const wsCrossRef = XLSX.utils.json_to_sheet(crossRefData);
     wsCrossRef['!cols'] = [
-      { wch: 14 },
+      { wch: 24 },
+      { wch: 18 },
       ...shuffledExams.map(() => ({ wch: 18 }))
     ];
     XLSX.utils.book_append_sheet(workbook, wsCrossRef, "Đối Chiếu Đề Gốc");

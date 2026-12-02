@@ -20,6 +20,15 @@ import {
   applySvgRepairsToExamMarkdown,
   compactInlineTableSvgs
 } from "../src/features/isomorphicExam/isomorphicQualityHelpers";
+import {
+  extractStructuredDocxFromArrayBuffer,
+  buildMatrixExtractionPrompt,
+  sanitizeExtractedBlueprint,
+  buildStrictBlueprintGenerationDirective,
+  buildMissingSlotsTopUpPrompt,
+  reconcileQuestionsWithBlueprint,
+  ExtractedMatrixBlueprint
+} from "../src/lib/matrixBlueprint";
 
 
 
@@ -328,13 +337,22 @@ async function processFilesForAI(files: any[]) {
         }
       } else if (isDocx) {
         const buffer = Buffer.from(rawBase64, 'base64');
-        const result = await mammoth.convertToHtml({ buffer });
-        processedFiles.push({
-          inlineData: {
-            data: Buffer.from(result.value).toString('base64'),
-            mimeType: 'text/html'
-          }
-        });
+        let structuredText = '';
+        try {
+          structuredText = await extractStructuredDocxFromArrayBuffer(new Uint8Array(buffer));
+        } catch (docxXmlErr) {
+          console.warn("Structured DOCX XML extraction fallback to mammoth:", docxXmlErr);
+        }
+        if (structuredText && structuredText.length > 30) {
+          processedFiles.push({
+            text: `[Dữ liệu đầy đủ trích xuất từ tệp Word (.docx) ${f.name || 'ma_tran'} - giữ nguyên cấu trúc bảng biểu, cột, hàng và công thức]:\n${structuredText.substring(0, 65000)}`
+          });
+        } else {
+          const result = await mammoth.convertToHtml({ buffer });
+          processedFiles.push({
+            text: `[Nội dung HTML trích xuất từ tệp Word (.docx) ${f.name || 'ma_tran'}]:\n${(result.value || '').substring(0, 65000)}`
+          });
+        }
       } else if (isDoc) {
         const buffer = Buffer.from(rawBase64, 'base64');
         const extractor = new WordExtractor();
@@ -1928,6 +1946,10 @@ app.all("/api/generate-exam", async (req, res) => {
       customPrompt = "", 
       qCounts = {},
       matrixFile,
+      matrixFileName = "",
+      extractedMatrixText = "",
+      strictMatrixMode = false,
+      autoDetectStructure = false,
       selectedTopics = [],
       detailedSolution = true,
       realWorldConfig
@@ -1944,8 +1966,10 @@ app.all("/api/generate-exam", async (req, res) => {
           fileData = matches[2];
         }
       }
-      files.push({ data: fileData, type: fileType });
+      files.push({ data: fileData, type: fileType, name: matrixFileName || undefined });
     }
+
+    const processedFiles = await processFilesForAI(files);
 
     const hasExplicitQCounts = req.body && req.body.qCounts && typeof req.body.qCounts === 'object' && Object.keys(req.body.qCounts).length > 0;
 
@@ -1959,11 +1983,72 @@ app.all("/api/generate-exam", async (req, res) => {
     if (isNaN(saCount)) saCount = 0;
     if (isNaN(essayCount)) essayCount = 0;
 
-    const combinedMatrixText = `${matrix || ''} ${customPrompt || ''}`;
-    const hasMatrixFile = Boolean(matrixFile) || (matrix && matrix.toLowerCase().includes('ma trận')) || (customPrompt && customPrompt.toLowerCase().includes('ma trận'));
+    let effectiveSubject = String(subject || "Toán");
+    let effectiveGrade = String(grade || "12");
+    let effectiveDuration = String(duration || "90");
+    let effectiveExamName = "";
 
-    // Chỉ tự động nhận diện số câu nếu người dùng không cung cấp qCounts hoặc tổng số câu = 0
-    if (!hasExplicitQCounts || (mcCount === 0 && tfCount === 0 && saCount === 0 && essayCount === 0)) {
+    const combinedMatrixText = `${extractedMatrixText || ''} ${matrix || ''} ${customPrompt || ''}`;
+    const hasMatrixFile = Boolean(matrixFile) || Boolean(extractedMatrixText) || (matrix && matrix.toLowerCase().includes('ma trận')) || (customPrompt && customPrompt.toLowerCase().includes('ma trận'));
+    const isStrictMatrixPipeline = Boolean(strictMatrixMode) && (processedFiles.length > 0 || Boolean(extractedMatrixText?.trim()) || Boolean(matrix?.trim()));
+
+    let extractedBlueprint: ExtractedMatrixBlueprint | null = null;
+
+    // BƯỚC 1 (CHẾ ĐỘ BÁM SÁT MA TRẬN 100%): Trích xuất Blueprint từng câu từ file ma trận giáo viên tải lên
+    if (isStrictMatrixPipeline) {
+      try {
+        const extractionPrompt = buildMatrixExtractionPrompt({
+          fallbackSubject: effectiveSubject,
+          fallbackGrade: effectiveGrade,
+          fallbackDuration: effectiveDuration,
+          matrixText: [extractedMatrixText, matrix].filter(Boolean).join('\n\n'),
+          teacherExtraNotes: customPrompt,
+          fileName: matrixFileName
+        });
+
+        const extractParts: any[] = [...processedFiles, { text: extractionPrompt }];
+        const extractRes = await generateWithFallback(req, {
+          contents: [{ role: "user", parts: extractParts }],
+          config: {
+            responseMimeType: "application/json"
+          }
+        });
+
+        if (extractRes && extractRes.text) {
+          const rawExtractText = extractRes.text.trim();
+          let rawBp: any = null;
+          try {
+            rawBp = safeJsonParse(rawExtractText);
+          } catch {
+            const jm = rawExtractText.match(/\{[\s\S]*\}/);
+            if (jm) {
+              try { rawBp = safeJsonParse(jm[0]); } catch {}
+            }
+          }
+          extractedBlueprint = sanitizeExtractedBlueprint(rawBp, {
+            subject: effectiveSubject,
+            grade: effectiveGrade,
+            duration: effectiveDuration
+          });
+        }
+      } catch (extractErr) {
+        console.warn("Bước 1 trích xuất Blueprint ma trận gặp cảnh báo, chuyển sang bám sát trực tiếp file:", extractErr);
+      }
+    }
+
+    if (extractedBlueprint) {
+      if (autoDetectStructure || !hasExplicitQCounts || strictMatrixMode) {
+        mcCount = extractedBlueprint.counts.mc;
+        tfCount = extractedBlueprint.counts.tf;
+        saCount = extractedBlueprint.counts.sa;
+        essayCount = extractedBlueprint.counts.essay;
+      }
+      if (extractedBlueprint.subject) effectiveSubject = extractedBlueprint.subject;
+      if (extractedBlueprint.grade) effectiveGrade = extractedBlueprint.grade;
+      if (extractedBlueprint.duration) effectiveDuration = String(extractedBlueprint.duration);
+      if (extractedBlueprint.examName) effectiveExamName = extractedBlueprint.examName;
+    } else if (!hasExplicitQCounts || (mcCount === 0 && tfCount === 0 && saCount === 0 && essayCount === 0)) {
+      // Chỉ tự động nhận diện số câu nếu người dùng không cung cấp qCounts hoặc tổng số câu = 0
       const tlnMatches = combinedMatrixText.match(/(\d+)\s*(?:câu)?\s*(?:TLN|trả\s*lời\s*ngắn|điền\s*khuyết|điền\s*số)/i)
         || combinedMatrixText.match(/(?:TLN|trả\s*lời\s*ngắn|Phần\s*III|Phần\s*3)[^0-9\n]{0,25}(\d+)\s*câu/i);
       if (tlnMatches && tlnMatches[1]) {
@@ -2014,7 +2099,7 @@ app.all("/api/generate-exam", async (req, res) => {
       rwLevel === "max" ? "Chuyên đề thực tế (~70% - 100% câu thực tế)" :
       "Tiêu chuẩn (~30% câu thực tế)";
 
-    const realWorldDirective = isRealWorldEnabled ? `
+    const realWorldDirective = (isRealWorldEnabled && !extractedBlueprint) ? `
 ƯU TIÊN CÂU HỎI BỐI CẢNH THỰC TIỄN (CHUẨN GDPT 2018):
 - Mức độ ưu tiên: ${rwLevelText}.
 - Thiết kế các câu hỏi có ngữ cảnh đời sống thực tế rõ ràng (kinh doanh, sản xuất xưởng cơ khí/may mặc, đo đạc hàng hải, đo chiều cao tháp/sông, bài toán chi tiêu/lãi suất).
@@ -2023,8 +2108,10 @@ app.all("/api/generate-exam", async (req, res) => {
 - ĐẶC BIỆT: Đối với mỗi câu hỏi có ngữ cảnh/ứng dụng thực tế, hãy thêm trường "isRealWorld": true vào đối tượng câu hỏi tương ứng trong mảng "questions".
 ` : '';
 
-    // matrixDirective using already declared hasMatrixFile
-    const matrixDirective = hasMatrixFile ? `
+    // matrixDirective: nếu đã trích xuất được Blueprint thì khóa cứng 100% theo bảng phân công từng slot!
+    const matrixDirective = extractedBlueprint
+      ? buildStrictBlueprintGenerationDirective(extractedBlueprint)
+      : (hasMatrixFile ? `
 HƯỚNG DẪN BẮT BUỘC BÁM SÁT 100% MA TRẬN & BẢN ĐẶC TẢ ĐÍNH KÈM:
 1. Bạn BẮT BUỘC đọc và phân tích toàn diện file/dữ liệu Ma trận & Bản đặc tả được cung cấp:
    - Tự động bóc tách từng mạch kiến thức / chủ đề ("topic"), nội dung / đơn vị kiến thức cụ thể ("subtopic").
@@ -2037,14 +2124,20 @@ HƯỚNG DẪN BẮT BUỘC BÁM SÁT 100% MA TRẬN & BẢN ĐẶC TẢ ĐÍNH 
      + "subtopic": Tên nội dung/đơn vị kiến thức cụ thể (ví dụ: "Tính đơn điệu của hàm số", "Cực trị của hàm số", "Thể tích khối chóp").
      + "level": Cấp độ nhận thức ("Nhận biết" | "Thông hiểu" | "Vận dụng" | "Vận dụng cao").
    - Nhờ đó, hệ thống sẽ tự động điền đầy đủ và chính xác vào Bảng Ma Trận & Bản Đặc Tả cho giáo viên.
-` : '';
+` : '');
 
-    const promptText = `Bạn là một chuyên gia khảo thí và giáo viên xuất sắc bộ môn ${subject} (Chương trình GDPT 2018, bộ sách giáo khoa Kết nối tri thức với cuộc sống áp dụng từ năm học 2026-2027).
-Nhiệm vụ của bạn là biên soạn một Đề kiểm tra chuẩn chất lượng cao cho học sinh Lớp ${grade}, môn ${subject}, Thời gian làm bài: ${duration} phút.
+    const activeTopicsList = extractedBlueprint && extractedBlueprint.topics.length > 0
+      ? extractedBlueprint.topics.join(', ')
+      : (selectedTopics.length > 0
+        ? selectedTopics.join(', ')
+        : (hasMatrixFile ? 'Dựa theo đúng nội dung/chủ đề trong Ma trận/Bản đặc tả đã được cung cấp.' : 'Chương trình học Lớp ' + effectiveGrade));
+
+    const promptText = `Bạn là một chuyên gia khảo thí và giáo viên xuất sắc bộ môn ${effectiveSubject} (Chương trình GDPT 2018, bộ sách giáo khoa Kết nối tri thức với cuộc sống áp dụng từ năm học 2026-2027).
+Nhiệm vụ của bạn là biên soạn một Đề kiểm tra chuẩn chất lượng cao cho học sinh Lớp ${effectiveGrade}, môn ${effectiveSubject}, Thời gian làm bài: ${effectiveDuration} phút.
 
 RÀNG BUỘC PHẠM VI NỘI DUNG CHỦ ĐỀ/BÀI HỌC (TẮT TẤT CẢ CÁC CÂU HỎI LẠCH CHỦ ĐỀ - BẮT BUỘC 100%):
 - CHỈ ĐƯỢC PHÉP SỬ DỤNG CÁC CHỦ ĐỀ/KIẾN THỨC SAU:
-  ${selectedTopics.length > 0 ? selectedTopics.join(', ') : (hasMatrixFile ? 'Dựa theo đúng nội dung/chủ đề trong Ma trận/Bản đặc tả đã được cung cấp.' : 'Chương trình học Lớp ' + grade)}
+  ${activeTopicsList}
 - TẤT CẢ CÁC CÂU HỎI sinh ra BẮT BUỘC phải tập trung trực tiếp và 100% nằm trong phạm vi kiến thức, bài học, chương học đã chọn ở trên.
 - TUYỆT ĐỐI KHÔNG TỰ BỊA RA HOẶC CHÈN THÊM bất kỳ câu hỏi nào thuộc chủ đề khác, bài học khác, hay chương học khác ngoài danh sách giáo viên đã chọn (trừ khi giáo viên ghi rõ yêu cầu mở rộng kiến thức riêng).
 - Nếu chủ đề yêu cầu chỉ là "Mệnh đề" và "Tập hợp", TUYỆT ĐỐI CẤM sinh câu hỏi về: Hàm số, Vectơ, Hình học, Phương trình hay bất kỳ nội dung nào khác ngoài Mệnh đề và Tập hợp.
@@ -2052,7 +2145,8 @@ RÀNG BUỘC PHẠM VI NỘI DUNG CHỦ ĐỀ/BÀI HỌC (TẮT TẤT CẢ CÁC 
 - Đảm bảo tính chính xác 100% chuyên môn theo bộ sách SGK Kết nối tri thức với cuộc sống từ năm học 2026-2027 cho tất cả các môn học.
 
 Hình thức/Kỳ thi: ${examType}.
-${customPrompt ? `Yêu cầu chi tiết của giáo viên:\n${customPrompt}` : ''}
+${extractedMatrixText && !extractedBlueprint ? `Dữ liệu Ma trận trích xuất từ tệp tải lên:\n${extractedMatrixText.substring(0, 40000)}\n` : ''}
+${customPrompt ? `Yêu cầu bổ sung của giáo viên:\n${customPrompt}` : ''}
 ${realWorldDirective}
 ${matrixDirective}
 ${zeroPartsDirective}
@@ -2156,14 +2250,13 @@ ${(() => {
   }
   return `BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI CẤU TRÚC SAU:
 {
-  "examName": "${examType.toUpperCase().startsWith('ĐỀ') ? examType.toUpperCase() : 'ĐỀ ' + examType.toUpperCase()} - MÔN ${subject.toUpperCase()} ${grade.replace(/^(LỚP|KHỐI)\s*/i, '').trim()} (${duration} PHÚT)",
+  "examName": "${effectiveExamName || (examType.toUpperCase().startsWith('ĐỀ') ? examType.toUpperCase() : 'ĐỀ ' + examType.toUpperCase()) + ' - MÔN ' + effectiveSubject.toUpperCase() + ' ' + effectiveGrade.replace(/^(LỚP|KHỐI)\s*/i, '').trim() + ' (' + effectiveDuration + ' PHÚT)'}",
   "questions": [
 ${exampleBlocks.join(',\n')}
   ]
 }`;
 })()}`;
 
-    const processedFiles = await processFilesForAI(files);
     const examContents = [
       {
         role: "user",
@@ -2492,6 +2585,66 @@ ${exampleBlocks.join(',\n')}
       ];
     }
 
+    // Nếu đang ở chế độ Khóa 100% Ma trận Blueprint: đối chiếu từng slot & sinh bổ sung riêng các slot thiếu (nếu có)
+    if (extractedBlueprint) {
+      let { reconciled, missingSlots } = reconcileQuestionsWithBlueprint(parsedData.questions, extractedBlueprint);
+
+      if (missingSlots.length > 0) {
+        try {
+          const topUpPrompt = buildMissingSlotsTopUpPrompt(
+            missingSlots,
+            extractedBlueprint,
+            effectiveSubject,
+            effectiveGrade
+          );
+          const topUpRes = await generateWithFallback(req, {
+            contents: [{ role: "user", parts: [...processedFiles, { text: topUpPrompt }] }],
+            config: { responseMimeType: "application/json" }
+          });
+          if (topUpRes && topUpRes.text) {
+            let topUpParsed: any = null;
+            try {
+              topUpParsed = safeJsonParse(topUpRes.text.trim());
+            } catch {
+              const jm = topUpRes.text.match(/\{[\s\S]*\}/);
+              if (jm) {
+                try { topUpParsed = safeJsonParse(jm[0]); } catch {}
+              }
+            }
+            const extraQs = Array.isArray(topUpParsed?.questions) ? topUpParsed.questions : [];
+            if (extraQs.length > 0) {
+              const cleanedExtras = extraQs.map((q: any) => {
+                const sol = (q.solution || q.explanation || "").trim();
+                return {
+                  ...q,
+                  content: cleanLatexMathField(q.content || q.question || ''),
+                  question: cleanLatexMathField(q.question || q.content || ''),
+                  options: Array.isArray(q.options) ? q.options.map(cleanLatexMathField) : q.options,
+                  tfStatements: Array.isArray(q.tfStatements)
+                    ? q.tfStatements.map((tf: any) => ({ ...tf, statement: cleanLatexMathField(tf.statement) }))
+                    : q.tfStatements,
+                  correctAnswer: cleanLatexMathField(q.correctAnswer),
+                  solution: cleanLatexMathField(sol),
+                  explanation: cleanLatexMathField(sol)
+                };
+              });
+              const secondPass = reconcileQuestionsWithBlueprint([...reconciled, ...cleanedExtras], extractedBlueprint);
+              reconciled = secondPass.reconciled;
+              missingSlots = secondPass.missingSlots;
+            }
+          }
+        } catch (topUpErr) {
+          console.warn("Top-up missing blueprint slots warning:", topUpErr);
+        }
+      }
+
+      parsedData.questions = reconciled;
+      if (!parsedData.examName && effectiveExamName) {
+        parsedData.examName = effectiveExamName;
+      }
+      parsedData.extractedBlueprint = extractedBlueprint;
+    }
+
     // Lọc triệt để loại bỏ bất kỳ câu hỏi nào thuộc phần có cấu hình = 0 câu
     const allowedExamTypes = new Set<string>();
     if (mcCount > 0) allowedExamTypes.add('mc');
@@ -2503,73 +2656,76 @@ ${exampleBlocks.join(',\n')}
       parsedData.questions = (parsedData.questions || []).filter((q: any) => allowedExamTypes.has(q.type));
     }
 
-    // 1. Bù đắp câu hỏi Trắc nghiệm nhiều lựa chọn (mc) nếu AI trả về thiếu (CHỈ KHI mcCount > 0)
-    const currentMcList = parsedData.questions.filter((q: any) => q.type === 'mc');
-    if (mcCount > 0 && currentMcList.length < mcCount) {
-      const missingMc = mcCount - currentMcList.length;
+    // Chỉ dùng câu fallback tĩnh khi KHÔNG có extractedBlueprint (chế độ tạo tự do) để tránh làm lệch ma trận tải lên
+    if (!extractedBlueprint) {
+      // 1. Bù đắp câu hỏi Trắc nghiệm nhiều lựa chọn (mc) nếu AI trả về thiếu (CHỈ KHI mcCount > 0)
+      const currentMcList = parsedData.questions.filter((q: any) => q.type === 'mc');
+      if (mcCount > 0 && currentMcList.length < mcCount) {
+        const missingMc = mcCount - currentMcList.length;
 
-      for (let k = 0; k < missingMc; k++) {
-        const item = mcFallbacks[k % mcFallbacks.length];
-        parsedData.questions.push({
-          id: parsedData.questions.length + 1,
-          type: 'mc',
-          level: k < 4 ? 'Nhận biết' : 'Thông hiểu',
-          topic: topicName,
-          subtopic: 'Khảo sát hàm số và Đại số',
-          content: item.content,
-          options: item.options,
-          correctOptionIndex: item.ans,
-          solution: item.sol,
-          explanation: item.sol
-        });
+        for (let k = 0; k < missingMc; k++) {
+          const item = mcFallbacks[k % mcFallbacks.length];
+          parsedData.questions.push({
+            id: parsedData.questions.length + 1,
+            type: 'mc',
+            level: k < 4 ? 'Nhận biết' : 'Thông hiểu',
+            topic: topicName,
+            subtopic: 'Khảo sát hàm số và Đại số',
+            content: item.content,
+            options: item.options,
+            correctOptionIndex: item.ans,
+            solution: item.sol,
+            explanation: item.sol
+          });
+        }
+      }
+
+      // 2. Bù đắp câu hỏi Đúng/Sai (tf) nếu AI trả về thiếu (CHỈ KHI tfCount > 0)
+      const currentTfList = parsedData.questions.filter((q: any) => q.type === 'tf');
+      if (tfCount > 0 && currentTfList.length < tfCount) {
+        const missingTf = tfCount - currentTfList.length;
+
+        for (let j = 0; j < missingTf; j++) {
+          const item = tfFallbacks[j % tfFallbacks.length];
+          parsedData.questions.push({
+            id: parsedData.questions.length + 1,
+            type: 'tf',
+            level: j < 2 ? 'Thông hiểu' : 'Vận dụng',
+            topic: (item as any).topic || topicName,
+            subtopic: (item as any).subtopic || 'Chủ đề trọng tâm',
+            isRealWorld: j === 1,
+            content: item.content,
+            tfStatements: (item as any).tfStatements || (item as any).statements || [],
+            solution: item.sol,
+            explanation: item.sol
+          });
+        }
+      }
+
+      // 3. Bù đắp câu hỏi Trả lời ngắn (sa) nếu AI trả về thiếu (CHỈ KHI saCount > 0)
+      const currentSaList = parsedData.questions.filter((q: any) => q.type === 'sa');
+      if (saCount > 0 && currentSaList.length < saCount) {
+        const missingSa = saCount - currentSaList.length;
+
+        for (let m = 0; m < missingSa; m++) {
+          const item = saFallbacks[m % saFallbacks.length];
+          parsedData.questions.push({
+            id: parsedData.questions.length + 1,
+            type: 'sa',
+            level: m < 2 ? 'Thông hiểu' : 'Vận dụng',
+            topic: (item as any).topic || topicName,
+            subtopic: (item as any).subtopic || 'Chủ đề trọng tâm',
+            isRealWorld: m === 2,
+            content: item.content,
+            correctAnswer: item.ans,
+            solution: item.sol,
+            explanation: item.sol
+          });
+        }
       }
     }
 
-    // 2. Bù đắp câu hỏi Đúng/Sai (tf) nếu AI trả về thiếu (CHỈ KHI tfCount > 0)
-    const currentTfList = parsedData.questions.filter((q: any) => q.type === 'tf');
-    if (tfCount > 0 && currentTfList.length < tfCount) {
-      const missingTf = tfCount - currentTfList.length;
-
-      for (let j = 0; j < missingTf; j++) {
-        const item = tfFallbacks[j % tfFallbacks.length];
-        parsedData.questions.push({
-          id: parsedData.questions.length + 1,
-          type: 'tf',
-          level: j < 2 ? 'Thông hiểu' : 'Vận dụng',
-          topic: (item as any).topic || topicName,
-          subtopic: (item as any).subtopic || 'Chủ đề trọng tâm',
-          isRealWorld: j === 1,
-          content: item.content,
-          tfStatements: (item as any).tfStatements || (item as any).statements || [],
-          solution: item.sol,
-          explanation: item.sol
-        });
-      }
-    }
-
-    // 3. Bù đắp câu hỏi Trả lời ngắn (sa) nếu AI trả về thiếu (CHỈ KHI saCount > 0)
-    const currentSaList = parsedData.questions.filter((q: any) => q.type === 'sa');
-    if (saCount > 0 && currentSaList.length < saCount) {
-      const missingSa = saCount - currentSaList.length;
-
-      for (let m = 0; m < missingSa; m++) {
-        const item = saFallbacks[m % saFallbacks.length];
-        parsedData.questions.push({
-          id: parsedData.questions.length + 1,
-          type: 'sa',
-          level: m < 2 ? 'Thông hiểu' : 'Vận dụng',
-          topic: (item as any).topic || topicName,
-          subtopic: (item as any).subtopic || 'Chủ đề trọng tâm',
-          isRealWorld: m === 2,
-          content: item.content,
-          correctAnswer: item.ans,
-          solution: item.sol,
-          explanation: item.sol
-        });
-      }
-    }
-
-    // Cắt gọt đúng số lượng và lọc lại lần cuối, gán lại id tuần tự 1..N
+    // Cắt gọt đúng số lượng và sắp xếp chuẩn theo 4 Phần (I -> II -> III -> IV)
     if (allowedExamTypes.size > 0) {
       parsedData.questions = parsedData.questions.filter((q: any) => allowedExamTypes.has(q.type));
       
@@ -2595,10 +2751,20 @@ ${exampleBlocks.join(',\n')}
       });
     }
 
-    parsedData.questions = parsedData.questions.map((q: any, idx: number) => ({
-      ...q,
-      id: idx + 1
-    }));
+    // Chuẩn hóa thứ tự theo từng Phần (mc -> tf -> sa -> essay) và đánh số partNumber bắt đầu từ 1 cho mỗi phần
+    const typeOrder: Record<string, number> = { mc: 1, tf: 2, sa: 3, essay: 4 };
+    parsedData.questions.sort((a: any, b: any) => (typeOrder[a.type] || 9) - (typeOrder[b.type] || 9));
+    const partCounters: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    parsedData.questions = parsedData.questions.map((q: any, idx: number) => {
+      const sec = (typeOrder[q.type] || 1) as 1 | 2 | 3 | 4;
+      partCounters[sec] = (partCounters[sec] || 0) + 1;
+      return {
+        ...q,
+        id: idx + 1,
+        section: sec,
+        partNumber: partCounters[sec]
+      };
+    });
 
     return parsedData;
   });

@@ -69,11 +69,24 @@ import {
   identifyQuestionSection,
   SECTION_NAMES,
   SECTION_SHORT_NAMES,
+  SECTION_ROMAN,
+  computePerSectionMeta,
+  groupQuestionsBySection,
+  formatPerSectionQuestionLabel,
   generateTNMakerCSV,
   exportTNMakerExcelFile,
   getQuestionAnswerString,
   MixerQuestion
 } from '../lib/examMixer';
+import {
+  extractStructuredDocxFromArrayBuffer,
+  ExtractedMatrixBlueprint
+} from '../lib/matrixBlueprint';
+import {
+  compareSubmissionsByLatest,
+  filterCurrentMonthAndSortLatest,
+  formatCurrentMonthLabel
+} from '../lib/resultDateUtils';
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import * as XLSX from 'xlsx';
 import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
@@ -97,7 +110,9 @@ interface Question {
   imageUrl?: string;
   hasFigure?: boolean;
   section?: 1 | 2 | 3 | 4;
+  partNumber?: number;
   originalId?: number;
+  matrixRequirement?: string;
 }
 
 interface MatrixConfig {
@@ -183,21 +198,28 @@ export function ExamGenerator() {
   const [competencyMatrixRows, setCompetencyMatrixRows] = useState<MatrixRowItem[]>(SAMPLE_COMPETENCY_MATRIX_11);
   const [competencySpecRows, setCompetencySpecRows] = useState<SpecUnitItem[]>(SAMPLE_SPEC_LIST_11);
 
-  // 1. Lấy danh sách các mã đề thi độc nhất để điền vào dropdown lọc thống kê
+  // Lọc kết quả thi theo THÁNG HIỆN TẠI và sắp xếp theo THỜI GIAN GẦN NHẤT (mới nhất trước)
+  const currentMonthLabel = useMemo(() => formatCurrentMonthLabel(), []);
+  const currentMonthExamResults = useMemo(
+    () => filterCurrentMonthAndSortLatest(examResults),
+    [examResults]
+  );
+
+  // 1. Lấy danh sách các mã đề thi độc nhất trong tháng hiện tại (ưu tiên mã đề có bài nộp gần nhất)
   const uniqueExamIds = useMemo(() => {
     const ids = new Set<string>();
-    examResults.forEach(r => {
+    currentMonthExamResults.forEach(r => {
       const id = String(r?.examId || r?.examName || '').trim();
       if (id) ids.add(id);
     });
     return Array.from(ids);
-  }, [examResults]);
+  }, [currentMonthExamResults]);
 
-  // 2. Tính toán thống kê chi tiết theo từng câu hỏi (Chuẩn AZOTA)
+  // 2. Tính toán thống kê chi tiết theo từng câu hỏi (Chuẩn AZOTA) trong tháng hiện tại
   const questionDetailedStats = useMemo(() => {
     const filteredResults = selectedStatsExamId
-      ? examResults.filter(r => String(r?.examId || r?.examName || '').trim() === selectedStatsExamId)
-      : examResults;
+      ? currentMonthExamResults.filter(r => String(r?.examId || r?.examName || '').trim() === selectedStatsExamId)
+      : currentMonthExamResults;
 
     const statsMap: Record<number, {
       questionNumber: number;
@@ -245,7 +267,7 @@ export function ExamGenerator() {
     });
 
     return Object.values(statsMap).sort((a, b) => a.questionNumber - b.questionNumber);
-  }, [examResults, selectedStatsExamId]);
+  }, [currentMonthExamResults, selectedStatsExamId]);
 
   // Review & Grading state
   const [selectedResultForReview, setSelectedResultForReview] = useState<any | null>(null);
@@ -636,7 +658,7 @@ export function ExamGenerator() {
       const rawLocal = JSON.parse(localStorage.getItem('eduplan_exam_results') || '[]');
       if (Array.isArray(rawLocal) && rawLocal.length > 0) {
         local = rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item));
-        local.sort((a: any, b: any) => new Date(b.submittedAt || b.timestamp || 0).getTime() - new Date(a.submittedAt || a.timestamp || 0).getTime());
+        local.sort(compareSubmissionsByLatest);
         setExamResults(local);
       }
     } catch (e) {
@@ -681,6 +703,7 @@ export function ExamGenerator() {
               merged[index] = {
                 ...cloudItem,
                 ...merged[index],
+                submittedAt: merged[index].submittedAt || cloudItem.submittedAt,
                 timestamp: cloudItem.timestamp || merged[index].timestamp || (merged[index].submittedAt ? new Date(merged[index].submittedAt).toLocaleString('vi-VN') : ''),
                 details: cloudItem.details || merged[index].details,
                 detailedAnswers: cloudItem.detailedAnswers || merged[index].detailedAnswers || cloudItem.details || merged[index].details,
@@ -725,7 +748,7 @@ export function ExamGenerator() {
       console.warn("Lỗi đọc local examCache results:", e);
     }
 
-    merged.sort((a: any, b: any) => new Date(b.submittedAt || b.timestamp || 0).getTime() - new Date(a.submittedAt || a.timestamp || 0).getTime());
+    merged.sort(compareSubmissionsByLatest);
     setExamResults(merged);
     try {
       localStorage.setItem('eduplan_exam_results', JSON.stringify(merged));
@@ -739,7 +762,7 @@ export function ExamGenerator() {
       const rawLocal = JSON.parse(localStorage.getItem('eduplan_exam_results') || '[]');
       if (Array.isArray(rawLocal) && rawLocal.length > 0) {
         const cleanLocal = rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item));
-        cleanLocal.sort((a: any, b: any) => new Date(b.submittedAt || b.timestamp || 0).getTime() - new Date(a.submittedAt || a.timestamp || 0).getTime());
+        cleanLocal.sort(compareSubmissionsByLatest);
         setExamResults(cleanLocal);
       }
     } catch (e) {}
@@ -752,15 +775,15 @@ export function ExamGenerator() {
   }, [activeTab]);
 
   const exportResultsToExcel = () => {
-    if (!examResults || examResults.length === 0) {
-      setToastMessage("Chưa có lượt nộp bài nào để xuất file!");
+    if (!currentMonthExamResults || currentMonthExamResults.length === 0) {
+      setToastMessage(`Chưa có lượt nộp bài nào trong tháng ${currentMonthLabel} để xuất file!`);
       return;
     }
 
     try {
       // Xác định số lượng câu hỏi tối đa để tạo các cột C1, C2... CN
       let maxQ = 0;
-      examResults.forEach((res: any) => {
+      currentMonthExamResults.forEach((res: any) => {
         const list = getDetailedAnswersFromResult(res);
         if (list.length > maxQ) maxQ = list.length;
         if (res.totalQuestions && res.totalQuestions > maxQ) maxQ = res.totalQuestions;
@@ -770,7 +793,7 @@ export function ExamGenerator() {
       }
       if (maxQ === 0) maxQ = 10;
 
-      const dataToExport = examResults.map((res: any, index: number) => {
+      const dataToExport = currentMonthExamResults.map((res: any, index: number) => {
         const timeFormatted = typeof res.timeSpent === 'number'
           ? `${Math.floor(res.timeSpent / 60)} phút ${res.timeSpent % 60} giây`
           : (res.timeSpent || '');
@@ -895,7 +918,7 @@ export function ExamGenerator() {
   const [schoolLevel, setSchoolLevel] = useState<string>("THPT");
   const [parameterOption, setParameterOption] = useState<ParameterOption>("auto");
   const [generateMode, setGenerateMode] = useState<"auto" | "from_matrix_file">("auto");
-  const [autoDetectStructure, setAutoDetectStructure] = useState(false);
+  const [autoDetectStructure, setAutoDetectStructure] = useState(true);
 
   // Header information (Trường học, Giáo viên, Năm học 2026-2027...)
   const [headerConfig, setHeaderConfig] = useState<HeaderConfig>(() => getHeaderConfig());
@@ -1085,14 +1108,32 @@ export function ExamGenerator() {
 
   const [matrixFile, setMatrixFile] = useState<File | null>(null);
   const [matrixBase64, setMatrixBase64] = useState<string | null>(null);
+  const [extractedMatrixDocText, setExtractedMatrixDocText] = useState<string>("");
+  const [matrixParseStatus, setMatrixParseStatus] = useState<string | null>(null);
+  const [extractedBlueprintInfo, setExtractedBlueprintInfo] = useState<ExtractedMatrixBlueprint | null>(null);
   const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
   const [showSimilarExamsModal, setShowSimilarExamsModal] = useState(false);
+
+  const handleClearMatrixFile = () => {
+    setMatrixFile(null);
+    setMatrixBase64(null);
+    setExtractedMatrixDocText("");
+    setMatrixParseStatus(null);
+    setExtractedBlueprintInfo(null);
+  };
   
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setMatrixFile(file);
-      const isXls = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
+      setExtractedMatrixDocText("");
+      setExtractedBlueprintInfo(null);
+      setGenerateMode("from_matrix_file");
+      setAutoDetectStructure(true);
+
+      const lowerName = file.name.toLowerCase();
+      const isXls = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+      const isDocx = lowerName.endsWith('.docx');
 
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -1100,8 +1141,23 @@ export function ExamGenerator() {
       };
       reader.readAsDataURL(file);
 
-      // Nếu là tệp Excel, tự động đọc trước các Sheet để trích xuất ma trận
-      if (isXls) {
+      if (isDocx) {
+        setMatrixParseStatus("Đang đọc cấu trúc bảng biểu & công thức Toán từ tệp Word (.docx)...");
+        try {
+          const ab = await file.arrayBuffer();
+          const structuredText = await extractStructuredDocxFromArrayBuffer(ab);
+          if (structuredText && structuredText.trim().length > 20) {
+            setExtractedMatrixDocText(structuredText);
+            setMatrixParseStatus(`Đã trích xuất toàn bộ bảng ma trận & yêu cầu từ "${file.name}" — Sẵn sàng tạo đề chính xác 100% (không cần nhập mô tả thêm).`);
+          } else {
+            setMatrixParseStatus(`Đã nạp tệp "${file.name}" — Hệ thống AI sẽ tự động phân tích toàn bộ ma trận khi tạo đề.`);
+          }
+        } catch (docxErr) {
+          console.error("Lỗi đọc cấu trúc Word .docx:", docxErr);
+          setMatrixParseStatus(`Đã nạp tệp "${file.name}" — Hệ thống AI sẽ trực tiếp đọc nội dung ma trận.`);
+        }
+      } else if (isXls) {
+        setMatrixParseStatus("Đang trích xuất toàn bộ các trang tính (Sheet) ma trận từ tệp Excel...");
         try {
           const ab = await file.arrayBuffer();
           const wb = XLSX.read(ab, { type: 'array' });
@@ -1113,20 +1169,31 @@ export function ExamGenerator() {
               extractedSheets += `\n[Sheet: ${sheetName}]\n${csv.trim()}\n`;
             }
           });
-          if (extractedSheets) {
-            setMatrix(prev => (prev ? `${prev}\n\n` : '') + `Ma trận từ file Excel:\n${extractedSheets}`);
+          if (extractedSheets.trim()) {
+            setExtractedMatrixDocText(extractedSheets.trim());
+            setMatrixParseStatus(`Đã trích xuất ${wb.SheetNames.length} sheet từ "${file.name}" — Sẵn sàng tạo đề chính xác 100% theo ma trận (không cần nhập mô tả thêm).`);
+          } else {
+            setMatrixParseStatus(`Đã nạp tệp Excel "${file.name}".`);
           }
         } catch (xlsErr) {
           console.error("Lỗi đọc file Excel ma trận:", xlsErr);
+          setMatrixParseStatus(`Đã nạp tệp "${file.name}".`);
         }
+      } else {
+        setMatrixParseStatus(`Đã nạp tệp "${file.name}" — AI sẽ nhận diện trực tiếp bảng ma trận/đặc tả (PDF/Ảnh) và tạo đề chính xác 100% mà không cần mô tả thêm.`);
       }
     }
   };
   
   const availableTopics = subject.toLowerCase().includes("toán") ? fullPlan.filter(p => p.grade.toString() === grade).map(p => p.lesson) : [];
 
-const [examName, setExamName] = useState("");
+  const [examName, setExamName] = useState("");
   const [questions, setQuestions] = useState<Question[]>([]);
+  const originalQuestionMeta = useMemo(() => computePerSectionMeta(questions), [questions]);
+  const hasMultipleOriginalSections = useMemo(
+    () => new Set(originalQuestionMeta.map((m) => m.section)).size > 1,
+    [originalQuestionMeta]
+  );
   const [showAllSolutions, setShowAllSolutions] = useState(false);
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Record<number, boolean>>({});
   const [solutionDisplayMode, setSolutionDisplayMode] = useState<"none" | "under_question" | "appendix">("appendix");
@@ -1651,7 +1718,8 @@ ${pin ? `🔑 Hoặc vào trang: ${publicBase} và nhập Mã phòng thi: ${pin}
 
   const handleGenerate = async (bypassCacheParam: boolean | any = false) => {
     const bypassCache = typeof bypassCacheParam === 'boolean' ? bypassCacheParam : false;
-    if (generateMode === "from_matrix_file" && !matrixBase64) {
+    const isStrictMatrixMode = generateMode === "from_matrix_file";
+    if (isStrictMatrixMode && !matrixBase64 && !extractedMatrixDocText.trim()) {
       alert("Bạn đã chọn 'Bám sát Ma trận đính kèm' nhưng chưa tải file lên. Vui lòng tải file ma trận lên trước.");
       return;
     }
@@ -1664,7 +1732,7 @@ ${pin ? `🔑 Hoặc vào trang: ${publicBase} và nhập Mã phòng thi: ${pin}
       const tlnMatch = combinedMatrixCheck.match(/(\d+)\s*(?:câu)?\s*(?:TLN|trả\s*lời\s*ngắn)/i);
       if (tlnMatch && Number(tlnMatch[1]) > 0) {
         detectedSa = Number(tlnMatch[1]);
-      } else if (detectedSa === 0 && (generateMode === "from_matrix_file" || /tln|trả\s*lời\s*ngắn|phần\s*iii/i.test(combinedMatrixCheck))) {
+      } else if (!isStrictMatrixMode && detectedSa === 0 && /tln|trả\s*lời\s*ngắn|phần\s*iii/i.test(combinedMatrixCheck)) {
         detectedSa = 6;
       }
 
@@ -1690,7 +1758,19 @@ YÊU CẦU VỀ BÀI TOÁN KHÔNG CHỨA THAM SỐ:
 `.trim();
       }
 
-      const advancedPrompt = `
+      let finalPrompt = "";
+      if (isStrictMatrixMode && autoDetectStructure) {
+        // CHẾ ĐỘ BÁM SÁT MA TRẬN 100%: Không chèn cấu hình điểm/tỷ lệ mặc định của giao diện để tránh xung đột với tệp ma trận tải lên!
+        finalPrompt = [
+          paramPrompt,
+          customPrompt?.trim()
+            ? `Yêu cầu bổ sung của giáo viên:\n${customPrompt.trim()}`
+            : ""
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      } else {
+        const advancedPrompt = `
 Thang điểm yêu cầu:
 ${qEnabled.mc ? `- Trắc nghiệm lựa chọn: ${qPoints.mc} điểm/câu` : ""}
 ${qEnabled.tf ? `- Đúng/Sai: ${qPoints.tf} điểm/câu` : ""}
@@ -1711,16 +1791,26 @@ ${outputConfig.matrix ? "- Kèm theo ma trận đề." : ""}
 ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 `.trim();
 
-      let finalPrompt = advancedPrompt;
-      if (generateMode === "from_matrix_file") {
-        finalPrompt += "\n\nYÊU CẦU QUAN TRỌNG: Hãy sử dụng file đính kèm làm ma trận đề. Soạn các câu hỏi bám sát theo cấu trúc, số lượng câu, mức độ và nội dung được quy định trong file ma trận tải lên này.";
+        finalPrompt = advancedPrompt;
+        if (isStrictMatrixMode) {
+          finalPrompt += "\n\nYÊU CẦU QUAN TRỌNG: Hãy sử dụng tệp ma trận đính kèm làm căn cứ chính xác 100% về nội dung kiến thức, mức độ nhận thức và dạng bài từng câu.";
+        }
       }
 
       const requestPayload = { 
-        subject, grade, duration, examType, matrix, customPrompt: finalPrompt,
-        qCounts: activeQCounts,
+        subject,
+        grade,
+        duration,
+        examType,
+        matrix,
+        customPrompt: finalPrompt,
+        qCounts: (isStrictMatrixMode && autoDetectStructure) ? {} : activeQCounts,
         matrixFile: matrixBase64,
-        selectedTopics,
+        extractedMatrixText: extractedMatrixDocText || undefined,
+        matrixFileName: matrixFile?.name || undefined,
+        strictMatrixMode: isStrictMatrixMode,
+        autoDetectStructure: isStrictMatrixMode ? autoDetectStructure : false,
+        selectedTopics: isStrictMatrixMode ? [] : selectedTopics,
         detailedSolution: outputConfig.detailedSolution,
         realWorldConfig: {
           enabled: enableRealWorld,
@@ -1730,23 +1820,36 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 
       const cacheKey = generateHashKey('exam', requestPayload);
 
+      const applyPerSectionNumbering = (rawList: any[]): Question[] => {
+        const metas = computePerSectionMeta(rawList);
+        return metas.map((m, i) => ({
+          ...m.question,
+          id: m.question.id || i + 1,
+          section: m.section,
+          partNumber: m.partNumber
+        }));
+      };
+
       // Check Cache unless explicitly bypassed
       if (!bypassCache) {
         const cached = await aiCacheService.get(cacheKey);
         if (cached && cached.data && Array.isArray(cached.data.questions) && cached.data.questions.length > 0) {
-          // Worker-accelerated question enrichment & LaTeX normalization
-          const workerEnriched = await asyncEnrichExamQuestions(cached.data.questions);
+          const workerEnriched = applyPerSectionNumbering(await asyncEnrichExamQuestions(cached.data.questions));
           setExamName(cached.data.examName || "Đề kiểm tra");
           setQuestions(workerEnriched);
+          setExtractedBlueprintInfo(cached.data.extractedBlueprint || null);
           setCacheInfo({ isFromCache: true, cachedAt: cached.cachedAt, hits: cached.hits });
           
-          if (generateMode === "from_matrix_file" || autoDetectStructure) {
-            const mcCount = workerEnriched.filter((q: any) => q.type === 'mc').length;
-            const tfCount = workerEnriched.filter((q: any) => q.type === 'tf').length;
-            const saCount = workerEnriched.filter((q: any) => q.type === 'sa').length;
-            const esCount = workerEnriched.filter((q: any) => q.type === 'essay').length;
+          if (isStrictMatrixMode || autoDetectStructure) {
+            const mcCount = workerEnriched.filter((q: any) => identifyQuestionSection(q) === 1).length;
+            const tfCount = workerEnriched.filter((q: any) => identifyQuestionSection(q) === 2).length;
+            const saCount = workerEnriched.filter((q: any) => identifyQuestionSection(q) === 3).length;
+            const esCount = workerEnriched.filter((q: any) => identifyQuestionSection(q) === 4).length;
             setQCounts({ mc: mcCount, tf: tfCount, sa: saCount, essay: esCount });
             setQEnabled({ mc: mcCount > 0, tf: tfCount > 0, sa: saCount > 0, essay: esCount > 0 });
+            if (cached.data.extractedBlueprint?.duration) {
+              setDuration(cached.data.extractedBlueprint.duration);
+            }
           }
 
           setActiveTab("exam");
@@ -1775,7 +1878,9 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
         throw new Error(serverErr);
       }
       if (data && Array.isArray(data.questions) && data.questions.length > 0) {
-        setExamName(data.examName || "Đề kiểm tra");
+        const resolvedExamName = data.examName || data.extractedBlueprint?.examName || "Đề kiểm tra";
+        setExamName(resolvedExamName);
+        setExtractedBlueprintInfo(data.extractedBlueprint || null);
         
         // Offload heavy question formatting to Web Worker
         let formatted = await asyncEnrichExamQuestions(data.questions.map((q: any, idx: number) => ({
@@ -1789,8 +1894,9 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
           explanation: autoEnrichTextWithVisuals((q.solution || q.explanation || "").trim(), true)
         })));
 
-        // Nếu có ảnh / file đính kèm (matrixBase64), tự động crop và nhúng ảnh vào câu hỏi
-        if (matrixBase64) {
+        // Nếu có ảnh / file đính kèm (matrixBase64), tự động crop và nhúng ảnh vào câu hỏi (chỉ khi không phải tệp .docx/.xlsx ma trận thuần bảng)
+        const isPureDocOrExcelMatrix = matrixFile && /\.(docx|doc|xlsx|xls)$/i.test(matrixFile.name);
+        if (matrixBase64 && !isPureDocOrExcelMatrix) {
           try {
             formatted = await attachCroppedFiguresToQuestions(formatted, matrixBase64);
           } catch (cropErr) {
@@ -1798,20 +1904,37 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
           }
         }
 
+        // Chuẩn hóa thứ tự từng phần (PHẦN I -> II -> III -> IV) và đánh số lại từ Câu 1 trong mỗi phần
+        formatted = applyPerSectionNumbering(formatted);
+
         // Save AI response to cache
-        await aiCacheService.set(cacheKey, 'exam', { examName: data.examName, questions: formatted }, data.examName);
+        await aiCacheService.set(
+          cacheKey,
+          'exam',
+          { examName: resolvedExamName, questions: formatted, extractedBlueprint: data.extractedBlueprint || null },
+          resolvedExamName
+        );
         setCacheInfo({ isFromCache: false });
 
         setQuestions(formatted);
 
-        // Tự động đồng bộ số lượng câu theo đúng ma trận tải lên
-        if (generateMode === "from_matrix_file" || autoDetectStructure) {
-          const mcCount = formatted.filter((q: any) => q.type === 'mc').length;
-          const tfCount = formatted.filter((q: any) => q.type === 'tf').length;
-          const saCount = formatted.filter((q: any) => q.type === 'sa').length;
-          const esCount = formatted.filter((q: any) => q.type === 'essay').length;
+        // Tự động đồng bộ số lượng câu & thời gian theo đúng ma trận tải lên
+        if (isStrictMatrixMode || autoDetectStructure) {
+          const mcCount = formatted.filter((q: any) => identifyQuestionSection(q) === 1).length;
+          const tfCount = formatted.filter((q: any) => identifyQuestionSection(q) === 2).length;
+          const saCount = formatted.filter((q: any) => identifyQuestionSection(q) === 3).length;
+          const esCount = formatted.filter((q: any) => identifyQuestionSection(q) === 4).length;
           setQCounts({ mc: mcCount, tf: tfCount, sa: saCount, essay: esCount });
           setQEnabled({ mc: mcCount > 0, tf: tfCount > 0, sa: saCount > 0, essay: esCount > 0 });
+          if (data.extractedBlueprint?.duration) {
+            setDuration(data.extractedBlueprint.duration);
+          }
+          if (data.extractedBlueprint) {
+            setToastMessage(
+              `🎯 Đã trích xuất & tạo chính xác ${formatted.length} câu theo ma trận tải lên (${mcCount} TN, ${tfCount} Đ/S, ${saCount} TLN, ${esCount} Tự luận)`
+            );
+            setTimeout(() => setToastMessage(null), 5000);
+          }
         }
 
         setActiveTab("exam");
@@ -2421,9 +2544,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-2">File đính kèm (SGK / Ma trận / Học liệu):</label>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-sm font-medium text-slate-700">File đính kèm (SGK / Ma trận / Bản đặc tả / Học liệu):</label>
+                      {matrixFile && (
+                        <button
+                          type="button"
+                          onClick={handleClearMatrixFile}
+                          className="text-xs font-semibold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" /> Xóa tệp
+                        </button>
+                      )}
+                    </div>
                     
-                    <div className={`w-full px-4 py-3 border rounded-lg h-24 flex items-center justify-center bg-slate-50 border-dashed relative hover:bg-slate-100 transition-colors cursor-pointer mb-2 ${generateMode === 'from_matrix_file' && !matrixFile ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}>
+                    <div className={`w-full px-4 py-3 border rounded-lg h-24 flex items-center justify-center bg-slate-50 border-dashed relative hover:bg-slate-100 transition-colors cursor-pointer mb-2 ${generateMode === 'from_matrix_file' && !matrixFile ? 'border-red-400 bg-red-50' : matrixFile ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300'}`}>
                       <input 
                         type="file" 
                         accept=".pdf,image/*,.docx,.doc,.xlsx,.xls,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" 
@@ -2431,19 +2565,27 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
                       />
                       <div className="flex flex-col items-center gap-1 text-slate-500">
-                        <UploadCloud className="w-6 h-6 text-slate-400" />
-                        <span className="text-sm font-medium text-center px-2">
+                        <UploadCloud className={`w-6 h-6 ${matrixFile ? 'text-emerald-600' : 'text-slate-400'}`} />
+                        <span className={`text-sm font-medium text-center px-2 ${matrixFile ? 'text-emerald-800 font-bold' : ''}`}>
                           {matrixFile ? matrixFile.name : "Tải lên tệp Ma trận & Bản đặc tả (PDF, Word .docx/.doc, Excel .xlsx/.xls, Ảnh)"}
                         </span>
                       </div>
                     </div>
+                    {matrixParseStatus && (
+                      <div className="flex items-start gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 mb-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>{matrixParseStatus}</span>
+                      </div>
+                    )}
                     {generateMode === 'from_matrix_file' && (
-                       <label className="flex items-center gap-2 mt-2 cursor-pointer text-sm text-blue-700 bg-blue-50 p-2 rounded border border-blue-200">
-                          <input type="checkbox" checked={autoDetectStructure} onChange={e => setAutoDetectStructure(e.target.checked)} className="w-4 h-4 text-blue-600 rounded" />
-                          Tự động làm đúng số câu theo ma trận tải lên (Bỏ qua cấu trúc bên dưới)
+                       <label className="flex items-start gap-2 mt-2 cursor-pointer text-sm text-blue-800 bg-blue-50 p-2.5 rounded-lg border border-blue-200">
+                          <input type="checkbox" checked={autoDetectStructure} onChange={e => setAutoDetectStructure(e.target.checked)} className="w-4 h-4 text-blue-600 rounded mt-0.5 shrink-0" />
+                          <span>
+                            <strong>Khóa 100% theo tệp Ma trận tải lên</strong> (Tự động trích xuất chính xác số câu từng phần, mức độ nhận thức, chủ đề & dạng bài từ tệp ma trận — không cần nhập mô tả thêm, bỏ qua cấu trúc mặc định bên dưới)
+                          </span>
                        </label>
                     )}
-                    <p className="text-xs text-slate-400 mt-2">Hỗ trợ PDF, Word, Excel, Ảnh (JPG, PNG). Tối đa 50MB.</p>
+                    <p className="text-xs text-slate-400 mt-2">Hỗ trợ PDF, Word (.docx/.doc), Excel (.xlsx/.xls), Ảnh (JPG, PNG). Tối đa 50MB.</p>
                   </div>
                 </div>
 
@@ -2970,7 +3112,11 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 
                     <div className="flex flex-wrap gap-2 items-center w-full lg:w-auto justify-end">
                       <LanguageSpeechControls
-                        content={questions.map((q, idx) => `Câu ${idx + 1}: ${q.content || ''}\n${q.options ? q.options.map((opt, oIdx) => `${String.fromCharCode(65 + oIdx)}. ${opt}`).join('\n') : ''}`).join('\n\n')}
+                        content={originalQuestionMeta.map((meta) => {
+                          const q = meta.question;
+                          const secPrefix = meta.isFirstOfSection ? `${SECTION_NAMES[meta.section]}\n` : '';
+                          return `${secPrefix}Câu ${meta.partNumber}: ${q.content || ''}\n${q.options ? q.options.map((opt, oIdx) => `${String.fromCharCode(65 + oIdx)}. ${opt}`).join('\n') : ''}`;
+                        }).join('\n\n')}
                         subject={subject}
                       />
 
@@ -3686,6 +3832,10 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                             });
 
                                             const qLabels = matchingQs.map(q => {
+                                              const foundMeta = originalQuestionMeta.find(m => m.question === q);
+                                              if (foundMeta) {
+                                                return formatPerSectionQuestionLabel(foundMeta.section, foundMeta.partNumber, hasMultipleOriginalSections);
+                                              }
                                               const qNum = questions.indexOf(q) + 1;
                                               return `Câu ${qNum}`;
                                             }).join(', ');
@@ -3866,8 +4016,10 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                     onChange={e => setExamVisualizerTargetQ(Number(e.target.value))}
                                     className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 cursor-pointer"
                                   >
-                                    {questions.map((_, i) => (
-                                      <option key={i} value={i + 1}>Câu {i + 1}</option>
+                                    {originalQuestionMeta.map((meta) => (
+                                      <option key={meta.globalIndex} value={meta.globalIndex + 1}>
+                                        {formatPerSectionQuestionLabel(meta.section, meta.partNumber, hasMultipleOriginalSections)}
+                                      </option>
                                     ))}
                                   </select>
                                 </div>
@@ -3882,7 +4034,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </div>
                           </div>
                           <QuestionVisualizerPanel
-                            questionNumber={examVisualizerTargetQ}
+                            questionNumber={originalQuestionMeta[examVisualizerTargetQ - 1]?.partNumber || examVisualizerTargetQ}
                             questionContent={questions[examVisualizerTargetQ - 1]?.content || ""}
                             solutionContent={questions[examVisualizerTargetQ - 1]?.solution || questions[examVisualizerTargetQ - 1]?.explanation || ""}
                             defaultTab={examVisualizerTab}
@@ -3896,15 +4048,53 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         </div>
                       </div>
                     )}
-                    {questions.map((q, idx) => (
-                      <div key={idx} className="pb-5 border-b border-slate-100 last:border-0 space-y-3">
+                    {extractedBlueprintInfo && (
+                      <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5 no-print">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-bold text-sm text-emerald-800 flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                            <span>Đề thi được trích xuất & khóa 100% theo tệp Ma trận tải lên</span>
+                          </div>
+                          <span className="font-mono font-bold px-2 py-0.5 rounded bg-white border border-emerald-200 text-emerald-700">
+                            {extractedBlueprintInfo.counts.mc} TN · {extractedBlueprintInfo.counts.tf} Đ/S · {extractedBlueprintInfo.counts.sa} TLN · {extractedBlueprintInfo.counts.essay} TL (Tổng {extractedBlueprintInfo.slots.length} câu — {extractedBlueprintInfo.levelCounts.nb} NB, {extractedBlueprintInfo.levelCounts.th} TH, {extractedBlueprintInfo.levelCounts.vd} VD, {extractedBlueprintInfo.levelCounts.vdc} VDC)
+                          </span>
+                        </div>
+                        {extractedBlueprintInfo.notes && (
+                          <p className="text-emerald-800/90 leading-relaxed">{extractedBlueprintInfo.notes}</p>
+                        )}
+                      </div>
+                    )}
+                    {originalQuestionMeta.map((meta) => {
+                      const q = meta.question;
+                      const idx = meta.globalIndex;
+                      return (
+                      <React.Fragment key={q.id || idx}>
+                        {meta.isFirstOfSection && (
+                          <div className="mt-4 first:mt-0 mb-2 px-4 py-2.5 rounded-xl bg-indigo-50/90 border border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-extrabold text-sm uppercase tracking-wide text-indigo-950">
+                              {SECTION_NAMES[meta.section]}
+                            </span>
+                            <span className="text-xs font-semibold text-indigo-700 bg-white px-2.5 py-0.5 rounded-md border border-indigo-200">
+                              {meta.sectionTotal} câu (Câu 1 → Câu {meta.sectionTotal})
+                            </span>
+                          </div>
+                        )}
+                      <div className="pb-5 border-b border-slate-100 last:border-0 space-y-3">
                         {/* 1. Professional Header Row for Question Actions & Metadata */}
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200/60 no-print">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-black text-sm text-indigo-950">Câu {idx + 1}:</span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-md uppercase">
+                              Phần {SECTION_ROMAN[meta.section]}
+                            </span>
+                            <span className="font-black text-sm text-indigo-950">Câu {meta.partNumber}:</span>
                             <span className="text-[10px] font-bold px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md uppercase">
                               [{q.level || 'Nhận biết'}]
                             </span>
+                            {q.matrixRequirement && (
+                              <span className="text-[10px] font-medium px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-md max-w-xs truncate" title={q.matrixRequirement}>
+                                🎯 {q.matrixRequirement}
+                              </span>
+                            )}
                             {isRealWorldQuestion(q) && (
                               <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-md flex items-center gap-1 shadow-2xs" title="Câu hỏi có bối cảnh thực tế">
                                 🌍 Thực tế
@@ -4074,7 +4264,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 
                         {/* 2. Full-Width Question Stem Content Block */}
                         <div className="font-medium text-slate-800 text-sm sm:text-base leading-relaxed pl-1 flex items-start gap-2">
-                          <span className="font-black text-indigo-950 whitespace-nowrap mt-1">Câu {idx + 1}:</span>
+                          <span className="font-black text-indigo-950 whitespace-nowrap mt-1">Câu {meta.partNumber}:</span>
                           <div className="flex-1 min-w-0">
                             <MathView content={cleanQuestionStem(q.content || (q as any).question || (q as any).text || '', q.options, q.tfStatements)} /> 
                           </div>
@@ -4329,7 +4519,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         {activeVisualizer?.qIndex === idx && (
                           <div className="mt-3 no-print">
                             <QuestionVisualizerPanel
-                              questionNumber={idx + 1}
+                              questionNumber={meta.partNumber}
                               questionContent={q.content}
                               solutionContent={q.solution || q.explanation}
                               defaultTab={activeVisualizer.tab}
@@ -4340,7 +4530,9 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                           </div>
                         )}
                       </div>
-                    ))}
+                      </React.Fragment>
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -4703,30 +4895,29 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </tr>
                           </thead>
                           <tbody>
-                            {Array.from({ length: shuffledExams[0]?.questions.length || 0 }).map((_, qIdx) => {
-                              const firstQ = shuffledExams[0].questions[qIdx];
-                              const section = firstQ.section || identifyQuestionSection(firstQ);
-                              const prevQ = qIdx > 0 ? shuffledExams[0].questions[qIdx - 1] : null;
-                              const isFirstOfSection = qIdx === 0 || ((prevQ?.section || (prevQ && identifyQuestionSection(prevQ))) !== section);
+                            {computePerSectionMeta(shuffledExams[0]?.questions || []).map((meta) => {
+                              const qIdx = meta.globalIndex;
+                              const section = meta.section;
 
                               return (
                                 <React.Fragment key={qIdx}>
-                                  {isFirstOfSection && (
+                                  {meta.isFirstOfSection && (
                                     <tr className="bg-blue-50/80 font-bold text-blue-900 text-xs text-left">
                                       <td colSpan={2 + shuffledExams.length} className="border border-slate-300 p-2 uppercase">
-                                        {SECTION_NAMES[section as 1|2|3|4] || `PHẦN ${section}`}
+                                        {SECTION_NAMES[section] || `PHẦN ${section}`}
                                       </td>
                                     </tr>
                                   )}
                                   <tr className="hover:bg-slate-50 transition-colors">
                                     <td className="border border-slate-300 p-2 font-bold text-slate-700 bg-slate-50/60">
-                                      Câu {qIdx + 1}
+                                      Câu {meta.partNumber}
                                     </td>
                                     <td className="border border-slate-300 p-2 text-left text-xs text-slate-600">
-                                      {SECTION_SHORT_NAMES[section as 1|2|3|4] || `Phần ${section}`}
+                                      {SECTION_SHORT_NAMES[section] || `Phần ${section}`}
                                     </td>
                                     {shuffledExams.map(exam => {
                                       const q = exam.questions[qIdx];
+                                      if (!q) return <td key={exam.code} className="border border-slate-300 p-2 text-slate-400">-</td>;
                                       const ansStr = getQuestionAnswerString(q);
                                       const isMC = (q.section === 1 || q.type === 'mc');
 
@@ -5026,29 +5217,30 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </table>
 
                             {/* Question List */}
-                            {exam.questions.map((q, idx) => {
-                              const currentSec = (q as any).section || identifyQuestionSection(q);
-                              const prevSec = idx > 0 ? ((exam.questions[idx - 1] as any).section || identifyQuestionSection(exam.questions[idx - 1])) : null;
-                              const isNewSection = currentSec && currentSec !== prevSec;
+                            {computePerSectionMeta(exam.questions).map((meta) => {
+                              const q = meta.question;
+                              const idx = meta.globalIndex;
+                              const currentSec = meta.section;
+                              const isNewSection = meta.isFirstOfSection;
 
                               return (
                                 <React.Fragment key={idx}>
                                   {isNewSection && (
                                     <div style={{ marginTop: idx > 0 ? '16pt' : '8pt', marginBottom: '8pt', pageBreakAfter: 'avoid' }}>
                                       <div style={{ fontSize: '11.5pt', fontWeight: 'bold', textTransform: 'uppercase', color: '#0f172a' }}>
-                                        {SECTION_NAMES[currentSec as 1|2|3|4] || `PHẦN ${currentSec}`}
+                                        {SECTION_NAMES[currentSec] || `PHẦN ${currentSec}`}
                                       </div>
                                       <div style={{ fontSize: '10pt', fontStyle: 'italic', color: '#334155', marginTop: '2pt', marginBottom: '4pt' }}>
-                                        {currentSec === 1 && "Thí sinh trả lời từ câu hỏi này. Mỗi câu hỏi chỉ chọn một phương án trả lời."}
-                                        {currentSec === 2 && "Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai."}
-                                        {currentSec === 3 && "Thí sinh ghi câu trả lời/kết quả tính toán vào phiếu trả lời (Mỗi câu là một số có tối đa 4 ký tự)."}
-                                        {currentSec === 4 && "Thí sinh trình bày lời giải chi tiết vào giấy làm bài."}
+                                        {currentSec === 1 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. Mỗi câu hỏi chỉ chọn một phương án trả lời.`}
+                                        {currentSec === 2 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.`}
+                                        {currentSec === 3 && `Thí sinh trả lời từ câu 1 đến câu ${meta.sectionTotal}. Ghi kết quả vào phiếu trả lời (mỗi câu tối đa 4 ký tự).`}
+                                        {currentSec === 4 && `Thí sinh trình bày lời giải chi tiết từ câu 1 đến câu ${meta.sectionTotal} vào giấy làm bài.`}
                                       </div>
                                     </div>
                                   )}
                                   <div className="question-block" style={{ marginBottom: '12pt', pageBreakInside: 'avoid' }}>
                                     <div style={{ fontSize: '12pt', marginBottom: '3pt' }}>
-                                      <strong>Câu {idx + 1}:</strong> <MarkdownRenderer className="markdown-body" content={cleanQuestionStem(q.content || (q as any).question || (q as any).text || '', q.options, q.tfStatements)} />
+                                      <strong>Câu {meta.partNumber}:</strong> <MarkdownRenderer className="markdown-body" content={cleanQuestionStem(q.content || (q as any).question || (q as any).text || '', q.options, q.tfStatements)} />
                                     </div>
                                 {q.type === 'mc' && q.options && (() => {
                                   const cleanedOpts = q.options.map((opt: string) => cleanOptionText(opt));
@@ -5199,63 +5391,70 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                               (Cán bộ coi thi không giải thích gì thêm. Thí sinh không được sử dụng tài liệu)
                             </div>
                             
-                            {/* Answer Key Grid */}
+                            {/* Answer Key Grid (Grouped by Section, starting from Câu 1 per section) */}
                             {outputConfig.answers && (
                               <>
                                 <div style={{ pageBreakBefore: 'always' }}></div>
                                 <div className="answers-title text-center font-bold text-base uppercase mt-8 mb-4" style={{ textAlign: 'center', fontWeight: 'bold', fontSize: '13pt', textTransform: 'uppercase', marginBottom: '10pt' }}>
                                   BẢNG ĐÁP ÁN (Mã đề {exam.code})
                                 </div>
-                                <table className="w-full border-collapse border border-black mt-2 text-center text-sm" style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid black', textAlign: 'center', fontSize: '11pt', fontFamily: '"Times New Roman", Times, serif' }}>
-                                  <tbody>
-                                    {Array.from({ length: Math.ceil(exam.questions.length / 10) }).map((_, rowIndex) => {
-                                      const slice = exam.questions.slice(rowIndex * 10, rowIndex * 10 + 10);
-                                      return (
-                                        <React.Fragment key={rowIndex}>
-                                          {/* Header Row: Câu 1, Câu 2, ... */}
-                                          <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 'bold' }}>
-                                            {slice.map((_, colIndex) => {
-                                              const qNum = rowIndex * 10 + colIndex + 1;
-                                              return (
-                                                <td key={'h-' + colIndex} style={{ border: '1px solid black', padding: '4pt 2pt', width: '10%' }}>
-                                                  Câu {qNum}
-                                                </td>
-                                              );
-                                            })}
-                                            {Array.from({ length: 10 - slice.length }).map((_, emptyIdx) => (
-                                              <td key={'eh-' + emptyIdx} style={{ border: '1px solid black', padding: '4pt 2pt', width: '10%' }}></td>
-                                            ))}
-                                          </tr>
-                                          {/* Answer Row: A, B, C, ... */}
-                                          <tr>
-                                            {slice.map((q, colIndex) => {
-                                              let ans = "";
-                                              if (q.type === 'mc' || (q as any).section === 1) {
-                                                ans = String.fromCharCode(65 + (q.correctOptionIndex || 0));
-                                              } else if ((q.type === 'tf' || (q as any).section === 2) && q.tfStatements) {
-                                                ans = q.tfStatements.map(s => s.correct ? 'Đ' : 'S').join('');
-                                              } else if (q.type === 'sa' || (q as any).section === 3) {
-                                                ans = (q.correctAnswer || '').replace(/<[^>]*>?/gm, '').trim();
-                                              } else {
-                                                ans = "TL";
-                                              }
-                                              return (
-                                                <td key={'a-' + colIndex} style={{ border: '1px solid black', padding: '5pt 2pt', fontWeight: 'bold' }}>
-                                                  {q.type !== 'mc' && q.type !== 'tf' ? (
-                                                    <MarkdownRenderer className="markdown-body inline-block" content={fixMath(ans)} />
-                                                  ) : ans}
-                                                </td>
-                                              );
-                                            })}
-                                            {Array.from({ length: 10 - slice.length }).map((_, emptyIdx) => (
-                                              <td key={'ea-' + emptyIdx} style={{ border: '1px solid black', padding: '5pt 2pt' }}></td>
-                                            ))}
-                                          </tr>
-                                        </React.Fragment>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
+                                {groupQuestionsBySection(exam.questions).map((group) => {
+                                  const colsPerRow = Math.min(10, Math.max(group.items.length, 1));
+                                  return (
+                                    <div key={`ans-sec-${group.section}`} style={{ marginBottom: '12pt', pageBreakInside: 'avoid' }}>
+                                      <div style={{ fontWeight: 'bold', fontSize: '11pt', textTransform: 'uppercase', marginBottom: '4pt', color: '#0f172a' }}>
+                                        {SECTION_NAMES[group.section]}
+                                      </div>
+                                      <table className="w-full border-collapse border border-black mt-1 text-center text-sm" style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid black', textAlign: 'center', fontSize: '11pt', fontFamily: '"Times New Roman", Times, serif' }}>
+                                        <tbody>
+                                          {Array.from({ length: Math.ceil(group.items.length / colsPerRow) }).map((_, rowIndex) => {
+                                            const slice = group.items.slice(rowIndex * colsPerRow, rowIndex * colsPerRow + colsPerRow);
+                                            const colWidth = `${(100 / colsPerRow).toFixed(2)}%`;
+                                            return (
+                                              <React.Fragment key={rowIndex}>
+                                                <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 'bold' }}>
+                                                  {slice.map((meta, colIndex) => (
+                                                    <td key={'h-' + colIndex} style={{ border: '1px solid black', padding: '4pt 2pt', width: colWidth }}>
+                                                      Câu {meta.partNumber}
+                                                    </td>
+                                                  ))}
+                                                  {Array.from({ length: colsPerRow - slice.length }).map((_, emptyIdx) => (
+                                                    <td key={'eh-' + emptyIdx} style={{ border: '1px solid black', padding: '4pt 2pt', width: colWidth }}></td>
+                                                  ))}
+                                                </tr>
+                                                <tr>
+                                                  {slice.map((meta, colIndex) => {
+                                                    const q = meta.question;
+                                                    let ans = "";
+                                                    if (group.section === 1) {
+                                                      ans = String.fromCharCode(65 + (q.correctOptionIndex || 0));
+                                                    } else if (group.section === 2 && q.tfStatements) {
+                                                      ans = q.tfStatements.map(s => s.correct ? 'Đ' : 'S').join('');
+                                                    } else if (group.section === 3) {
+                                                      ans = (q.correctAnswer || '').replace(/<[^>]*>?/gm, '').trim();
+                                                    } else {
+                                                      ans = "TL";
+                                                    }
+                                                    return (
+                                                      <td key={'a-' + colIndex} style={{ border: '1px solid black', padding: '5pt 2pt', fontWeight: 'bold' }}>
+                                                        {group.section !== 1 && group.section !== 2 ? (
+                                                          <MarkdownRenderer className="markdown-body inline-block" content={fixMath(ans)} />
+                                                        ) : ans}
+                                                      </td>
+                                                    );
+                                                  })}
+                                                  {Array.from({ length: colsPerRow - slice.length }).map((_, emptyIdx) => (
+                                                    <td key={'ea-' + emptyIdx} style={{ border: '1px solid black', padding: '5pt 2pt' }}></td>
+                                                  ))}
+                                                </tr>
+                                              </React.Fragment>
+                                            );
+                                          })}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  );
+                                })}
                               </>
                             )}
 
@@ -5266,27 +5465,37 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                   HƯỚNG DẪN GIẢI CHI TIẾT (Mã đề {exam.code})
                                 </div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8pt' }}>
-                                  {exam.questions.map((q, qIdx) => (
-                                    <div 
-                                      key={'sol-page-' + qIdx} 
-                                      style={{ 
-                                        backgroundColor: '#f8fafc', 
-                                        border: '1px solid #cbd5e1', 
-                                        borderRadius: '6px', 
-                                        padding: '8pt 12pt', 
-                                        pageBreakInside: 'avoid',
-                                        fontSize: '11pt',
-                                        lineHeight: 1.4
-                                      }}
-                                    >
-                                      <div style={{ fontWeight: 'bold', color: '#0f172a', marginBottom: '4pt' }}>
-                                        Câu {qIdx + 1}:
-                                      </div>
-                                      <div style={{ color: '#1e293b' }}>
-                                        <MarkdownRenderer className="markdown-body inline-block" content={fixMath(q.solution || q.explanation || 'Chưa có lời giải chi tiết.')} />
-                                      </div>
-                                    </div>
-                                  ))}
+                                  {computePerSectionMeta(exam.questions).map((meta) => {
+                                    const q = meta.question;
+                                    const qIdx = meta.globalIndex;
+                                    return (
+                                      <React.Fragment key={'sol-page-' + qIdx}>
+                                        {meta.isFirstOfSection && (
+                                          <div style={{ fontWeight: 'bold', fontSize: '11.5pt', textTransform: 'uppercase', color: '#0f172a', marginTop: qIdx > 0 ? '10pt' : '0', pageBreakAfter: 'avoid' }}>
+                                            {SECTION_NAMES[meta.section]}
+                                          </div>
+                                        )}
+                                        <div 
+                                          style={{ 
+                                            backgroundColor: '#f8fafc', 
+                                            border: '1px solid #cbd5e1', 
+                                            borderRadius: '6px', 
+                                            padding: '8pt 12pt', 
+                                            pageBreakInside: 'avoid',
+                                            fontSize: '11pt',
+                                            lineHeight: 1.4
+                                          }}
+                                        >
+                                          <div style={{ fontWeight: 'bold', color: '#0f172a', marginBottom: '4pt' }}>
+                                            Câu {meta.partNumber}:
+                                          </div>
+                                          <div style={{ color: '#1e293b' }}>
+                                            <MarkdownRenderer className="markdown-body inline-block" content={fixMath(q.solution || q.explanation || 'Chưa có lời giải chi tiết.')} />
+                                          </div>
+                                        </div>
+                                      </React.Fragment>
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
@@ -5334,14 +5543,16 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
               </div>
             </div>
 
-            {/* SECTION: THỐNG KÊ CHI TIẾT THEO PHÒNG THI ONLINE */}
+            {/* SECTION: THỐNG KÊ CHI TIẾT THEO PHÒNG THI ONLINE (CHỈ THÁNG HIỆN TẠI) */}
             {(() => {
-              // Extract all unique exam PINs/IDs
-              const uniqueExamIds = Array.from(new Set(examResults.map((r: any) => r.examId).filter(Boolean)));
-              if (uniqueExamIds.length === 0) return null;
+              // Extract all unique exam PINs/IDs in the current month (ordered by latest submission)
+              const uniqueMonthExamIds = Array.from(new Set(currentMonthExamResults.map((r: any) => r.examId).filter(Boolean)));
+              if (uniqueMonthExamIds.length === 0) return null;
 
-              const currentPin = selectedStatsPin || uniqueExamIds[0];
-              const pinResults = examResults.filter((r: any) => r.examId === currentPin);
+              const currentPin = (selectedStatsPin && uniqueMonthExamIds.includes(selectedStatsPin))
+                ? selectedStatsPin
+                : uniqueMonthExamIds[0];
+              const pinResults = currentMonthExamResults.filter((r: any) => r.examId === currentPin);
 
               if (pinResults.length === 0) return null;
 
@@ -5412,7 +5623,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         onChange={(e) => setSelectedStatsPin(e.target.value)}
                         className="px-4 py-2.5 border border-slate-300 rounded-xl text-sm bg-white font-bold text-indigo-950 focus:ring-2 focus:ring-indigo-500 outline-none shadow-3xs cursor-pointer"
                       >
-                        {uniqueExamIds.map((pin: string) => (
+                        {uniqueMonthExamIds.map((pin: string) => (
                           <option key={pin} value={pin}>
                             📍 Phòng thi / Mã PIN: {pin}
                           </option>
@@ -5507,9 +5718,17 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 
             <div className="flex flex-wrap justify-between items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm gap-3">
               <div>
-                <h3 className="font-bold text-lg text-slate-800">Thống Kê Kết Quả Làm Bài (Online)</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Tự động đồng bộ qua Webhook Google Sheets trung tâm và lưu trữ trên hệ thống
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-lg text-slate-800">Thống Kê Kết Quả Làm Bài (Online)</h3>
+                  <span className="px-2.5 py-0.5 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
+                    Tháng {currentMonthLabel} ({currentMonthExamResults.length} bài)
+                  </span>
+                  <span className="px-2.5 py-0.5 text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md">
+                    Thời gian gần nhất
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Chỉ hiển thị kết quả thi trong tháng hiện tại (tháng {currentMonthLabel}), sắp xếp từ bài nộp gần nhất đến cũ hơn.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -5542,14 +5761,21 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
               </div>
             </div>
             
-            {resultsLoading && examResults.length === 0 ? (
+            {resultsLoading && currentMonthExamResults.length === 0 ? (
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center flex flex-col items-center justify-center gap-3">
                 <RefreshCw className="w-8 h-8 text-emerald-600 animate-spin" />
                 <p className="text-slate-600 font-medium text-sm">Đang tải danh sách kết quả nộp bài từ Google Sheets...</p>
               </div>
-            ) : examResults.length === 0 ? (
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
-                <p className="text-slate-500">Chưa có kết quả làm bài nào được ghi nhận trên hệ thống.</p>
+            ) : currentMonthExamResults.length === 0 ? (
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center space-y-2">
+                <p className="text-slate-700 font-semibold">
+                  Chưa có kết quả làm bài nào trong tháng {currentMonthLabel}.
+                </p>
+                {examResults.length > 0 && (
+                  <p className="text-xs text-slate-400">
+                    Giao diện chỉ hiển thị kết quả thuộc tháng hiện tại (các tháng trước vẫn được lưu trữ trên Google Sheets).
+                  </p>
+                )}
                 <button
                   onClick={fetchResults}
                   className="mt-3 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -5575,7 +5801,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {examResults.map((result: any, idx: number) => {
+                      {currentMonthExamResults.map((result: any, idx: number) => {
                         const timeSubmitted = result.timestamp || (result.submittedAt ? new Date(result.submittedAt).toLocaleString('vi-VN') : '-');
                         const examLabel = result.examId ? `Mã ${result.examId}` : (result.examName || "Đề thi Online");
                         const studentLabel = result.studentName || "Học sinh ẩn danh";

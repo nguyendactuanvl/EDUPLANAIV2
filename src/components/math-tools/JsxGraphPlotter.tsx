@@ -35,25 +35,62 @@ export interface JsxGraphPlotterProps {
   insertLabel?: string;
 }
 
+const DEFAULT_PARAMS: { [key: string]: number } = { a: 1, b: 0, c: -3, d: 1 };
+const DEFAULT_SPECIAL_POINTS: JsxSpecialPoint[] = [];
+const DEFAULT_ASYMPTOTES: JsxAsymptote[] = [];
+const DEFAULT_BOUNDINGBOX: [number, number, number, number] = [-5, 6, 5, -5];
+
+function safelyFreeJsxBoard(board: any) {
+  if (!board) return;
+  try {
+    board.stopResizeObserver?.();
+  } catch {
+    // ignore
+  }
+  try {
+    board.stopIntersectionObserver?.();
+  } catch {
+    // ignore
+  }
+  // Neutralize any pending throttled callbacks inside JSXGraph that may fire after freeBoard()
+  try {
+    board.updateContainerDims = () => {};
+    board.resizeContainer = () => board;
+  } catch {
+    // ignore
+  }
+  try {
+    JXG.JSXGraph.freeBoard(board);
+  } catch {
+    // ignore
+  }
+}
+
 export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
   expression = "x^3 - 3*x + 1",
   fnType = "cubic",
-  params = { a: 1, b: 0, c: -3, d: 1 },
-  specialPoints = [],
-  asymptotes = [],
+  params = DEFAULT_PARAMS,
+  specialPoints = DEFAULT_SPECIAL_POINTS,
+  asymptotes = DEFAULT_ASYMPTOTES,
   bbtData = null,
   height = 420,
-  boundingbox = [-5, 6, 5, -5],
+  boundingbox = DEFAULT_BOUNDINGBOX,
   title,
   onInsertImage,
   insertLabel = "Chèn đồ thị JSXGraph vào Đề"
 }) => {
   const containerId = useId().replace(/:/g, "_") + "_jsxboard";
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<any>(null);
   const [consistencyStatus, setConsistencyStatus] = useState<{ isConsistent: boolean; details: string }>({
     isConsistent: true,
     details: "Đồ thị JSXGraph khớp 100% với Bảng biến thiên và qua điểm (0;1)"
   });
+
+  const paramsKey = JSON.stringify(params);
+  const specialPointsKey = JSON.stringify(specialPoints);
+  const asymptotesKey = JSON.stringify(asymptotes);
+  const boundingboxKey = JSON.stringify(boundingbox);
 
   // Calculate default high-precision special points if not provided
   const computedPoints = React.useMemo(() => {
@@ -177,14 +214,21 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
     }
 
     return pts;
-  }, [fnType, params, specialPoints]);
+  }, [fnType, paramsKey, specialPointsKey]);
 
   // Initialize JSXGraph Board
   useEffect(() => {
+    const containerEl = containerRef.current;
+    if (!containerEl) return;
+
+    let disposed = false;
     let board: any = null;
+    let resizeTimer: number | null = null;
+    let observer: ResizeObserver | null = null;
+
     try {
       if (boardRef.current) {
-        try { JXG.JSXGraph.freeBoard(boardRef.current); } catch(e){}
+        safelyFreeJsxBoard(boardRef.current);
         boardRef.current = null;
       }
 
@@ -194,6 +238,9 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
         showNavigation: true,
         showCopyright: false,
         keepaspectratio: false,
+        // Disable JSXGraph's internal throttled ResizeObserver to prevent
+        // TypeError: Cannot read properties of undefined (reading 'resize') after freeBoard()
+        resize: { enabled: false, throttle: 35 },
         pan: { enabled: true },
         zoom: { factorX: 1.2, factorY: 1.2, wheel: true }
       });
@@ -360,6 +407,30 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
 
       board.unsuspendUpdate();
 
+      // Attach our own safely-managed ResizeObserver so pending timers are always cancelled on cleanup
+      if (typeof ResizeObserver !== "undefined" && containerEl) {
+        observer = new ResizeObserver((entries) => {
+          if (disposed) return;
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          const { width: w, height: h } = entry.contentRect;
+          if (w < 10 || h < 10) return;
+          if (resizeTimer !== null) {
+            window.clearTimeout(resizeTimer);
+          }
+          resizeTimer = window.setTimeout(() => {
+            resizeTimer = null;
+            if (disposed || !board || boardRef.current !== board || !board.renderer) return;
+            try {
+              board.resizeContainer(w, h, true);
+            } catch {
+              // Ignore resize error if container was detached concurrently
+            }
+          }, 60);
+        });
+        observer.observe(containerEl);
+      }
+
       if (bbtData && bbtData.points) {
         const extremaInBbt = bbtData.points.filter((p) => p.yPrime === "0").length;
         setConsistencyStatus({
@@ -377,16 +448,29 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
     }
 
     return () => {
+      disposed = true;
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      if (observer) {
+        try {
+          observer.disconnect();
+        } catch {
+          // ignore
+        }
+        observer = null;
+      }
       if (boardRef.current) {
-        try { JXG.JSXGraph.freeBoard(boardRef.current); } catch (e) {}
+        safelyFreeJsxBoard(boardRef.current);
         boardRef.current = null;
       }
     };
-  }, [containerId, fnType, JSON.stringify(params), expression, boundingbox, computedPoints, asymptotes, bbtData]);
+  }, [containerId, fnType, paramsKey, expression, boundingboxKey, computedPoints, asymptotesKey, bbtData]);
 
   // Export board as SVG Data URL
   const handleExportImage = () => {
-    if (!boardRef.current) return;
+    if (!boardRef.current?.renderer?.svgRoot) return;
     try {
       const svgString = boardRef.current.renderer.svgRoot.outerHTML;
       const base64 = typeof btoa !== "undefined"
@@ -397,8 +481,7 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
       if (onInsertImage) {
         onInsertImage(dataUrl);
       } else {
-        navigator.clipboard.writeText(dataUrl);
-        alert("Đã sao chép ảnh SVG từ JSXGraph vào bộ nhớ tạm!");
+        navigator.clipboard?.writeText(dataUrl).catch(() => {});
       }
     } catch (e) {
       console.error("Export image failed:", e);
@@ -406,7 +489,7 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
   };
 
   const handleResetZoom = () => {
-    if (boardRef.current) {
+    if (boardRef.current?.renderer) {
       boardRef.current.setBoundingBox(boundingbox, false);
       boardRef.current.update();
     }
@@ -457,6 +540,7 @@ export const JsxGraphPlotter: React.FC<JsxGraphPlotterProps> = ({
 
       {/* JSXGraph Canvas Board Container */}
       <div
+        ref={containerRef}
         id={containerId}
         className="jxgbox w-full bg-white rounded-lg border border-slate-200 shadow-inner overflow-hidden"
         style={{ width: "100%", height: `${height}px` }}
