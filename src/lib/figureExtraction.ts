@@ -184,7 +184,10 @@ export const sanitizeBoxAgainstProse = (
   return [ymin, xmin, ymax, xmax];
 };
 
-export const trimWhiteBordersOnCanvas = (sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | null => {
+export const trimWhiteBordersOnCanvas = (
+  sourceCanvas: HTMLCanvasElement,
+  options?: { skipBleedTrim?: boolean; margin?: number }
+): HTMLCanvasElement | null => {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
   const ctx = sourceCanvas.getContext('2d');
@@ -221,9 +224,11 @@ export const trimWhiteBordersOnCanvas = (sourceCanvas: HTMLCanvasElement): HTMLC
     if (maxX - minX < 12 || maxY - minY < 12) return null;
 
     // Strip thin clipped text-bleed fragments at the very top or bottom edge that are separated
-    // from the main figure body by a pure-white horizontal gap (>= 4px tall)
+    // from the main figure body by a pure-white horizontal gap (>= 4px tall).
+    // SKIP this heuristic when skipBleedTrim is enabled (ExerciseSolver / FullExamSolver) because
+    // BBT bottom rows (y / f(x) values) or graph axis tick numbers can sit across a >=4px white gap.
     const contentH = maxY - minY + 1;
-    if (contentH >= 70) {
+    if (!options?.skipBleedTrim && contentH >= 70) {
       const rowHasInk = (y: number): boolean => {
         const rowOff = y * w * 4;
         for (let x = minX; x <= maxX; x++) {
@@ -295,7 +300,7 @@ export const trimWhiteBordersOnCanvas = (sourceCanvas: HTMLCanvasElement): HTMLC
 
     if (maxX - minX < 12 || maxY - minY < 12) return null;
 
-    const margin = 8;
+    const margin = options?.margin ?? 8;
     const cropX = Math.max(0, minX - margin);
     const cropY = Math.max(0, minY - margin);
     const cropW = Math.min(w - cropX, (maxX - minX) + margin * 2 + 1);
@@ -315,10 +320,166 @@ export const trimWhiteBordersOnCanvas = (sourceCanvas: HTMLCanvasElement): HTMLC
   }
 };
 
+/**
+ * Expands a crop box inside a slightly wider search canvas whenever any edge cuts directly through
+ * dark ink (such as the bottom y/f(x) row of a Bảng biến thiên, clipped +∞ on the right, or graph axes),
+ * stopping as soon as a clean white separator gap is reached.
+ */
+const expandCropBoundsAcrossClippedInk = (
+  searchCanvas: HTMLCanvasElement,
+  initX1: number,
+  initY1: number,
+  initX2: number,
+  initY2: number
+): { x1: number; y1: number; x2: number; y2: number } => {
+  const sw = searchCanvas.width;
+  const sh = searchCanvas.height;
+  const ctx = searchCanvas.getContext('2d');
+  if (!ctx || sw < 10 || sh < 10) {
+    return { x1: initX1, y1: initY1, x2: initX2, y2: initY2 };
+  }
+
+  try {
+    const data = ctx.getImageData(0, 0, sw, sh).data;
+    const isInk = (x: number, y: number): boolean => {
+      if (x < 0 || x >= sw || y < 0 || y >= sh) return false;
+      const idx = (y * sw + x) * 4;
+      if (data[idx + 3] < 25) return false;
+      return data[idx] < 230 || data[idx + 1] < 230 || data[idx + 2] < 230;
+    };
+
+    const rowHasInk = (y: number, xStart: number, xEnd: number): boolean => {
+      if (y < 0 || y >= sh) return false;
+      const xs = Math.max(0, xStart);
+      const xe = Math.min(sw - 1, xEnd);
+      let hits = 0;
+      for (let x = xs; x <= xe; x += 2) {
+        if (isInk(x, y)) {
+          hits++;
+          if (hits >= 2) return true;
+        }
+      }
+      return false;
+    };
+
+    const colHasInk = (x: number, yStart: number, yEnd: number): boolean => {
+      if (x < 0 || x >= sw) return false;
+      const ys = Math.max(0, yStart);
+      const ye = Math.min(sh - 1, yEnd);
+      let hits = 0;
+      for (let y = ys; y <= ye; y += 2) {
+        if (isInk(x, y)) {
+          hits++;
+          if (hits >= 2) return true;
+        }
+      }
+      return false;
+    };
+
+    let x1 = Math.max(0, Math.min(sw - 1, initX1));
+    let y1 = Math.max(0, Math.min(sh - 1, initY1));
+    let x2 = Math.max(x1 + 1, Math.min(sw - 1, initX2));
+    let y2 = Math.max(y1 + 1, Math.min(sh - 1, initY2));
+
+    // 1. Expand DOWN when bottom border cuts through table/graph ink (recovers clipped BBT y/f(x) rows!)
+    const bottomEdgeTouched = (() => {
+      for (let dy = -6; dy <= 4; dy++) {
+        if (rowHasInk(y2 + dy, x1, x2)) return true;
+      }
+      return false;
+    })();
+    if (bottomEdgeTouched) {
+      let whiteRun = 0;
+      let lastInkY = y2;
+      for (let y = y2 + 1; y < sh; y++) {
+        if (rowHasInk(y, x1, x2)) {
+          whiteRun = 0;
+          lastInkY = y;
+        } else {
+          whiteRun++;
+          if (whiteRun >= 11) break;
+        }
+      }
+      y2 = Math.min(sh - 1, lastInkY + 6);
+    }
+
+    // 2. Expand RIGHT when right border cuts through ink (recovers clipped +∞ or arrow tips)
+    const rightEdgeTouched = (() => {
+      for (let dx = -5; dx <= 3; dx++) {
+        if (colHasInk(x2 + dx, y1, y2)) return true;
+      }
+      return false;
+    })();
+    if (rightEdgeTouched) {
+      let whiteRun = 0;
+      let lastInkX = x2;
+      for (let x = x2 + 1; x < sw; x++) {
+        if (colHasInk(x, y1, y2)) {
+          whiteRun = 0;
+          lastInkX = x;
+        } else {
+          whiteRun++;
+          if (whiteRun >= 9) break;
+        }
+      }
+      x2 = Math.min(sw - 1, lastInkX + 6);
+    }
+
+    // 3. Expand LEFT when left border cuts through ink (recovers clipped left x|y'|y column)
+    const leftEdgeTouched = (() => {
+      for (let dx = -3; dx <= 5; dx++) {
+        if (colHasInk(x1 + dx, y1, y2)) return true;
+      }
+      return false;
+    })();
+    if (leftEdgeTouched) {
+      let whiteRun = 0;
+      let lastInkX = x1;
+      for (let x = x1 - 1; x >= 0; x--) {
+        if (colHasInk(x, y1, y2)) {
+          whiteRun = 0;
+          lastInkX = x;
+        } else {
+          whiteRun++;
+          if (whiteRun >= 9) break;
+        }
+      }
+      x1 = Math.max(0, lastInkX - 6);
+    }
+
+    // 4. Expand UP when top border cuts through ink (recovers clipped y-axis arrow or top labels)
+    const topEdgeTouched = (() => {
+      for (let dy = -3; dy <= 5; dy++) {
+        if (rowHasInk(y1 + dy, x1, x2)) return true;
+      }
+      return false;
+    })();
+    if (topEdgeTouched) {
+      let whiteRun = 0;
+      let lastInkY = y1;
+      for (let y = y1 - 1; y >= 0; y--) {
+        if (rowHasInk(y, x1, x2)) {
+          whiteRun = 0;
+          lastInkY = y;
+        } else {
+          whiteRun++;
+          if (whiteRun >= 10) break;
+        }
+      }
+      y1 = Math.max(0, lastInkY - 6);
+    }
+
+    return { x1, y1, x2, y2 };
+  } catch {
+    return { x1: initX1, y1: initY1, x2: initX2, y2: initY2 };
+  }
+};
+
 export const cropFigureFromDataUrl = (
   pageDataUrl: string,
   boxInput: string | number[],
-  pad: number = 6
+  pad: number = 6,
+  options?: { generousCrop?: boolean; skipBleedTrim?: boolean; detectedFigures?: PdfDetectedFigure[] }
 ): Promise<{ dataUrl: string; displayW: number; displayH: number; box: BoxTuple } | null> => {
   return new Promise((resolve) => {
     const parsedBox = parseBoxCoords(boxInput);
@@ -327,14 +488,51 @@ export const cropFigureFromDataUrl = (
       return;
     }
 
-    const [ymin, xmin, ymax, xmax] = parsedBox;
+    let [ymin, xmin, ymax, xmax] = parsedBox;
+    const generousCrop = Boolean(options?.generousCrop);
+    let snappedToPdfDet = false;
 
-    // Small crisp margin padding so axis labels (O, x, y, tick marks) are never clipped
-    // without pulling adjacent question text lines into the figure.
-    const padYmin = Math.max(0, ymin - pad);
-    const padXmin = Math.max(0, xmin - pad);
-    const padYmax = Math.min(1000, ymax + pad);
-    const padXmax = Math.min(1000, xmax + pad);
+    // If deterministic PDF vector/raster figure boxes exist on this page and clearly match this AI box,
+    // SNAP to the pixel-exact PDF box so 100% of vector strokes/raster graphics stay crisp with zero adjacent-column bleed!
+    if (options?.detectedFigures?.length) {
+      let bestScore = 0;
+      let bestDetBox: BoxTuple | null = null;
+      for (const det of options.detectedFigures) {
+        const detBox = parseBoxCoords(det.box);
+        if (!detBox) continue;
+        const iou = computeBoxIoU([ymin, xmin, ymax, xmax], detBox);
+        const cont = computeBoxContainment([ymin, xmin, ymax, xmax], detBox);
+        if (iou > 0.15 || cont > 0.45) {
+          const score = iou * 1.5 + cont;
+          if (score > bestScore) {
+            bestScore = score;
+            bestDetBox = detBox;
+          }
+        }
+      }
+      if (bestDetBox) {
+        ymin = bestDetBox[0];
+        xmin = bestDetBox[1];
+        ymax = bestDetBox[2];
+        xmax = bestDetBox[3];
+        snappedToPdfDet = true;
+      }
+    }
+
+    const effectiveBox: BoxTuple = [ymin, xmin, ymax, xmax];
+    const useGenerousExpansion = generousCrop && !snappedToPdfDet;
+    const skipBleedTrim = Boolean(options?.skipBleedTrim) || generousCrop || snappedToPdfDet;
+
+    // Crisp padding for deterministic PDF boxes; generous padding for AI-only crops on scanned PDFs / photos
+    const padTop = snappedToPdfDet ? 5 : useGenerousExpansion ? Math.max(pad, 14) : pad;
+    const padBottom = snappedToPdfDet ? 6 : useGenerousExpansion ? Math.max(pad, 26) : pad;
+    const padLeft = snappedToPdfDet ? 5 : useGenerousExpansion ? Math.max(pad, 20) : pad;
+    const padRight = snappedToPdfDet ? 5 : useGenerousExpansion ? Math.max(pad, 20) : pad;
+
+    const padYmin = Math.max(0, ymin - padTop);
+    const padXmin = Math.max(0, xmin - padLeft);
+    const padYmax = Math.min(1000, ymax + padBottom);
+    const padXmax = Math.min(1000, xmax + padRight);
 
     const img = new Image();
     img.onload = () => {
@@ -345,10 +543,46 @@ export const cropFigureFromDataUrl = (
           resolve(null);
           return;
         }
-        const sx = Math.max(0, Math.floor((padXmin / 1000) * natW));
-        const sy = Math.max(0, Math.floor((padYmin / 1000) * natH));
-        const sw = Math.min(natW - sx, Math.max(12, Math.ceil(((padXmax - padXmin) / 1000) * natW)));
-        const sh = Math.min(natH - sy, Math.max(12, Math.ceil(((padYmax - padYmin) / 1000) * natH)));
+
+        let sx = Math.max(0, Math.floor((padXmin / 1000) * natW));
+        let sy = Math.max(0, Math.floor((padYmin / 1000) * natH));
+        let ex = Math.min(natW, Math.ceil((padXmax / 1000) * natW));
+        let ey = Math.min(natH, Math.ceil((padYmax / 1000) * natH));
+
+        // Smart ink-edge expansion for scanned PDFs/photos (skip when snapped to exact PDF vector/raster bounds)
+        if (useGenerousExpansion) {
+          const searchX1 = Math.max(0, Math.floor((Math.max(0, padXmin - 50) / 1000) * natW));
+          const searchY1 = Math.max(0, Math.floor((Math.max(0, padYmin - 32) / 1000) * natH));
+          const searchX2 = Math.min(natW, Math.ceil((Math.min(1000, padXmax + 50) / 1000) * natW));
+          const searchY2 = Math.min(natH, Math.ceil((Math.min(1000, padYmax + 85) / 1000) * natH));
+          const searchW = Math.max(12, searchX2 - searchX1);
+          const searchH = Math.max(12, searchY2 - searchY1);
+
+          const searchCanvas = document.createElement('canvas');
+          searchCanvas.width = searchW;
+          searchCanvas.height = searchH;
+          const sCtx = searchCanvas.getContext('2d');
+          if (sCtx) {
+            sCtx.fillStyle = '#ffffff';
+            sCtx.fillRect(0, 0, searchW, searchH);
+            sCtx.drawImage(img, searchX1, searchY1, searchW, searchH, 0, 0, searchW, searchH);
+
+            const expanded = expandCropBoundsAcrossClippedInk(
+              searchCanvas,
+              sx - searchX1,
+              sy - searchY1,
+              ex - searchX1,
+              ey - searchY1
+            );
+            sx = Math.max(0, searchX1 + expanded.x1);
+            sy = Math.max(0, searchY1 + expanded.y1);
+            ex = Math.min(natW, searchX1 + expanded.x2 + 1);
+            ey = Math.min(natH, searchY1 + expanded.y2 + 1);
+          }
+        }
+
+        const sw = Math.min(natW - sx, Math.max(12, ex - sx));
+        const sh = Math.min(natH - sy, Math.max(12, ey - sy));
 
         const rawCanvas = document.createElement('canvas');
         rawCanvas.width = sw;
@@ -362,7 +596,10 @@ export const cropFigureFromDataUrl = (
         ctx.fillRect(0, 0, sw, sh);
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
 
-        const trimmedCanvas = trimWhiteBordersOnCanvas(rawCanvas);
+        const trimmedCanvas = trimWhiteBordersOnCanvas(rawCanvas, {
+          skipBleedTrim,
+          margin: useGenerousExpansion ? 10 : 8,
+        });
         if (!trimmedCanvas) {
           resolve(null);
           return;
@@ -370,14 +607,14 @@ export const cropFigureFromDataUrl = (
 
         const outW = trimmedCanvas.width;
         const outH = trimmedCanvas.height;
-        const displayW = Math.max(200, Math.min(520, Math.round(outW * 0.56)));
+        const displayW = Math.max(200, Math.min(540, Math.round(outW * 0.58)));
         const displayH = Math.max(70, Math.round(outH * (displayW / Math.max(1, outW))));
 
         resolve({
           dataUrl: trimmedCanvas.toDataURL('image/png'),
           displayW,
           displayH,
-          box: parsedBox,
+          box: effectiveBox,
         });
       } catch {
         resolve(null);
@@ -426,6 +663,12 @@ export const resolveCropFigMarkers = async (
     lockToDefaultPage?: boolean;
     /** Optional normalized 0..1000 prose line boxes on defaultPage to reject false-positive text/header crops and trim edge bleed */
     proseLineBoxes?: BoxTuple[];
+    /** Generous padding + smart ink-edge expansion so 100% of figures/BBT tables are preserved without clipping */
+    generousCrop?: boolean;
+    /** Prevent duplicate overlapping [CROP_FIG] regions on the same page from being inserted a second time */
+    dedupeOverlappingBoxes?: boolean;
+    /** Optional deterministic PDF figures per page to snap AI bounding boxes for 100% crispness */
+    detectedFiguresByPage?: Record<number, PdfDetectedFigure[]>;
   }
 ): Promise<{
   text: string;
@@ -477,19 +720,38 @@ export const resolveCropFigMarkers = async (
         // Rejected as an accidental header / pure-prose / statistical-table crop -> omit cleanly
         replacement = '';
       } else if (sanitized) {
-        const cropped = await cropFigureFromDataUrl(pageImagesMap[page], sanitized, 6);
-        if (cropped) {
-          croppedBoxes.push(cropped.box);
-          if (!croppedBoxesByPage[page]) croppedBoxesByPage[page] = [];
-          croppedBoxesByPage[page].push(cropped.box);
-          replacement = buildCroppedFigureImgTag(
-            cropped.dataUrl,
-            rawDesc || 'Hình vẽ minh họa đề thi',
-            page,
-            cropped.displayW,
-            cropped.displayH
+        const existingOnPage = croppedBoxesByPage[page] || [];
+        const isDuplicateBox =
+          Boolean(options?.dedupeOverlappingBoxes) &&
+          existingOnPage.some(
+            (b) => computeBoxIoU(b, sanitized) > 0.35 || computeBoxContainment(b, sanitized) > 0.65
           );
-          croppedImgTags.push(replacement);
+        if (isDuplicateBox) {
+          // Same figure emitted a second time by AI -> omit duplicate cleanly
+          replacement = '';
+        } else {
+          const cropped = await cropFigureFromDataUrl(
+            pageImagesMap[page],
+            sanitized,
+            options?.generousCrop ? 16 : 6,
+            {
+              generousCrop: Boolean(options?.generousCrop),
+              detectedFigures: options?.detectedFiguresByPage?.[page],
+            }
+          );
+          if (cropped) {
+            croppedBoxes.push(cropped.box);
+            if (!croppedBoxesByPage[page]) croppedBoxesByPage[page] = [];
+            croppedBoxesByPage[page].push(cropped.box);
+            replacement = buildCroppedFigureImgTag(
+              cropped.dataUrl,
+              rawDesc || 'Hình vẽ minh họa đề thi',
+              page,
+              cropped.displayW,
+              cropped.displayH
+            );
+            croppedImgTags.push(replacement);
+          }
         }
       }
     }
@@ -501,21 +763,89 @@ export const resolveCropFigMarkers = async (
   return { text: output, croppedBoxes, croppedBoxesByPage, croppedImgTags };
 };
 
+const normalizeSectionNumber = (raw?: string): string => {
+  if (!raw) return '';
+  const m = raw.toUpperCase().match(/(?:PHẦN|PHAN|PART)\s*(IV|III|II|I|[1-4])\b/);
+  if (!m) return '';
+  const token = m[1];
+  if (token === 'I' || token === '1') return '1';
+  if (token === 'II' || token === '2') return '2';
+  if (token === 'III' || token === '3') return '3';
+  if (token === 'IV' || token === '4') return '4';
+  return '';
+};
+
+const getBlockSectionNumber = (fullText: string, blockStart: number): string => {
+  const before = fullText.slice(0, blockStart);
+  const matches = Array.from(
+    before.matchAll(/(?:^|\n)[ \t]*(?:#{1,4}\s*)?(?:\*{0,2})(?:PHẦN|Phần|PART|Part)\s*(IV|III|II|I|[1-4])\b/g)
+  );
+  if (matches.length === 0) return '';
+  return normalizeSectionNumber(matches[matches.length - 1][0]);
+};
+
+const BBT_TEXT_CUE_RE = /bảng\s*(?:biến\s*thiên|xét\s*dấu)|\bBBT\b|variation\s*table/i;
+const GRAPH_OR_FIG_CUE_RE =
+  /đồ\s*thị|hình\s*(?:vẽ|bên|dưới|trên|minh\s*họa|sau|không\s*gian|chóp|lăng\s*trụ|nón|trụ|cầu)|như\s*(?:hình|sau)|đèn\s*chùm|mặt\s*phẳng\s*tọa\s*độ|hệ\s*trục|graph|figure|diagram|chart/i;
+
+/**
+ * Locate an unmatched True/False sub-item (a), b), c), d)) inside a question block that explicitly
+ * references a BBT (when isBbt=true) or a graph/figure (when isBbt=false) and does not yet have an <img>.
+ */
+const findUnmatchedVisualSubItemInsertIndex = (block: string, isBbt: boolean): number | null => {
+  // Only scan the problem statement region (before "**Đáp án" or "**Lời giải")
+  const solStopMatch = block.match(/\n[ \t]*(?:[-*•]\s*)?\*{0,2}(?:Đáp\s*án|Lời\s*giải|Hướng\s*dẫn|Final\s*Answer|Solution)\b/i);
+  const scanRegion = solStopMatch && typeof solStopMatch.index === 'number' ? block.slice(0, solStopMatch.index) : block;
+
+  const subMatches = Array.from(
+    scanRegion.matchAll(/(?:^|\n)([ \t]*(?:[-*•]\s*)?(?:\*{0,2})[a-d]\)(?:\*{0,2})[^\n]*)/g)
+  );
+  if (subMatches.length === 0) return null;
+
+  for (let i = 0; i < subMatches.length; i++) {
+    const start = subMatches[i].index ?? 0;
+    const lineEnd = start + subMatches[i][0].length;
+    const segEnd = i + 1 < subMatches.length ? (subMatches[i + 1].index ?? scanRegion.length) : scanRegion.length;
+    const segment = scanRegion.slice(start, segEnd);
+    if (/<img\b/i.test(segment)) continue;
+
+    if (isBbt) {
+      if (BBT_TEXT_CUE_RE.test(segment)) {
+        return lineEnd;
+      }
+    } else {
+      if (GRAPH_OR_FIG_CUE_RE.test(segment) && !BBT_TEXT_CUE_RE.test(segment)) {
+        return lineEnd;
+      }
+    }
+  }
+  return null;
+};
+
 export const injectFigureIntoPageMarkdown = (
   pageText: string,
   questionLabel: string,
   imgTag: string,
-  options?: { replaceLeakedBbtTable?: boolean; box?: BoxTuple }
+  options?: {
+    replaceLeakedBbtTable?: boolean;
+    box?: BoxTuple;
+    strictVisualMatchOnly?: boolean;
+    sectionLabel?: string;
+    isBbt?: boolean;
+  }
 ): string => {
   if (!pageText) return imgTag;
 
   const replaceLeakedBbtTable = Boolean(options?.replaceLeakedBbtTable);
+  const strictVisualMatchOnly = Boolean(options?.strictVisualMatchOnly);
+  const isBbt = Boolean(options?.isBbt);
+  const targetSectionNum = normalizeSectionNumber(options?.sectionLabel);
   const trimmedLabel = (questionLabel || '').trim();
   const labelNumMatch = trimmedLabel.match(/(Câu|Bài|Question|Problem)\s*(\d+)/i);
   const subOptionMatch = trimmedLabel.match(/[-–—]\s*([A-D])\b/i);
 
   const insertBeforeChoicesOrEnd = (block: string): string => {
-    // 0. If opted in (PdfToWord) and block contains a leaked Markdown BBT table, replace it directly with the original cropped BBT image
+    // 0. If opted in (PdfToWord / FullExamSolver) and block contains a leaked Markdown BBT table, replace it directly with the original cropped BBT image
     if (replaceLeakedBbtTable && !subOptionMatch && block.includes('|')) {
       let replacedBbt = false;
       const nextBlock = block.replace(MARKDOWN_TABLE_BLOCK_RE, (tbl) => {
@@ -548,6 +878,12 @@ export const injectFigureIntoPageMarkdown = (
       }
     }
 
+    // 2.5. Multi-figure True/False question (e.g. c) has a BBT and d) has a graph): insert right after the matching sub-item line
+    const subItemInsertIdx = findUnmatchedVisualSubItemInsertIndex(block, isBbt);
+    if (subItemInsertIdx !== null) {
+      return block.slice(0, subItemInsertIdx) + imgTag + block.slice(subItemInsertIdx);
+    }
+
     // 3. Insert right before the first choice option line (A. or a)) so the figure sits neatly between stem and options
     const firstOptionRe = /\n[ \t]*(?:[-*•]\s*)?(?:\*{0,2})(?:A[\.\)]|a\))(?:\*{0,2})(?:\s+|(?=\$))/;
     const optIdxMatch = block.match(firstOptionRe);
@@ -561,6 +897,14 @@ export const injectFigureIntoPageMarkdown = (
       /([.?!:])\s+((?:\*{0,2})A[\.\)](?:\*{0,2})(?:\s+|(?=\$))[\s\S]*?(?:\*{0,2})B[\.\)](?:\*{0,2})(?:\s+|(?=\$)))/;
     if (inlineChoiceRe.test(block)) {
       return block.replace(inlineChoiceRe, `$1${imgTag}$2`);
+    }
+
+    // 3.5. Short-answer / Essay solution block: place right before "**Đáp án đúng:**" or "**Lời giải:**" so the figure stays in the problem statement!
+    const solBulletRe = /\n[ \t]*(?:[-*•]\s*)?\*{0,2}(?:Đáp\s*án|Lời\s*giải|Hướng\s*dẫn|Final\s*Answer|Solution)\b/i;
+    const solBulletMatch = block.match(solBulletRe);
+    if (solBulletMatch && typeof solBulletMatch.index === 'number') {
+      const idx = solBulletMatch.index;
+      return block.slice(0, idx) + imgTag + block.slice(idx);
     }
 
     // 4. Essay / no options: place right at the end of the question block
@@ -595,10 +939,13 @@ export const injectFigureIntoPageMarkdown = (
         start: number;
         end: number;
         block: string;
+        sectionNum: string;
         hasImg: boolean;
         hasPlaceholder: boolean;
         hasLeakedBbt: boolean;
         hasVisualCue: boolean;
+        hasUnmatchedVisualSubItem: boolean;
+        hasNonBbtStatTable: boolean;
       }
       const candidates: CandidateBlock[] = allMatches.map((m) => {
         const blockStart = m.index ?? 0;
@@ -609,32 +956,47 @@ export const injectFigureIntoPageMarkdown = (
         const nextMatch = nextHeaderRe.exec(pageText);
         const blockEnd = nextMatch ? nextMatch.index : pageText.length;
         const block = pageText.slice(blockStart, blockEnd);
+        const leakedBbt = replaceLeakedBbtTable && hasLeakedMarkdownBbtTable(block);
         return {
           start: blockStart,
           end: blockEnd,
           block,
+          sectionNum: getBlockSectionNumber(pageText, blockStart),
           hasImg: /<img\b/i.test(block),
           hasPlaceholder:
             UNRESOLVED_FIG_PLACEHOLDER_RE.test(block) ||
             /\[HÌNH_ẢNH_ĐỀ_BÀI\]|\[PROBLEM_IMAGE\]|\[HÌNH_ẢNH_ĐÁP_ÁN\]|\[HÌNH_ẢNH_LỜI_GIẢI\]|\[SOLUTION_IMAGE\]/.test(block),
-          hasLeakedBbt: replaceLeakedBbtTable && hasLeakedMarkdownBbtTable(block),
+          hasLeakedBbt: leakedBbt,
           hasVisualCue: VISUAL_QUESTION_CUE_RE.test(block),
+          hasUnmatchedVisualSubItem: findUnmatchedVisualSubItemInsertIndex(block, isBbt) !== null,
+          hasNonBbtStatTable: block.includes('|') && !leakedBbt && !GRAPH_OR_FIG_CUE_RE.test(block),
         };
       });
 
-      // Prefer a matching question block that (1) has placeholder, leaked BBT table, or sub-option,
-      // (2) has no <img> yet AND mentions visual cues (avoids putting Part IV Câu 1 figure into Part I Câu 1),
-      // (3) any matching block without an <img> yet.
+      // Narrow to exact PHẦN I / II / III / IV section when known and matched (prevents PHẦN II Câu 1 colliding with PHẦN I Câu 1)
+      const sectionFiltered = targetSectionNum
+        ? candidates.filter((c) => c.sectionNum === targetSectionNum)
+        : [];
+      const pool = sectionFiltered.length > 0 ? sectionFiltered : candidates;
+
+      // Avoid duplicating a statistical/frequency table when AI already transcribed it cleanly as a Markdown table
+      const eligiblePool =
+        strictVisualMatchOnly && !isBbt
+          ? pool.filter((c) => !c.hasNonBbtStatTable || c.hasPlaceholder || c.hasUnmatchedVisualSubItem)
+          : pool;
+
+      const anySiblingHasImg = eligiblePool.some((c) => c.hasImg);
       const chosen =
-        candidates.find((c) => c.hasPlaceholder || c.hasLeakedBbt || Boolean(subOptionMatch)) ||
-        candidates.find((c) => !c.hasImg && c.hasVisualCue) ||
-        candidates.find((c) => !c.hasImg);
+        eligiblePool.find((c) => c.hasPlaceholder || c.hasLeakedBbt || Boolean(subOptionMatch)) ||
+        eligiblePool.find((c) => c.hasUnmatchedVisualSubItem) ||
+        eligiblePool.find((c) => !c.hasImg && c.hasVisualCue) ||
+        (!strictVisualMatchOnly && !anySiblingHasImg ? eligiblePool.find((c) => !c.hasImg) : undefined);
 
       if (chosen) {
         const updatedBlock = insertBeforeChoicesOrEnd(chosen.block);
         return pageText.slice(0, chosen.start) + updatedBlock + pageText.slice(chosen.end);
       }
-      // Every matching question block with this number already has a figure -> avoid duplicating
+      // Every matching question block with this number either already has a figure or has no visual cue -> avoid duplicating
       return pageText;
     }
   }
@@ -682,7 +1044,7 @@ export const injectFigureIntoPageMarkdown = (
     }
   }
 
-  // Fallback 2: locate first question mentioning a visual cue that doesn't have an <img> yet
+  // Fallback 2: locate first question mentioning a visual cue (or leaked BBT table) that doesn't have an <img> yet
   const qHeaders = Array.from(
     pageText.matchAll(/(?:^|\n)([ \t]*(?:#{1,4}\s*)?(?:\*{0,2})(?:Câu|Bài|Question|Problem)\s+\d+\s*[:.\)]?(?:\*{0,2}))/gi)
   );
@@ -690,13 +1052,19 @@ export const injectFigureIntoPageMarkdown = (
     const start = qHeaders[i].index ?? 0;
     const end = i + 1 < qHeaders.length ? (qHeaders[i + 1].index ?? pageText.length) : pageText.length;
     const block = pageText.slice(start, end);
-    if (!/<img\b/i.test(block) && VISUAL_QUESTION_CUE_RE.test(block)) {
+    const matchesSection = !targetSectionNum || getBlockSectionNumber(pageText, start) === targetSectionNum;
+    if (!matchesSection) continue;
+    const hasLeakedBbt = replaceLeakedBbtTable && hasLeakedMarkdownBbtTable(block);
+    if (hasLeakedBbt || (!/<img\b/i.test(block) && VISUAL_QUESTION_CUE_RE.test(block))) {
       const updatedBlock = insertBeforeChoicesOrEnd(block);
       return pageText.slice(0, start) + updatedBlock + pageText.slice(end);
     }
   }
 
-  // Fallback 3: insert before first choice block or append cleanly
+  // Fallback 3: in strictVisualMatchOnly mode (full exam), NEVER dump an unmatched figure into an unrelated question
+  if (strictVisualMatchOnly) {
+    return pageText;
+  }
   return insertBeforeChoicesOrEnd(pageText);
 };
 
@@ -781,6 +1149,8 @@ export const applyPdfDetectedFigures = async (
     );
     updated = injectFigureIntoPageMarkdown(updated, fig.questionLabel || '', imgTag, {
       ...options,
+      sectionLabel: fig.sectionLabel,
+      isBbt: fig.isBbt,
       box: parsed,
     });
   }
@@ -801,7 +1171,7 @@ export const shouldRunPass2FigureDetection = (
     return true;
   }
 
-  // If PdfToWord opted in to replace leaked Markdown BBT tables with original images, trigger Pass 2 whenever a BBT table leaked
+  // If PdfToWord / FullExamSolver opted in to replace leaked Markdown BBT tables with original images, trigger Pass 2 whenever a BBT table leaked
   if (options?.replaceLeakedBbtTable && hasLeakedMarkdownBbtTable(pageText)) {
     return true;
   }
@@ -915,6 +1285,9 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
     pageDetectedFiguresMap?: Record<number, PdfDetectedFigure[]>;
     docxImageMap?: Record<string, string>;
     showInSolution?: boolean;
+    defaultPage?: number;
+    fullExamMode?: boolean;
+    generousCrop?: boolean;
   }
 ): Promise<string> => {
   if (!rawSolution || !rawSolution.trim()) return rawSolution;
@@ -923,6 +1296,9 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
     pageDetectedFiguresMap = {},
     docxImageMap = {},
     showInSolution = true,
+    defaultPage = 1,
+    fullExamMode = false,
+    generousCrop = true,
   } = options;
 
   let text = rawSolution;
@@ -932,27 +1308,56 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
   const docxEntries = Object.entries(docxImageMap);
   if (docxEntries.length > 0) {
     for (const [token, dataUrl] of docxEntries) {
-      const { displayW, displayH } = await measureImageDisplaySize(dataUrl);
-      const imgTag = buildCroppedFigureImgTag(dataUrl, 'Hình vẽ từ tài liệu gốc', 1, displayW, displayH);
       if (text.includes(token)) {
+        const { displayW, displayH } = await measureImageDisplaySize(dataUrl);
+        const imgTag = buildCroppedFigureImgTag(dataUrl, 'Hình vẽ từ tài liệu gốc', defaultPage, displayW, displayH);
         text = text.split(token).join(imgTag);
-      } else {
+        injectedForSolution.push({ questionLabel: '', imgTag });
+      } else if (!fullExamMode) {
+        // In single-exercise mode, fallback-inject an unreferenced embedded image;
+        // in fullExamMode (multi-batch), skip tokens belonging to other batches so images never duplicate!
+        const { displayW, displayH } = await measureImageDisplaySize(dataUrl);
+        const imgTag = buildCroppedFigureImgTag(dataUrl, 'Hình vẽ từ tài liệu gốc', defaultPage, displayW, displayH);
         text = injectFigureIntoPageMarkdown(text, '', imgTag);
+        injectedForSolution.push({ questionLabel: '', imgTag });
       }
-      injectedForSolution.push({ questionLabel: '', imgTag });
     }
   }
 
-  // 1. Layer 1: Resolve any [CROP_FIG page=N box_2d=[...] desc="..."] emitted by AI
-  const resolved = await resolveCropFigMarkers(text, pageImagesMap, true, 1);
+  // 1. Layer 1: Resolve any [CROP_FIG page=N box_2d=[...] desc="..."] emitted by AI (snapping to exact
+  //    PDF vector/raster boxes when available, or generous padding + ink-edge expansion for scanned/photo crops)
+  const resolved = await resolveCropFigMarkers(text, pageImagesMap, true, defaultPage, {
+    generousCrop,
+    dedupeOverlappingBoxes: fullExamMode,
+    detectedFiguresByPage: pageDetectedFiguresMap,
+  });
   text = resolved.text;
   const boxesByPage: Record<number, BoxTuple[]> = { ...resolved.croppedBoxesByPage };
 
-  // Split into "## Đề bài" (problemPart) and "## Lời giải chi tiết" (solutionPart)
+  // Split sections cleanly depending on mode:
+  // - Single-exercise mode: "## Đề bài" (problemPart) vs "## Lời giải chi tiết" (solutionPart)
+  // - Full-exam mode: keep "## Bảng đáp án nhanh" untouched as prefix, and target "## Lời giải chi tiết" where all ### Câu X live!
   const solHeadingRe = /\n(?=##\s*(?:Lời giải|Đáp án|Hướng dẫn giải|(?:Detailed\s+)?Solution|Answer))/i;
   const solMatch = solHeadingRe.exec(text);
-  let problemPart = solMatch ? text.slice(0, solMatch.index) : text;
-  let solutionPart = solMatch ? text.slice(solMatch.index) : '';
+
+  let prefixPart = '';
+  let problemPart = text;
+  let solutionPart = '';
+
+  if (fullExamMode) {
+    const detailedSolRe = /\n(?=##\s*(?:Lời giải chi tiết|Detailed Solutions?))/i;
+    const detailedMatch = detailedSolRe.exec(text);
+    if (detailedMatch) {
+      prefixPart = text.slice(0, detailedMatch.index);
+      problemPart = text.slice(detailedMatch.index);
+    } else {
+      problemPart = text;
+    }
+    solutionPart = '';
+  } else {
+    problemPart = solMatch ? text.slice(0, solMatch.index) : text;
+    solutionPart = solMatch ? text.slice(solMatch.index) : '';
+  }
 
   // Record any Layer 1 images already inside problemPart so we can mirror them into solutionPart if placeholders exist
   const problemImgMatches = Array.from(problemPart.matchAll(/<img\b[^>]*data-cropped-figure="true"[^>]*\/?>/gi));
@@ -965,7 +1370,7 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
     .filter((n) => !Number.isNaN(n))
     .sort((a, b) => a - b);
 
-  // 2. Layer 2: Deterministic PDF vector / embedded raster figure recovery
+  // 2. Layer 2: Deterministic PDF vector / embedded raster figure recovery (pixel-exact, zero redraw)
   for (const p of pageNumbers) {
     const pageDataUrl = pageImagesMap[p];
     const detFigs = pageDetectedFiguresMap[p] || [];
@@ -975,11 +1380,21 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
     for (const fig of detFigs) {
       const parsed = parseBoxCoords(fig.box);
       if (!parsed) continue;
-      if (boxesByPage[p].some((b) => computeBoxIoU(b, parsed) > 0.35)) {
+      // Strict deduplication (both IoU and Containment) so figures already cropped in Layer 1 are NEVER cropped a 2nd time!
+      if (
+        boxesByPage[p].some(
+          (b) => computeBoxIoU(b, parsed) > 0.22 || computeBoxContainment(b, parsed) > 0.48
+        )
+      ) {
         continue;
       }
-      const cropped = await cropFigureFromDataUrl(pageDataUrl, parsed, 8);
+      // Deterministic PDF bounds are already pixel-exact: use crisp tight padding + skipBleedTrim so BBTs/graphs are 100% sharp & complete!
+      const cropped = await cropFigureFromDataUrl(pageDataUrl, parsed, fig.isRasterImg ? 4 : 6, {
+        generousCrop: false,
+        skipBleedTrim: true,
+      });
       if (!cropped) continue;
+      if (problemPart.includes(cropped.dataUrl)) continue;
 
       boxesByPage[p].push(cropped.box);
       const imgTag = buildCroppedFigureImgTag(
@@ -990,13 +1405,19 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
         cropped.displayH
       );
 
-      if (fig.isAnswerKeyPage) {
+      if (fig.isAnswerKeyPage && !fullExamMode) {
         // Rubric / answer-key page figures belong to the solution section
         if (solutionPart && showInSolution) {
           solutionPart = injectFigureIntoPageMarkdown(solutionPart, fig.questionLabel || '', imgTag);
         }
       } else {
-        problemPart = injectFigureIntoPageMarkdown(problemPart, fig.questionLabel || '', imgTag);
+        problemPart = injectFigureIntoPageMarkdown(problemPart, fig.questionLabel || '', imgTag, {
+          replaceLeakedBbtTable: fullExamMode,
+          strictVisualMatchOnly: fullExamMode,
+          sectionLabel: fig.sectionLabel,
+          isBbt: fig.isBbt,
+          box: parsed,
+        });
         injectedForSolution.push({ questionLabel: fig.questionLabel || '', imgTag });
       }
     }
@@ -1009,18 +1430,25 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
     if (!pageDataUrl) continue;
     // Skip pages that already had deterministic PDF figures detected
     if (detFigs.length > 0) continue;
-    if (!shouldRunPass2FigureDetection(problemPart)) break;
+    if (!shouldRunPass2FigureDetection(problemPart, { replaceLeakedBbtTable: fullExamMode })) break;
 
     if (!boxesByPage[p]) boxesByPage[p] = [];
     const visionFigs = await detectPageFiguresViaVision(problemPart, pageDataUrl, p);
     for (const fig of visionFigs) {
       const parsed = parseBoxCoords(fig?.box_2d);
       if (!parsed) continue;
-      if (boxesByPage[p].some((b) => computeBoxIoU(b, parsed) > 0.4)) {
+      if (
+        boxesByPage[p].some(
+          (b) => computeBoxIoU(b, parsed) > 0.25 || computeBoxContainment(b, parsed) > 0.5
+        )
+      ) {
         continue;
       }
-      const cropped = await cropFigureFromDataUrl(pageDataUrl, parsed, 18);
+      const cropped = await cropFigureFromDataUrl(pageDataUrl, parsed, generousCrop ? 18 : 14, {
+        generousCrop,
+      });
       if (!cropped) continue;
+      if (problemPart.includes(cropped.dataUrl)) continue;
 
       boxesByPage[p].push(cropped.box);
       const imgTag = buildCroppedFigureImgTag(
@@ -1030,13 +1458,18 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
         cropped.displayW,
         cropped.displayH
       );
-      problemPart = injectFigureIntoPageMarkdown(problemPart, fig.questionLabel || '', imgTag);
+      problemPart = injectFigureIntoPageMarkdown(problemPart, fig.questionLabel || '', imgTag, {
+        replaceLeakedBbtTable: fullExamMode,
+        strictVisualMatchOnly: fullExamMode,
+        isBbt: BBT_TEXT_CUE_RE.test(fig.description || ''),
+        box: parsed,
+      });
       injectedForSolution.push({ questionLabel: fig.questionLabel || '', imgTag });
     }
   }
 
-  // 4. Mirror extracted figures into "## Lời giải chi tiết" when showInSolution is enabled
-  if (solutionPart) {
+  // 4. Mirror extracted figures into "## Lời giải chi tiết" when showInSolution is enabled (single-exercise mode only)
+  if (!fullExamMode && solutionPart) {
     if (showInSolution && injectedForSolution.length > 0) {
       for (const item of injectedForSolution) {
         // Skip if this exact image data URL is already in solutionPart
@@ -1065,5 +1498,5 @@ export const enrichExerciseSolutionWithOriginalFigures = async (
   problemPart = problemPart.replace(PROBLEM_IMAGE_TOKEN_RE, '').replace(SOLUTION_IMAGE_TOKEN_RE, '');
   solutionPart = solutionPart.replace(PROBLEM_IMAGE_TOKEN_RE, '').replace(SOLUTION_IMAGE_TOKEN_RE, '');
 
-  return `${problemPart}${solutionPart}`.trim();
+  return `${prefixPart}${problemPart}${solutionPart}`.trim();
 };

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react';
 import { parseTkzTabToBbtData, generateBbtSvg, convertBbtTableToSvg } from '../lib/bbtRenderer';
 import { sanitizeSvgOrHtmlForReact } from '../lib/globalMath';
+import { evaluateMathExpression, isEmptyCoordinateAxesSvg } from '../lib/realWorldMathVisuals';
 
 // Global cache for TikZ SVGs
 const tikzCache = new Map<string, string>();
@@ -243,49 +244,42 @@ export function renderTkzTabToSvg(code: string): string | null {
   }
 }
 
-// Evaluate mathematical expressions for plot (\x, {expr})
+// Evaluate mathematical expressions for plot (\x, {expr}) using exact recursive-descent parser
+// Handles -x^2 = -(x^2), -\x^3, \frac, \sqrt, \sin, \cos, \tan, \ln, \exp, implicit multiplication, etc.
 function evaluatePlotExpr(exprStr: string, xVal: number): number | null {
   try {
-    let clean = exprStr.trim();
-    // 1. Replace LaTeX \frac{A}{B} with ((A)/(B))
-    clean = clean.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '(($1)/($2))');
-    clean = clean.replace(/\\frac\s*([0-9a-zA-Z\\]+)\s*\{([^{}]+)\}/g, '(($1)/($2))');
-    
-    // 2. Replace variable \x with (xVal)
-    clean = clean.replace(/([0-9])\s*\\x/g, `$1*(${xVal})`);
-    clean = clean.replace(/\\x\s*([0-9])/g, `(${xVal})*$1`);
-    clean = clean.replace(/\\x/g, `(${xVal})`);
-    
-    // 3. Replace standalone variable x if used
-    clean = clean.replace(/([0-9])\s*x\b/g, `$1*(${xVal})`);
-    clean = clean.replace(/\bx\b/g, `(${xVal})`);
-    
-    // 4. Handle implicit multiplication between parentheses: e.g. (x-1)(x+2) -> (x-1)*(x+2)
-    clean = clean.replace(/\)\s*\(/g, ')*(');
-    clean = clean.replace(/([0-9])\s*\(/g, '$1*(');
-    clean = clean.replace(/\)\s*([0-9])/g, ')*$1');
-    
-    // 5. Replace LaTeX powers ^ with JavaScript **
-    clean = clean.replace(/\^/g, '**');
-    
-    // 6. Replace mathematical functions
-    clean = clean.replace(/\bsin\b/g, 'Math.sin')
-                 .replace(/\bcos\b/g, 'Math.cos')
-                 .replace(/\btan\b/g, 'Math.tan')
-                 .replace(/\bsqrt\b/g, 'Math.sqrt')
-                 .replace(/\babs\b/g, 'Math.abs')
-                 .replace(/\bln\b/g, 'Math.log')
-                 .replace(/\bexp\b/g, 'Math.exp');
-
-    if (!/^[0-9+\-*/()., eMathsincoztaprwlg*]+$/i.test(clean)) return null;
-    const val = Function(`"use strict"; return (${clean});`)();
+    const val = evaluateMathExpression(exprStr, xVal);
     if (typeof val === 'number' && !isNaN(val) && isFinite(val) && Math.abs(val) < 200) {
       return val;
     }
     return null;
-  } catch (e) {
+  } catch {
     return null;
   }
+}
+
+/**
+ * Extracts ONLY the local question/activity slice surrounding a diagram offset
+ * so that equations from other questions in the same exam/worksheet can NEVER leak into this figure.
+ */
+export function extractLocalQuestionContext(fullText: string, offset: number): string {
+  if (!fullText) return '';
+  const safeOffset = Math.max(0, Math.min(fullText.length, offset));
+  const before = fullText.slice(Math.max(0, safeOffset - 1200), safeOffset);
+  const after = fullText.slice(safeOffset, Math.min(fullText.length, safeOffset + 700));
+
+  const qBoundaryRe = /(?:^|\n)\s*(?:#{1,4}\s+|(?:\*\*|__)?(?:Câu|Bài|Ví dụ|Hoạt động|PHẦN)\s+\d+)/gi;
+  let lastStart = 0;
+  let m: RegExpExecArray | null;
+  while ((m = qBoundaryRe.exec(before)) !== null) {
+    lastStart = m.index;
+  }
+  const localBefore = before.slice(lastStart);
+
+  const nextBoundary = after.search(/\n\s*(?:#{1,4}\s+|(?:\*\*|__)?(?:Câu|Bài|Ví dụ|Hoạt động|PHẦN)\s+\d+)/i);
+  const localAfter = nextBoundary >= 0 ? after.slice(0, nextBoundary) : after;
+
+  return `${localBefore}${localAfter}`.trim();
 }
 
 interface RationalParams {
@@ -608,19 +602,91 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
       </marker>
     </defs>`);
 
-    // Detect function family to avoid invalid slant asymptote lines
+    // Detect function family to avoid invalid slant asymptote lines ONLY on explicit plot graphs (never on 2D/3D geometry!)
+    const hasExplicitPlotCmd = /\bplot\b|\\addplot/i.test(cleaned);
     const isCubicOrPoly = /x\^3|x\*x\*x|x\^4|bậc\s*3|bậc\s*ba|trùng\s*phương/i.test(cleaned);
     const hasSlantAsymptote = /x\^2\s*[+\-][^/]*\/\s*[^/]*x|tiệm\s*cận\s*xiên/i.test(cleaned);
     const isRational11 = !hasSlantAsymptote && (
       /(?:\([^\)]*x[^\)]*\)|\w*x\w*)\s*\/\s*(?:\([^\)]*x[^\)]*\)|\w*x\w*)/.test(cleaned) ||
       (/tiệm\s*cận/i.test(cleaned) && !/x\^2/i.test(cleaned))
     );
-    const forbidSlantLines = (isCubicOrPoly || isRational11) && !hasSlantAsymptote;
+    const forbidSlantLines = hasExplicitPlotCmd && (isCubicOrPoly || isRational11) && !hasSlantAsymptote;
 
     // Extract draw commands
     const drawRegex = /\\draw(?:\[([^\]]*)\])?\s*([^\;]+);/g;
     let match;
     let hasFunctionCurve = false;
+
+    // Helper to plot a mathematical function expression into an SVG path
+    const appendPlottedCurve = (exprStr: string, domMin: number, domMax: number, strokeCol: string, strokeW: number, dashed: boolean) => {
+      const steps = 180;
+      const stepSize = (domMax - domMin) / steps;
+      const pathSegments: string[] = [];
+      let inSegment = false;
+      let prevY: number | null = null;
+      let plottedPoints = 0;
+
+      for (let s = 0; s <= steps; s++) {
+        const xVal = domMin + s * stepSize;
+        const yVal = evaluatePlotExpr(exprStr, xVal);
+
+        const isDiscontinuous = (
+          prevY !== null &&
+          yVal !== null &&
+          Math.abs(yVal - prevY) > spanY * 0.75 &&
+          ((yVal > 0 && prevY < 0) || (yVal < 0 && prevY > 0))
+        );
+
+        if (yVal !== null && !isDiscontinuous && yVal >= adjMinY - 2.5 && yVal <= adjMaxY + 2.5) {
+          const sx = toSvgX(xVal).toFixed(1);
+          const sy = toSvgY(yVal).toFixed(1);
+          if (!inSegment) {
+            pathSegments.push(`M ${sx} ${sy}`);
+            inSegment = true;
+          } else {
+            pathSegments.push(`L ${sx} ${sy}`);
+          }
+          plottedPoints++;
+        } else {
+          inSegment = false;
+        }
+        prevY = yVal;
+      }
+
+      if (plottedPoints >= 3) {
+        svgElements.push(`<path d="${pathSegments.join(' ')}" fill="none" stroke="${strokeCol}" stroke-width="${strokeW}" ${dashed ? 'stroke-dasharray="6,4"' : ''} stroke-linecap="round" stroke-linejoin="round" />`);
+        hasFunctionCurve = true;
+        return true;
+      }
+      return false;
+    };
+
+    // 0. Support pgfplots \addplot[opts]{expr}; and \addplot[opts] coordinates { (x,y) ... };
+    const addPlotRegex = /\\addplot(?:\[([^\]]*)\])?\s*(?:coordinates\s*\{([\s\S]*?)\}|\{([\s\S]*?)\})\s*;/g;
+    let apMatch;
+    while ((apMatch = addPlotRegex.exec(cleaned)) !== null) {
+      const opts = apMatch[1] || '';
+      const coordBody = apMatch[2];
+      const exprBody = apMatch[3];
+      const isDashed = opts.includes('dashed') || opts.includes('dotted');
+      const strokeCol = opts.includes('red') ? '#dc2626' : (opts.includes('emerald') || opts.includes('green')) ? '#059669' : '#2563eb';
+      if (coordBody) {
+        const pts = [...coordBody.matchAll(/\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)/g)].map((m) => ({
+          x: parseFloat(m[1]),
+          y: parseFloat(m[2]),
+        }));
+        if (pts.length >= 2) {
+          const d = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${toSvgX(pt.x).toFixed(1)} ${toSvgY(pt.y).toFixed(1)}`).join(' ');
+          svgElements.push(`<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="2.1" ${isDashed ? 'stroke-dasharray="6,4"' : ''} stroke-linecap="round" stroke-linejoin="round" />`);
+          hasFunctionCurve = true;
+        }
+      } else if (exprBody) {
+        const domM = opts.match(/domain\s*=\s*([-\d\.]+)\s*:\s*([-\d\.]+)/);
+        const domMin = domM ? parseFloat(domM[1]) : Math.max(minX, -6);
+        const domMax = domM ? parseFloat(domM[2]) : Math.min(maxX, 6);
+        appendPlottedCurve(exprBody.trim(), domMin, domMax, strokeCol, opts.includes('thick') ? 2.5 : 2, isDashed);
+      }
+    }
     while ((match = drawRegex.exec(cleaned)) !== null) {
       const opts = match[1] || '';
       const body = match[2] || '';
@@ -690,8 +756,22 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
         }
       }
 
-      // 3. Check for function plot: \draw[domain=a:b] plot (\x, {expr});
+      // 3. Check for function plot: \draw[domain=a:b] plot (\x, {expr}); or plot coordinates { (x,y) ... }
       if (body.includes('plot')) {
+        const plotCoordsMatch = body.match(/plot\s*(?:\[[^\]]*\])?\s*coordinates\s*\{([\s\S]*?)\}/);
+        if (plotCoordsMatch) {
+          const pts = [...plotCoordsMatch[1].matchAll(/\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)/g)].map((m) => ({
+            x: parseFloat(m[1]),
+            y: parseFloat(m[2]),
+          }));
+          if (pts.length >= 2) {
+            const d = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${toSvgX(pt.x).toFixed(1)} ${toSvgY(pt.y).toFixed(1)}`).join(' ');
+            svgElements.push(`<path d="${d}" fill="none" stroke="${opts.includes('red') ? '#dc2626' : '#2563eb'}" stroke-width="${opts.includes('thick') ? 2.5 : 2}" ${isDashed ? 'stroke-dasharray="6,4"' : ''} stroke-linecap="round" stroke-linejoin="round" />`);
+            hasFunctionCurve = true;
+            continue;
+          }
+        }
+
         const domainMatch = opts.match(/domain\s*=\s*([-\d\.]+)\s*:\s*([-\d\.]+)/) || body.match(/domain\s*=\s*([-\d\.]+)\s*:\s*([-\d\.]+)/);
         let exprStr = '';
         const braceMatch = body.match(/plot\s*(?:\[[^\]]*\])?\s*\(\\x\s*,\s*\{([\s\S]*?)\}\s*\)/);
@@ -710,46 +790,30 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
         if (exprStr) {
           const domMin = domainMatch ? parseFloat(domainMatch[1]) : Math.max(minX, -6);
           const domMax = domainMatch ? parseFloat(domainMatch[2]) : Math.min(maxX, 6);
-          const steps = 160;
-          const stepSize = (domMax - domMin) / steps;
-          const pathSegments: string[] = [];
-          let inSegment = false;
-          let prevY: number | null = null;
-
-          for (let s = 0; s <= steps; s++) {
-            const xVal = domMin + s * stepSize;
-            const yVal = evaluatePlotExpr(exprStr, xVal);
-            
-            // Detect vertical asymptote discontinuity jumps in rational functions (bậc 1/1, bậc 2/1)
-            const isDiscontinuous = (
-              prevY !== null && 
-              yVal !== null && 
-              Math.abs(yVal - prevY) > spanY * 0.75 && 
-              ((yVal > 0 && prevY < 0) || (yVal < 0 && prevY > 0))
-            );
-
-            if (yVal !== null && !isDiscontinuous && yVal >= adjMinY - 2.5 && yVal <= adjMaxY + 2.5) {
-              const sx = toSvgX(xVal).toFixed(1);
-              const sy = toSvgY(yVal).toFixed(1);
-              if (!inSegment) {
-                pathSegments.push(`M ${sx} ${sy}`);
-                inSegment = true;
-              } else {
-                pathSegments.push(`L ${sx} ${sy}`);
-              }
-            } else {
-              inSegment = false;
-            }
-            prevY = yVal;
-          }
-
-          if (pathSegments.length > 2) {
-            // Nét liền màu xanh dương stroke="#2563eb" stroke-width="2" cho đường cong hàm số
-            svgElements.push(`<path d="${pathSegments.join(' ')}" fill="none" stroke="#2563eb" stroke-width="${opts.includes('thick') ? 2.5 : 2}" ${isDashed ? 'stroke-dasharray="6,4"' : ''} stroke-linecap="round" stroke-linejoin="round" />`);
-            hasFunctionCurve = true;
+          const curveCol = opts.includes('red') ? '#dc2626' : (opts.includes('emerald') || opts.includes('green')) ? '#059669' : '#2563eb';
+          if (appendPlottedCurve(exprStr, domMin, domMax, curveCol, opts.includes('thick') ? 2.5 : 2, isDashed)) {
             continue;
           }
         }
+      }
+
+      // 3.5 Support Bezier curves: (x0,y0) .. controls (c1x,c1y) and (c2x,c2y) .. (x1,y1)
+      if (body.includes('.. controls')) {
+        const bezRe = /\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)\s*\.\.\s*controls\s*\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)\s*(?:and\s*\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)\s*)?\.\.\s*\(\s*([-\d\.]+)\s*,\s*([-\d\.]+)\s*\)/g;
+        let bM: RegExpExecArray | null;
+        let drewBez = false;
+        while ((bM = bezRe.exec(body)) !== null) {
+          const x0 = parseFloat(bM[1]), y0 = parseFloat(bM[2]);
+          const c1x = parseFloat(bM[3]), c1y = parseFloat(bM[4]);
+          const c2x = bM[5] !== undefined ? parseFloat(bM[5]) : c1x;
+          const c2y = bM[6] !== undefined ? parseFloat(bM[6]) : c1y;
+          const x1 = parseFloat(bM[7]), y1 = parseFloat(bM[8]);
+          const d = `M ${toSvgX(x0).toFixed(1)} ${toSvgY(y0).toFixed(1)} C ${toSvgX(c1x).toFixed(1)} ${toSvgY(c1y).toFixed(1)}, ${toSvgX(c2x).toFixed(1)} ${toSvgY(c2y).toFixed(1)}, ${toSvgX(x1).toFixed(1)} ${toSvgY(y1).toFixed(1)}`;
+          svgElements.push(`<path d="${d}" fill="none" stroke="${strokeColor === '#1e293b' ? '#2563eb' : strokeColor}" stroke-width="${opts.includes('thick') ? 2.4 : 2}" ${isDashed ? 'stroke-dasharray="6,4"' : ''} stroke-linecap="round" />`);
+          hasFunctionCurve = true;
+          drewBez = true;
+        }
+        if (drewBez) continue;
       }
 
       // 4. Circle support: (x,y) circle [radius=r] or (x,y) circle (r)
@@ -782,8 +846,8 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
             const isAxis = (pA.x === 0 && pB.x === 0) || (pA.y === 0 && pB.y === 0);
             const isSlant = !isAxis && Math.abs(pA.x - pB.x) > 0.15 && Math.abs(pA.y - pB.y) > 0.15;
 
-            // If polynomial or 1/1 rational, never draw accidental diagonal/slant lines
-            if (forbidSlantLines && isSlant) {
+            // Only suppress accidental dashed slant asymptotes on explicit polynomial / 1-1 rational plots (never drop geometry edges!)
+            if (forbidSlantLines && isDashed && isSlant) {
               continue;
             }
 
@@ -899,9 +963,14 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
 
     if (svgElements.length <= 1) return null;
 
-    return `<svg width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" xmlns="http://www.w3.org/2000/svg" class="max-w-full h-auto mx-auto my-2 drop-shadow-sm bg-white rounded-lg p-2 border border-slate-200">
+    const finalSvg = `<svg width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" xmlns="http://www.w3.org/2000/svg" class="max-w-full h-auto mx-auto my-2 drop-shadow-sm bg-white rounded-lg p-2 border border-slate-200">
       ${svgElements.join('\n      ')}
     </svg>`;
+
+    // STRICT ANTI-EMPTY-AXES GUARD: Never return a coordinate plane with axes only and no curve/shape!
+    if (isEmptyCoordinateAxesSvg(finalSvg)) return null;
+
+    return finalSvg;
   } catch (e) {
     return null;
   }
@@ -910,37 +979,38 @@ export function renderTikzFallbackSvg(raw: string, context?: string): string | n
 export function getTikzSvg(raw: string, context?: string): string | null {
   if (!raw) return null;
   const cleaned = cleanTikzCode(raw);
-  const cacheKey = raw + (context || '');
-  const cached = tikzCache.get(cacheKey) || tikzCache.get(raw) || tikzCache.get(cleaned);
-  if (cached) return cached;
+  const ctxKey = context ? context.slice(0, 400) : '';
+  const cacheKey = `${cleaned}|||${ctxKey}`;
+  const cached = tikzCache.get(cacheKey);
+  if (cached && !isEmptyCoordinateAxesSvg(cached)) return cached;
   try {
-    const key = 'tikz_cache_' + btoa(encodeURIComponent((cleaned + (context || '')).slice(0, 100)));
+    const key = 'tikz_cache_v2_' + btoa(encodeURIComponent(cacheKey.slice(0, 140)));
     const local = localStorage.getItem(key);
-    if (local) {
+    if (local && !isEmptyCoordinateAxesSvg(local)) {
       tikzCache.set(cacheKey, local);
       return local;
     }
   } catch (e) {}
   const fallback = renderTikzFallbackSvg(raw, context);
-  if (fallback) {
+  if (fallback && !isEmptyCoordinateAxesSvg(fallback)) {
     tikzCache.set(cacheKey, fallback);
-    tikzCache.set(raw, fallback);
-    tikzCache.set(cleaned, fallback);
+    return fallback;
   }
-  return fallback;
+  return null;
 }
 
 /**
  * Converts any TikZ blocks inside markdown/html into pre-rendered SVG strings
- * So that students opening the exam experience INSTANT image loading (0.001s)
+ * strictly isolated to each local question context (zero cross-question leakage).
  */
 export function embedTikzSvgsInText(text: string): string {
   if (!text) return '';
   let result = text;
   // Replace ```tikz ... ``` or \begin{tikzpicture} ... \end{tikzpicture}
-  result = result.replace(/(?:```[a-z]*\s*([\s\S]*?\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})\s*```|```tikz\s*([\s\S]*?)```|(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\}))/gi, (match, inner1, inner2, inner3) => {
+  result = result.replace(/(?:```[a-z]*\s*([\s\S]*?\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})\s*```|```tikz\s*([\s\S]*?)```|(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\}))/gi, (match, inner1, inner2, inner3, offset) => {
     const tikzCode = inner1 || (inner2 ? `\\begin{tikzpicture}\n${inner2}\n\\end{tikzpicture}` : inner3 || match);
-    const svg = getTikzSvg(tikzCode, text);
+    const localContext = extractLocalQuestionContext(text, typeof offset === 'number' ? offset : 0);
+    const svg = getTikzSvg(tikzCode, localContext);
     if (svg) {
       return `\n\n${svg}\n\n`;
     }

@@ -17,11 +17,15 @@ export interface PdfDetectedFigure {
   box: [number, number, number, number];
   /** Nearest question label on the page (e.g. "Câu 3", "Bài 1", or "") */
   questionLabel: string;
+  /** Optional exam section header (e.g. "PHẦN I", "PHẦN II", "PHẦN III", "PHẦN IV") */
+  sectionLabel?: string;
   description: string;
   /** True when the PDF page is an answer-key / grading rubric page ("ĐÁP ÁN", "HƯỚNG DẪN CHẤM") */
   isAnswerKeyPage?: boolean;
   /** True when this figure contains an embedded raster image (paintImageXObject) */
   isRasterImg?: boolean;
+  /** True when PDF text inside this figure clearly identifies a Bảng biến thiên / Bảng xét dấu */
+  isBbt?: boolean;
 }
 
 /**
@@ -633,17 +637,59 @@ export async function detectFiguresAndLabelsFromPdfPage(page: any): Promise<{
         f.y2 = Math.max(f.y1 + 20, footerMinY - 3);
       }
 
-      // Associate nearest question header (same column when 2-col) at or above the figure's top edge
-      // (anchoring to f.y1 avoids right-floated figures extending downward past the next question header from mis-labeling!)
+      // Associate nearest question header (same column when 2-col) at or above the figure's top edge,
+      // PLUS track the current PHẦN section and handle 2-column carryover (figure at top of right column
+      // belonging to the last question at the bottom of left column, e.g. Câu 7 in 2-col exams!).
       let questionLabel = '';
+      let sectionLabel = '';
       const figCol = isTwoColumnPage && (f.x1 + f.x2) / 2 >= W * 0.5 ? 1 : 0;
+
+      // Track section & question in reading order up to this figure's position
+      let currentRunningSection = '';
+      let lastLeftColQuestion = '';
+      let lastLeftColSection = '';
       for (const q of qHeaders) {
-        if (/^PHẦN/i.test(q.label)) continue;
-        if (isTwoColumnPage && q.col !== figCol) continue;
+        const isSection = /^PHẦN\b/i.test(q.label);
+        if (isTwoColumnPage) {
+          if (q.col === 0) {
+            if (isSection) {
+              currentRunningSection = q.label.toUpperCase();
+            } else {
+              lastLeftColQuestion = q.label;
+              lastLeftColSection = currentRunningSection;
+            }
+          }
+          if (q.col < figCol) {
+            if (isSection) currentRunningSection = q.label.toUpperCase();
+            continue;
+          }
+          if (q.col > figCol) continue;
+        }
         if (q.y1 <= f.y1 + 25) {
-          questionLabel = q.label;
+          if (isSection) {
+            currentRunningSection = q.label.toUpperCase();
+          } else {
+            questionLabel = q.label;
+            sectionLabel = currentRunningSection;
+          }
         }
       }
+
+      // 2-column top-of-right-column carryover: if no question header precedes this figure in col 1,
+      // it belongs to the last question at the bottom of col 0!
+      if (isTwoColumnPage && figCol === 1 && !questionLabel && lastLeftColQuestion) {
+        questionLabel = lastLeftColQuestion;
+        sectionLabel = lastLeftColSection;
+      }
+
+      // Check whether text inside this figure box indicates a Bảng biến thiên / Bảng xét dấu
+      const figTextInside = lines
+        .filter((ln) => ln.y2 >= f.y1 - 4 && ln.y1 <= f.y2 + 4 && ln.x2 >= f.x1 - 4 && ln.x1 <= f.x2 + 4)
+        .map((ln) => ln.compactText)
+        .join(' ');
+      const isBbt =
+        /(?:y'|f'\s*\(\s*x\s*\)|g'\s*\(\s*x\s*\)|h'\s*\(\s*x\s*\))/.test(figTextInside) &&
+        /(?:∞|infty|\+|\-|↗|↘)/.test(figTextInside);
 
       const ymin = Math.max(0, Math.min(1000, Math.round((f.y1 / H) * 1000)));
       const xmin = Math.max(0, Math.min(1000, Math.round((f.x1 / W) * 1000)));
@@ -654,11 +700,13 @@ export async function detectFiguresAndLabelsFromPdfPage(page: any): Promise<{
         detected.push({
           box: [ymin, xmin, ymax, xmax],
           questionLabel,
-          description: questionLabel
-            ? `Hình vẽ minh họa ${questionLabel}`
-            : 'Hình vẽ minh họa từ tài liệu gốc',
+          sectionLabel: sectionLabel || undefined,
+          description: isBbt
+            ? (questionLabel ? `Bảng biến thiên ${questionLabel}` : 'Bảng biến thiên từ đề gốc')
+            : (questionLabel ? `Hình vẽ minh họa ${questionLabel}` : 'Hình vẽ minh họa từ tài liệu gốc'),
           isAnswerKeyPage,
           isRasterImg: f.isRasterImg,
+          isBbt,
         });
       }
     }

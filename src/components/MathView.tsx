@@ -5,8 +5,9 @@ import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
 import { normalizeMathText, preprocessMathText, cleanMathAndUnwrapHeadings, rehypeSanitizeEventHandlers, cleanProps, sanitizeSvgOrHtmlForReact, protectHtmlMediaTags, restoreHtmlMediaTags } from '../lib/globalMath';
 import { convertBbtTableToSvg, unflattenMarkdownTables } from '../lib/bbtRenderer';
-import { TikzRenderer, getTikzSvg } from './TikzRenderer';
+import { TikzRenderer, getTikzSvg, extractLocalQuestionContext } from './TikzRenderer';
 import { typesetMathJax, safeMarkdownUrlTransform } from './MarkdownRenderer';
+import { resolveRealWorldFiguresInText, isEmptyCoordinateAxesSvg } from '../lib/realWorldMathVisuals';
 
 interface MathViewProps {
   content?: string | null;
@@ -16,6 +17,8 @@ interface MathViewProps {
   className?: string;
   inline?: boolean;
   deferTypeset?: boolean;
+  preserveOriginalNumbering?: boolean;
+  disableAutoBbtSvg?: boolean;
 }
 
 /**
@@ -33,6 +36,8 @@ export function wrapRawSvgBlocks(input: string): string {
       if (openFences % 2 === 1) return fullMatch;
       const cleanAttrs = /xmlns\s*=/i.test(attrs) ? attrs : `${attrs} xmlns="http://www.w3.org/2000/svg"`;
       const cleanSvg = sanitizeSvgOrHtmlForReact(`<svg${cleanAttrs}>${inner}</svg>`);
+      // STRICT ANTI-EMPTY-AXES GUARD: Never display a coordinate plane without an actual curve/shape!
+      if (isEmptyCoordinateAxesSvg(cleanSvg)) return '';
       const base64 =
         typeof btoa !== 'undefined'
           ? btoa(encodeURIComponent(cleanSvg))
@@ -58,6 +63,9 @@ export function preprocessMath(
     preserveOriginalNumbering: options?.preserveOriginalNumbering,
   });
 
+  // 0. Chuyển đổi các khối [REALWORLD_FIG:{...}] và fenced ```svg``` thành <svg-wrapper> chuẩn toán học
+  s = resolveRealWorldFiguresInText(s, false);
+
   // 1. Chuyển đổi trực tiếp các BẢNG BIẾN THIÊN (BBT) Markdown table sang <svg-wrapper>
   s = unflattenMarkdownTables(s);
   if (!options?.disableAutoBbtSvg) {
@@ -77,10 +85,11 @@ export function preprocessMath(
     });
   }
 
-  // 2. Chuyển đổi các khối tikz code block sang <svg-wrapper> hoặc <tikz-diagram>
-  s = s.replace(/(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})/gi, (match) => {
+  // 2. Chuyển đổi các khối tikz code block sang <svg-wrapper> hoặc <tikz-diagram> (cô lập ngữ cảnh từng câu)
+  s = s.replace(/(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})/gi, (match, _g1, offset) => {
     try {
-      const svg = getTikzSvg(match);
+      const localCtx = extractLocalQuestionContext(s, typeof offset === 'number' ? offset : 0);
+      const svg = getTikzSvg(match, localCtx);
       if (svg) {
         const svgBase64 = typeof btoa !== 'undefined' ? btoa(encodeURIComponent(svg)) : Buffer.from(encodeURIComponent(svg)).toString('base64');
         return `\n\n<svg-wrapper data-svg="${svgBase64}"></svg-wrapper>\n\n`;
@@ -98,8 +107,43 @@ export function preprocessMath(
   return restoreHtmlMediaTags(s, mediaTokens);
 }
 
+const INTER_BLOCK_WHITESPACE_CONTAINERS = new Set([
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'ul',
+  'ol',
+]);
+
+// rehypeRaw hoists inter-tag newlines inside GFM tables/lists out as raw "\n"
+// text nodes before <table>, which causes huge blank gaps whenever any ancestor
+// uses white-space: pre-line / pre-wrap. Strip whitespace-only text nodes
+// directly under root and structural table/list containers while keeping inline
+// text inside <p>, <span>, <li>, <td>, <th>, headings completely untouched.
+function rehypeStripInterBlockWhitespace() {
+  return (tree: any) => {
+    const visit = (node: any) => {
+      if (!node || !Array.isArray(node.children)) return;
+      const shouldStrip =
+        node.type === 'root' ||
+        (node.type === 'element' && INTER_BLOCK_WHITESPACE_CONTAINERS.has(String(node.tagName || '').toLowerCase()));
+      if (shouldStrip) {
+        node.children = node.children.filter(
+          (child: any) => !(child && child.type === 'text' && typeof child.value === 'string' && /^[\s\r\n]+$/.test(child.value))
+        );
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(tree);
+  };
+}
+
 const REMARK_PLUGINS = [remarkMath, remarkGfm];
-const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitizeEventHandlers];
+const REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSanitizeEventHandlers];
 
   const customCodeRenderer = ({ children, className, ...props }: any) => {
     const codeStr = String(children || '').replace(/\n$/, '');
@@ -386,12 +430,12 @@ const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitizeEventHandlers];
  * Tự động tiền xử lý, tự động kích hoạt MathJax typesetPromise mỗi khi content thay đổi,
  * hỗ trợ render trực tiếp SVG Bảng biến thiên (BBT), Đồ thị và TikZ.
  */
-export const MathView: React.FC<MathViewProps> = React.memo(({ content, value, tex, math, className, inline = false, deferTypeset = false }) => {
+export const MathView: React.FC<MathViewProps> = React.memo(({ content, value, tex, math, className, inline = false, deferTypeset = false, preserveOriginalNumbering = false, disableAutoBbtSvg = false }) => {
   const containerRef = useRef<HTMLDivElement | HTMLSpanElement | null>(null);
   const rawInput = content ?? value ?? tex ?? math;
   const processed = React.useMemo(
-    () => (deferTypeset ? wrapRawSvgBlocks(String(rawInput || '')) : preprocessMath(rawInput)),
-    [rawInput, deferTypeset]
+    () => (deferTypeset ? wrapRawSvgBlocks(String(rawInput || '')) : preprocessMath(rawInput, { preserveOriginalNumbering, disableAutoBbtSvg })),
+    [rawInput, deferTypeset, preserveOriginalNumbering, disableAutoBbtSvg]
   );
   const lastProcessedRef = useRef<string | null>(null);
 
@@ -432,7 +476,7 @@ export const MathView: React.FC<MathViewProps> = React.memo(({ content, value, t
 
   const blockClass = className
     ? (className.includes('math-view-container') ? className : `math-view-container ${className}`)
-    : 'math-view-container font-serif leading-relaxed text-slate-800 whitespace-pre-line';
+    : 'math-view-container font-serif leading-relaxed text-slate-800';
 
   return (
     <div

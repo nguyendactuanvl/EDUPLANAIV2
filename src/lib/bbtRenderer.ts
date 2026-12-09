@@ -8,6 +8,11 @@
  */
 
 import { evaluate } from 'mathjs';
+import {
+  resolveRealWorldFiguresInText,
+  evaluateMathExpression,
+  isEmptyCoordinateAxesSvg
+} from './realWorldMathVisuals';
 
 export interface BBTPoint {
   x: string;
@@ -1912,19 +1917,175 @@ export function validateExtremaCoordinates(
  * Tự động đồng bộ chính xác 100% tọa độ điểm cực trị (min/max), đường tiệm cận, điểm cắt
  * giữa thuộc tính toán học trong đề bài và khung vẽ vector SVG, khử nhiễu sai số điểm nổi.
  */
-export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlock?: string): MappedGraphProperties {
-  let clean = (expression || '').trim()
-    .replace(/\s+/g, '')
+/**
+ * Chuẩn hóa biểu thức toán học từ LaTeX (kể cả lồng ngoặc như \frac{x^{2}+2x-3}{x-2}, \dfrac, \sqrt, \ln, \sin...)
+ * sang biểu thức đại số sạch để phân tích cực trị, tiệm cận và tính giá trị bằng mathjs.
+ */
+function normalizeLatexMathExpression(expr: string): string {
+  let s = (expr || '').trim()
     .replace(/\$/g, '')
+    .replace(/\\(?:left|right|displaystyle|textstyle|limits)\b/g, '')
+    .replace(/\\,|\\;|\\!|\\quad|\\qquad/g, '')
+    .replace(/\s+/g, '')
     .replace(/^y\s*=\s*/i, '')
-    .replace(/^f\([a-z]\)\s*=\s*/i, '')
-    .replace(/^g\([a-z]\)\s*=\s*/i, '')
-    .replace(/\\frac\s*\{([^}]+)\}\s*\{([^}]+)\}/g, '($1)/($2)')
+    .replace(/^[fgh]\([a-z]\)\s*=\s*/i, '')
+    .replace(/\\(?:d|t)?frac\b/g, '\\frac')
     .replace(/\\cdot|\\times/g, '*')
     .replace(/[−–—]/g, '-')
     .replace(/²/g, '^2')
     .replace(/³/g, '^3')
     .replace(/⁴/g, '^4');
+
+  // Chuyển số mũ có dấu ngoặc nhọn trước khi xử lý \frac để không làm vỡ \frac{x^{2}+2x-3}{x-2}
+  for (let i = 0; i < 4; i++) {
+    const next = s
+      .replace(/([a-zA-Z0-9\)\]])\^\{([^{}]+)\}/g, '$1^($2)')
+      .replace(/([a-zA-Z])\{(\d+)\}/g, '$1^$2');
+    if (next === s) break;
+    s = next;
+  }
+
+  // Xử lý \sqrt[n]{...} và \sqrt{...} cân bằng ngoặc
+  for (let i = 0; i < 6; i++) {
+    const next = s
+      .replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '(($2)^(1/($1)))')
+      .replace(/\\sqrt\{([^{}]+)\}/g, 'sqrt($1)');
+    if (next === s) break;
+    s = next;
+  }
+
+  // Chuyển \frac{num}{den} cân bằng ngoặc nhọn (hỗ trợ ngoặc lồng)
+  let fracGuard = 0;
+  while (s.includes('\\frac') && fracGuard++ < 12) {
+    const idx = s.indexOf('\\frac');
+    let pos = idx + 5;
+    if (s[pos] !== '{') break;
+    let depth = 0;
+    let numEnd = -1;
+    for (let i = pos; i < s.length; i++) {
+      if (s[i] === '{') depth++;
+      else if (s[i] === '}') {
+        depth--;
+        if (depth === 0) {
+          numEnd = i;
+          break;
+        }
+      }
+    }
+    if (numEnd === -1) break;
+    const num = s.slice(pos + 1, numEnd);
+    const denStart = numEnd + 1;
+    if (s[denStart] !== '{') break;
+    depth = 0;
+    let denEnd = -1;
+    for (let i = denStart; i < s.length; i++) {
+      if (s[i] === '{') depth++;
+      else if (s[i] === '}') {
+        depth--;
+        if (depth === 0) {
+          denEnd = i;
+          break;
+        }
+      }
+    }
+    if (denEnd === -1) break;
+    const den = s.slice(denStart + 1, denEnd);
+    s = s.slice(0, idx) + `((${num})/(${den}))` + s.slice(denEnd + 1);
+  }
+
+  // Chuyển các hàm chuẩn LaTeX sang cú pháp mathjs
+  s = s
+    .replace(/\\ln\b/g, 'log')
+    .replace(/\\log_\{([^{}]+)\}\(([^)]+)\)/g, '(log($2)/log($1))')
+    .replace(/\\log_(\d+)\(([^)]+)\)/g, '(log($2)/log($1))')
+    .replace(/\\log\b/g, 'log10')
+    .replace(/\\sin\b/g, 'sin')
+    .replace(/\\cos\b/g, 'cos')
+    .replace(/\\tan\b/g, 'tan')
+    .replace(/\\cot\b/g, 'cot')
+    .replace(/\\pi\b/g, 'pi')
+    .replace(/\|([^|]+)\|/g, 'abs($1)')
+    .replace(/\{([^{}]+)\}/g, '($1)');
+
+  // Đơn giản hóa ngoặc đơn dư ở số mũ đơn giản: x^(2) -> x^2
+  s = s.replace(/\^\((\d+)\)/g, '^$1');
+  return s;
+}
+
+/**
+ * Kiểm tra chuỗi biểu thức có thực sự là công thức hàm số giải tích vẽ được theo biến x hay không.
+ * Loại bỏ các trường hợp gây đồ thị đường thẳng phẳng y = 0 như "f(x)", "0", "f'(x)", chữ tiếng Việt...
+ */
+function isPlottableAlgebraicExpression(expr: string): boolean {
+  if (!expr || typeof expr !== 'string') return false;
+  const trimmed = expr.trim().replace(/^\$+|\$+$/g, '').trim();
+  if (trimmed.length < 1 || trimmed.length > 140) return false;
+  if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(trimmed)) return false;
+  if (/(?:nào\s*dưới\s*đây|cho\s*trước|đồng\s*biến|nghịch\s*biến|liên\s*tục|xác\s*định|trục\s*hoành|hình\s*thang|diện\s*tích|nguyên\s*hàm|tích\s*phân)/i.test(trimmed)) {
+    return false;
+  }
+  const stripped = trimmed
+    .replace(/\s+/g, '')
+    .replace(/^y=/i, '')
+    .replace(/^[fgh]'?\([a-z]\)=/i, '');
+  if (!stripped) return false;
+  if (/^[+-]?\d*(?:\*?[a-z])?\.?[fgh]'?\(x\)$/i.test(stripped)) return false;
+  if (/^[fgh]'?\(x\)/i.test(stripped) && !/\d/.test(stripped)) return false;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(stripped)) return false;
+  if (/^[a-wyz]$/i.test(stripped)) return false;
+  if (!/[xX]/.test(stripped)) return false;
+  if (/[<>≤≥=]|\\int|\\sum|\\lim|\\in|\\forall|\\exists/.test(stripped)) return false;
+  return true;
+}
+
+/**
+ * Vẽ nhãn số / phân số chuẩn SGK bằng vector SVG thuần (<text> + <line> gạch phân số),
+ * TUYỆT ĐỐI không xuất chuỗi LaTeX thô như "-\frac{1}{3}" hay "\frac{3}{2}" vào thẻ <text>.
+ */
+function renderSvgGraphNumberLabel(val: number, x: number, y: number, color: string = '#dc2626'): string {
+  const halo = `paint-order="stroke" stroke="#ffffff" stroke-width="3.2" stroke-linejoin="round"`;
+  if (Math.abs(val - Math.round(val)) < 1e-4) {
+    return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" font-family="'Times New Roman', Times, serif" font-size="12" font-weight="bold" fill="${color}" ${halo}>${Math.round(val)}</text>`;
+  }
+
+  for (let d = 2; d <= 12; d++) {
+    const nRaw = val * d;
+    if (Math.abs(nRaw - Math.round(nRaw)) < 1e-3) {
+      let n = Math.round(nRaw);
+      const isNeg = n < 0;
+      n = Math.abs(n);
+      const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+      const g = gcd(n, d);
+      const num = n / g;
+      const den = d / g;
+      if (den === 1) {
+        return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" font-family="'Times New Roman', Times, serif" font-size="12" font-weight="bold" fill="${color}" ${halo}>${isNeg ? -num : num}</text>`;
+      }
+      const signOffset = isNeg ? 7.5 : 0;
+      const maxDigits = Math.max(String(num).length, String(den).length);
+      const barHalfW = maxDigits > 1 ? 8.5 : 5.5;
+      const fracCenterX = x + signOffset + barHalfW;
+      const parts: string[] = [];
+      if (isNeg) {
+        parts.push(
+          `<text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" font-family="'Times New Roman', Times, serif" font-size="12" font-weight="bold" fill="${color}" ${halo}>−</text>`
+        );
+      }
+      parts.push(
+        `<text x="${fracCenterX.toFixed(1)}" y="${(y - 2.5).toFixed(1)}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="10.5" font-weight="bold" fill="${color}" ${halo}>${num}</text>`,
+        `<line x1="${(fracCenterX - barHalfW).toFixed(1)}" y1="${(y + 0.2).toFixed(1)}" x2="${(fracCenterX + barHalfW).toFixed(1)}" y2="${(y + 0.2).toFixed(1)}" stroke="#ffffff" stroke-width="3" />`,
+        `<line x1="${(fracCenterX - barHalfW).toFixed(1)}" y1="${(y + 0.2).toFixed(1)}" x2="${(fracCenterX + barHalfW).toFixed(1)}" y2="${(y + 0.2).toFixed(1)}" stroke="${color}" stroke-width="1.15" />`,
+        `<text x="${fracCenterX.toFixed(1)}" y="${(y + 10.2).toFixed(1)}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="10.5" font-weight="bold" fill="${color}" ${halo}>${den}</text>`
+      );
+      return `<g class="svg-frac-label">${parts.join('')}</g>`;
+    }
+  }
+
+  return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" font-family="'Times New Roman', Times, serif" font-size="12" font-weight="bold" fill="${color}" ${halo}>${Number(val.toFixed(2))}</text>`;
+}
+
+export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlock?: string): MappedGraphProperties {
+  let clean = normalizeLatexMathExpression(expression);
 
   let xAsymptote: number | null = null;
   let yAsymptote: number | null = null;
@@ -1932,11 +2093,43 @@ export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlo
   const extrema: MappedGraphPoint[] = [];
   const intercepts: MappedGraphPoint[] = [];
 
-  // 1. Phân tích Tiệm cận (Asymptotes)
-  if (clean.includes('/')) {
-    const slashIndex = clean.indexOf('/');
-    const numPart = clean.substring(0, slashIndex).replace(/^\(+|\)+$/g, '');
-    const denPart = clean.substring(slashIndex + 1).replace(/^\(+|\)+$/g, '');
+  const analyzeRationalAsymptotes = (exprStr: string) => {
+    xAsymptote = null;
+    yAsymptote = null;
+    slantAsymptote = null;
+    if (!exprStr.includes('/')) return;
+    const stripOuterParens = (s: string) => {
+      let cur = s.trim();
+      while (cur.startsWith('(') && cur.endsWith(')')) {
+        let d = 0;
+        let balanced = true;
+        for (let i = 0; i < cur.length; i++) {
+          if (cur[i] === '(') d++;
+          else if (cur[i] === ')') d--;
+          if (d === 0 && i < cur.length - 1) {
+            balanced = false;
+            break;
+          }
+        }
+        if (balanced) cur = cur.slice(1, -1).trim();
+        else break;
+      }
+      return cur;
+    };
+    const unwrapped = stripOuterParens(exprStr);
+    let depth = 0;
+    let slashIndex = -1;
+    for (let i = 0; i < unwrapped.length; i++) {
+      if (unwrapped[i] === '(') depth++;
+      else if (unwrapped[i] === ')') depth = Math.max(0, depth - 1);
+      else if (unwrapped[i] === '/' && depth === 0) {
+        slashIndex = i;
+        break;
+      }
+    }
+    if (slashIndex === -1) slashIndex = unwrapped.indexOf('/');
+    const numPart = stripOuterParens(unwrapped.substring(0, slashIndex));
+    const denPart = stripOuterParens(unwrapped.substring(slashIndex + 1));
     const numCoeffs = parsePolynomialCoeffs(numPart);
     const denCoeffs = parsePolynomialCoeffs(denPart);
     if (denCoeffs[1] && denCoeffs[1] !== 0) {
@@ -1948,27 +2141,62 @@ export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlo
         const e = denCoeffs[0] || 0;
         const a = numCoeffs[2];
         const b = numCoeffs[1] || 0;
+        const c = numCoeffs[0] || 0;
         const m = snapCoordinateToGrid(a / d);
         const n = snapCoordinateToGrid((b * d - a * e) / (d * d));
         slantAsymptote = { m, n };
+        const qa = a * d;
+        const qb = 2 * a * e;
+        const qc = b * e - c * d;
+        const delta = qb * qb - 4 * qa * qc;
+        if (delta > 1e-6 && Math.abs(qa) > 1e-6) {
+          const r1 = (-qb - Math.sqrt(delta)) / (2 * qa);
+          const r2 = (-qb + Math.sqrt(delta)) / (2 * qa);
+          [r1, r2].forEach((rx) => {
+            const denom = d * rx + e;
+            if (Math.abs(denom) > 1e-4) {
+              const ry = (a * rx * rx + b * rx + c) / denom;
+              if (isFinite(ry) && Math.abs(rx) <= 12 && Math.abs(ry) <= 18) {
+                extrema.push({
+                  x: snapCoordinateToGrid(rx, 1e-2),
+                  y: snapCoordinateToGrid(ry, 1e-2),
+                  isExtremum: true
+                });
+              }
+            }
+          });
+        }
       }
     }
-  }
+  };
+
+  // 1. Phân tích Tiệm cận (Asymptotes)
+  analyzeRationalAsymptotes(clean);
 
   // 2. Trích xuất Cực trị từ BBT và công thức
   const bbtData = analyzeFunctionToBbt(clean);
   if (bbtData && Array.isArray(bbtData.points)) {
     bbtData.points.forEach(pt => {
       if (pt.yPrime === '0' && pt.x && pt.yVal) {
-        const numX = snapCoordinateToGrid(parseFloat(pt.x.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/, '$1/$2')));
-        const numY = snapCoordinateToGrid(parseFloat(pt.yVal.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/, '$1/$2')));
-        if (!isNaN(numX) && !isNaN(numY) && Math.abs(numX) <= 10 && Math.abs(numY) <= 12) {
-          extrema.push({
-            x: numX,
-            y: numY,
-            isExtremum: true,
-            label: pt.yPosition === 'top' ? 'Max' : 'Min'
-          });
+        const parseNum = (s: string) => {
+          const cleaned = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/, '$1/$2');
+          if (cleaned.includes('/')) {
+            const [a, b] = cleaned.split('/').map(Number);
+            return b ? a / b : NaN;
+          }
+          return parseFloat(cleaned);
+        };
+        const numX = snapCoordinateToGrid(parseNum(pt.x));
+        const numY = snapCoordinateToGrid(parseNum(pt.yVal));
+        if (!isNaN(numX) && !isNaN(numY) && Math.abs(numX) <= 10 && Math.abs(numY) <= 16) {
+          if (!extrema.some(e => Math.abs(e.x - numX) < 1e-2 && Math.abs(e.y - numY) < 1e-2)) {
+            extrema.push({
+              x: numX,
+              y: numY,
+              isExtremum: true,
+              label: pt.yPosition === 'top' ? 'Max' : 'Min'
+            });
+          }
         }
       }
     });
@@ -1980,7 +2208,7 @@ export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlo
     ptMatches.forEach(m => {
       const px = snapCoordinateToGrid(parseFloat(m[1].replace(/[−–—]/g, '-')));
       const py = snapCoordinateToGrid(parseFloat(m[2].replace(/[−–—]/g, '-')));
-      if (!isNaN(px) && !isNaN(py) && Math.abs(px) <= 10 && Math.abs(py) <= 12) {
+      if (!isNaN(px) && !isNaN(py) && Math.abs(px) <= 10 && Math.abs(py) <= 14) {
         if (!extrema.some(e => Math.abs(e.x - px) < 1e-3 && Math.abs(e.y - py) < 1e-3)) {
           extrema.push({ x: px, y: py, isExtremum: true });
         }
@@ -1988,25 +2216,31 @@ export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlo
     });
   }
 
-  // 3. Tự động giải hệ số hàm bậc ba khi đề bài cho hàm ẩn y = ax^3 + bx^2 + cx + d kèm điểm đi qua và cực trị
-  const hasSymbolicParams = /(?:[a-e]\*?x|[a-e]x\^|ax\^3|bx\^2|cx\+d)/i.test(clean);
-  if (hasSymbolicParams && extrema.length >= 2) {
+  // 3. Tự động giải hệ số hàm tham số tổng quát (ax^3+bx^2+cx+d, (ax+b)/(cx+d)...) — TUYỆT ĐỐI KHÔNG nhầm hằng số Euler e (e^x, ex, exp) là tham số!
+  const cleanedNoFns = clean
+    .replace(/\b(?:exp|sin|cos|tan|cot|log10|log|ln|sqrt|abs|pi)\b/gi, '')
+    .replace(/(?:^|[+\-*/(\d])e(?=\^|\*?x|$|[+\-*/)])/gi, '');
+  const hasSymbolicParams = /(?:^|[+\-*/(])[a-df-kmnp-wz]\*?x/i.test(cleanedNoFns);
+  if (hasSymbolicParams) {
     const isCubic = /x\^3|bậc\s*ba/i.test(clean + ' ' + (contextBlock || ''));
-    if (isCubic) {
+    if (isCubic && extrema.length >= 2) {
       const sortedPts = [...extrema].sort((p1, p2) => p1.x - p2.x);
       const p1 = sortedPts[0];
       const p2 = sortedPts[1];
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
       if (Math.abs(dx) > 1e-3) {
-        // Cho hàm số bậc ba y = ax^3 + bx^2 + cx + d đạt cực trị/điểm đặc biệt tại p1 và p2:
-        // dy = y2 - y1 = -0.5 * a * dx^3 => a = -2 * dy / (dx^3)
         const aVal = snapCoordinateToGrid(-2 * dy / Math.pow(dx, 3));
         const bVal = snapCoordinateToGrid(-1.5 * aVal * (p1.x + p2.x));
         const cVal = snapCoordinateToGrid(3 * aVal * p1.x * p2.x);
         const dVal = snapCoordinateToGrid(p1.y - (aVal * Math.pow(p1.x, 3) + bVal * Math.pow(p1.x, 2) + cVal * p1.x));
         clean = `${aVal}*x^3 + (${bVal})*x^2 + (${cVal})*x + (${dVal})`;
+      } else {
+        clean = '';
       }
+    } else {
+      // Không bịa công thức giả (x+1, x^3-3x...) khi hàm có tham số chưa xác định
+      clean = '';
     }
   }
 
@@ -2024,10 +2258,19 @@ export function mapMathPropertiesToSvgCoordinates(expression: string, contextBlo
  * Sinh đồ thị hàm số vector SVG chuẩn SGK Toán 10, 11, 12 GDPT 2018
  * Hiển thị đầy đủ hệ trục Oxy, điểm cực trị, tiệm cận nét đứt và đường cong sắc nét
  */
-export function generateFunctionGraphSvg(expression: string, contextBlock?: string): string | null {
+export function generateFunctionGraphSvg(
+  expression: string,
+  contextBlock?: string,
+  secondaryExpressions?: string[]
+): string | null {
   try {
     const mapped = mapMathPropertiesToSvgCoordinates(expression, contextBlock);
     let currentExpr = mapped.formula;
+    if (!currentExpr) return null;
+
+    const extraExprs: Array<{ raw: string; clean: string }> = (secondaryExpressions || [])
+      .map((raw) => ({ raw: raw.trim(), clean: normalizeLatexMathExpression(raw) }))
+      .filter((item) => Boolean(item.clean));
 
     const width = 420;
     const height = 300;
@@ -2039,104 +2282,101 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
     if (mapped.extrema && mapped.extrema.length > 0) {
       mapped.extrema.forEach(pt => {
         if (isFinite(pt.y)) {
-          if (pt.y > maxYNeeded) maxYNeeded = pt.y;
-          if (pt.y < minYNeeded) minYNeeded = pt.y;
+          if (pt.y + 1.5 > maxYNeeded) maxYNeeded = pt.y + 1.5;
+          if (pt.y - 1.5 < minYNeeded) minYNeeded = pt.y - 1.5;
         }
       });
     }
     if (mapped.yAsymptote !== null && isFinite(mapped.yAsymptote)) {
-      if (mapped.yAsymptote > maxYNeeded) maxYNeeded = mapped.yAsymptote;
-      if (mapped.yAsymptote < minYNeeded) minYNeeded = mapped.yAsymptote;
+      if (mapped.yAsymptote + 2 > maxYNeeded) maxYNeeded = mapped.yAsymptote + 2;
+      if (mapped.yAsymptote - 2 < minYNeeded) minYNeeded = mapped.yAsymptote - 2;
     }
     if (mapped.slantAsymptote !== null && mapped.xAsymptote !== null) {
       const yCenter = mapped.slantAsymptote.m * mapped.xAsymptote + mapped.slantAsymptote.n;
       if (isFinite(yCenter)) {
-        if (yCenter > maxYNeeded) maxYNeeded = yCenter;
-        if (yCenter < minYNeeded) minYNeeded = yCenter;
+        if (yCenter + 5.5 > maxYNeeded) maxYNeeded = yCenter + 5.5;
+        if (yCenter - 5.5 < minYNeeded) minYNeeded = yCenter - 5.5;
       }
     }
 
-    const ySpan = Math.max(10, maxYNeeded - minYNeeded + 2);
-    // Nếu ySpan lớn (như hàm phân thức tiệm cận xiên có cực trị y=7, y=-1 -> span = 10..12), điều chỉnh scale vừa vặn
+    const ySpan = Math.max(10, maxYNeeded - minYNeeded + 1.5);
     let scale = 26;
     if (ySpan > 10) {
-      scale = Math.max(18, Math.min(24, Math.floor((height - 50) / ySpan)));
+      scale = Math.max(13, Math.min(24, Math.floor((height - 36) / ySpan)));
     }
-    // Căn chỉnh trục Ox (originY) sao cho vùng trọng tâm đồ thị nằm chính giữa khung nhìn
     const midY = (maxYNeeded + minYNeeded) / 2;
     let originY = 150;
     if (Math.abs(midY) > 0.5) {
-      originY = Math.max(110, Math.min(190, Math.round(150 + midY * scale * 0.35)));
+      originY = Math.max(75, Math.min(235, Math.round(150 + midY * scale * 0.65)));
     }
 
     const toSvgX = (x: number) => snapCoordinateToGrid(originX + x * scale, 1e-2);
     const toSvgY = (y: number) => snapCoordinateToGrid(originY - y * scale, 1e-2);
 
     const sanitizeExprForMathJs = (expr: string): string => {
-      let clean = (expr || '').trim()
-        .replace(/\s+/g, '')
-        .replace(/\$/g, '')
-        .replace(/^y\s*=\s*/i, '')
-        .replace(/^f\([a-z]\)\s*=\s*/i, '')
-        .replace(/^g\([a-z]\)\s*=\s*/i, '')
-        .replace(/\\frac\s*\{([^}]+)\}\s*\{([^}]+)\}/g, '(($1)/($2))')
-        .replace(/\\cdot|\\times/g, '*')
-        .replace(/[−–—]/g, '-')
-        .replace(/²/g, '^2')
-        .replace(/³/g, '^3')
-        .replace(/⁴/g, '^4')
-        .replace(/x\^\{([^}]+)\}/g, 'x^$1')
-        .replace(/x\{([^}]+)\}/g, 'x^$1')
-        .replace(/(\d)([a-zA-Z])/g, '$1*$2')
-        .replace(/([a-wA-WzZ])([xX])/g, '$1*$2')
-        .replace(/([xX])([a-wA-WzZ])/g, '$1*$2')
+      let clean = normalizeLatexMathExpression(expr);
+      const fnNames = ['log10', 'sqrt', 'sin', 'cos', 'tan', 'cot', 'log', 'exp', 'abs', 'pi'];
+      fnNames.forEach((fn, idx) => {
+        clean = clean.replace(new RegExp(`\\b${fn}\\b`, 'g'), String.fromCharCode(0xe200 + idx));
+      });
+      clean = clean
+        .replace(/(\d)([a-zA-Z\uE200-\uE20F])/g, '$1*$2')
+        .replace(/([a-wA-WyYzZ])([xX])/g, '$1*$2')
+        .replace(/([xX])([a-wA-WyYzZ\uE200-\uE20F])/g, '$1*$2')
         .replace(/\)\s*\(/g, ')*(')
         .replace(/(\d)\s*\(/g, '$1*(')
-        .replace(/\)\s*([a-zA-Z])/g, ')*$1');
+        .replace(/\)\s*([a-zA-Z\uE200-\uE20F])/g, ')*$1');
+      fnNames.forEach((fn, idx) => {
+        clean = clean.replace(new RegExp(String.fromCharCode(0xe200 + idx), 'g'), fn);
+      });
       return clean;
     };
 
     const evalY = (xVal: number, exprStr: string): number | null => {
       try {
+        // 1. High-precision recursive-descent parser first (handles -x^2 = -(x^2), \frac, \sqrt, \sin, \ln, e^x, ex, |x|, etc.)
+        const directVal = evaluateMathExpression(exprStr, xVal);
+        if (typeof directVal === 'number' && !isNaN(directVal) && isFinite(directVal)) {
+          return directVal;
+        }
+
         const cleanExpr = sanitizeExprForMathJs(exprStr);
-        if (cleanExpr) {
-          try {
-            const scope = { x: xVal, X: xVal, m: 1, a: 1, b: 0, c: 0, d: 0, e: 0 };
-            const val = evaluate(cleanExpr, scope);
-            if (typeof val === 'number' && !isNaN(val) && isFinite(val)) {
-              return val;
-            }
-          } catch (e) {}
-        }
+        if (!cleanExpr) return null;
+        try {
+          const scope = { x: xVal, X: xVal, e: Math.E, pi: Math.PI };
+          const val = evaluate(cleanExpr, scope);
+          if (typeof val === 'number' && !isNaN(val) && isFinite(val)) {
+            return val;
+          }
+        } catch (e) {}
 
-        if (exprStr.includes('/')) {
-          const parts = exprStr.split('/');
+        if (cleanExpr.includes('/')) {
+          const parts = cleanExpr.split('/');
           if (parts.length === 2) {
-            const numCoeffs = parsePolynomialCoeffs(parts[0].replace(/^\(|\)$/g, ''));
-            const denCoeffs = parsePolynomialCoeffs(parts[1].replace(/^\(|\)$/g, ''));
-            const num = (numCoeffs[2] || 0) * xVal * xVal + (numCoeffs[1] || 0) * xVal + (numCoeffs[0] || 0);
-            const den = (denCoeffs[1] || 0) * xVal + (denCoeffs[0] || 0);
-            if (Math.abs(den) < 1e-4) return null;
-            return num / den;
+            const numCoeffs = parsePolynomialCoeffs(parts[0].replace(/^\(+|\)+$/g, ''));
+            const denCoeffs = parsePolynomialCoeffs(parts[1].replace(/^\(+|\)+$/g, ''));
+            const hasNum = Object.keys(numCoeffs).length > 0;
+            const hasDen = Object.keys(denCoeffs).length > 0;
+            if (hasNum && hasDen) {
+              const num = (numCoeffs[2] || 0) * xVal * xVal + (numCoeffs[1] || 0) * xVal + (numCoeffs[0] || 0);
+              const den = (denCoeffs[1] || 0) * xVal + (denCoeffs[0] || 0);
+              if (Math.abs(den) < 1e-4) return null;
+              return num / den;
+            }
           }
         }
 
-        const coeffs = parsePolynomialCoeffs(exprStr);
-        let res = 0;
-        let hasCoeff = false;
-        for (let p = 0; p <= 4; p++) {
-          if (coeffs[p] !== undefined) {
-            res += coeffs[p] * Math.pow(xVal, p);
-            hasCoeff = true;
+        if (isPlottableAlgebraicExpression(exprStr)) {
+          const coeffs = parsePolynomialCoeffs(cleanExpr);
+          let res = 0;
+          let hasNonZeroVarCoeff = false;
+          for (let p = 0; p <= 4; p++) {
+            if (coeffs[p] !== undefined) {
+              res += coeffs[p] * Math.pow(xVal, p);
+              if (p >= 1 && Math.abs(coeffs[p]) > 1e-9) hasNonZeroVarCoeff = true;
+            }
           }
-        }
-        if (hasCoeff) return res;
-
-        if (exprStr.includes('sin')) return Math.sin(xVal);
-        if (exprStr.includes('cos')) return Math.cos(xVal);
-        if (exprStr.includes('tan')) {
-          const t = Math.tan(xVal);
-          return Math.abs(t) > 8 ? null : t;
+          if (hasNonZeroVarCoeff) return res;
         }
 
         return null;
@@ -2150,10 +2390,13 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
     const step = 0.04;
     let pathD = '';
     let validPointsCount = 0;
+    let minPlottedY = Infinity;
+    let maxPlottedY = -Infinity;
 
     let xAsym: number | null = mapped.xAsymptote;
     let yAsym: number | null = mapped.yAsymptote;
     let slantAsym: { m: number; n: number } | null = mapped.slantAsymptote;
+    let activeExtrema: MappedGraphPoint[] = [...(mapped.extrema || [])];
 
     let inSubpath = false;
     for (let xVal = minX; xVal <= maxX; xVal += step) {
@@ -2170,11 +2413,13 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
       const sx = toSvgX(xVal);
       const sy = toSvgY(yVal);
 
-      // Cho phép đường cong vẽ trọn vẹn cả 2 nhánh (không bị giới hạn y=6.5 giả định)
       if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) {
         inSubpath = false;
         continue;
       }
+
+      if (yVal < minPlottedY) minPlottedY = yVal;
+      if (yVal > maxPlottedY) maxPlottedY = yVal;
 
       if (!inSubpath) {
         pathD += ` M ${sx.toFixed(1)} ${sy.toFixed(1)}`;
@@ -2185,67 +2430,72 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
       validPointsCount++;
     }
 
-    // GUARANTEE: If validPointsCount < 8 (e.g. unparseable expression),
-    // FALL BACK TO A REPRESENTATIVE STANDARD SGK CURVE SO NO GRAPH AXIS IS EVER EMPTY!
-    if (validPointsCount < 8) {
-      const combinedText = ((expression || '') + ' ' + (contextBlock || '')).toLowerCase();
+    const isExplicitConstantExpr = /^\s*[+-]?\d+(?:\.\d+)?\s*$/.test(currentExpr);
+    const isDegenerateFlatCurve =
+      !isExplicitConstantExpr &&
+      (validPointsCount < 6 || !isFinite(minPlottedY) || !isFinite(maxPlottedY));
 
-      if (combinedText.includes('phân thức') || combinedText.includes('tiệm cận') || combinedText.includes('bậc nhất trên bậc nhất') || combinedText.includes('/')) {
-        currentExpr = '(x+1)/(x-1)';
-        xAsym = 1;
-        yAsym = 1;
-        slantAsym = null;
-      } else if (combinedText.includes('trùng phương') || combinedText.includes('bậc 4') || combinedText.includes('bậc bốn') || combinedText.includes('x^4') || combinedText.includes('x⁴')) {
-        currentExpr = 'x^4-2*x^2';
-        xAsym = null;
-        yAsym = null;
-        slantAsym = null;
-      } else if (combinedText.includes('parabol') || combinedText.includes('bậc 2') || combinedText.includes('bậc hai') || combinedText.includes('x^2') || combinedText.includes('x²')) {
-        currentExpr = 'x^2-2*x-1';
-        xAsym = null;
-        yAsym = null;
-        slantAsym = null;
-      } else if (combinedText.includes('-x^3') || combinedText.includes('âm')) {
-        currentExpr = '-x^3+3*x';
-        xAsym = null;
-        yAsym = null;
-        slantAsym = null;
-      } else {
-        // Standard textbook cubic curve y = x^3 - 3x
-        currentExpr = 'x^3-3*x';
-        xAsym = null;
-        yAsym = null;
-        slantAsym = null;
-      }
-
-      pathD = '';
-      inSubpath = false;
-      for (let xVal = minX; xVal <= maxX; xVal += step) {
-        if (xAsym !== null && Math.abs(xVal - xAsym) < 0.12) {
-          inSubpath = false;
-          continue;
-        }
+    // If initial viewport missed the ACTUAL function curve (e.g. y = x^2 + 12), auto-fit viewport to the REAL curve!
+    // NEVER substitute an unrelated dummy curve (like x^3 - 3x) that contradicts the question!
+    if (isDegenerateFlatCurve) {
+      const sampleYs: number[] = [];
+      for (let xVal = -5; xVal <= 5; xVal += 0.1) {
+        if (xAsym !== null && Math.abs(xVal - xAsym) < 0.15) continue;
         const yVal = evalY(xVal, currentExpr);
-        if (yVal === null || isNaN(yVal) || !isFinite(yVal)) {
-          inSubpath = false;
-          continue;
-        }
-
-        const sx = toSvgX(xVal);
-        const sy = toSvgY(yVal);
-
-        if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) {
-          inSubpath = false;
-          continue;
-        }
-
-        if (!inSubpath) {
-          pathD += ` M ${sx.toFixed(1)} ${sy.toFixed(1)}`;
-          inSubpath = true;
-        } else {
-          pathD += ` L ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+        if (yVal !== null && isFinite(yVal) && Math.abs(yVal) < 500) {
+          sampleYs.push(yVal);
         }
       }
+      if (sampleYs.length >= 6) {
+        sampleYs.sort((a, b) => a - b);
+        const lo = sampleYs[Math.floor(sampleYs.length * 0.1)];
+        const hi = sampleYs[Math.ceil(sampleYs.length * 0.9) - 1];
+        const span = Math.max(4, hi - lo);
+        const newScale = Math.max(4, Math.min(26, (height - 56) / (span * 1.25)));
+        const newMidY = (lo + hi) / 2;
+        scale = newScale;
+        originY = Math.max(48, Math.min(height - 48, Math.round(height / 2 + newMidY * scale)));
+
+        pathD = '';
+        validPointsCount = 0;
+        minPlottedY = Infinity;
+        maxPlottedY = -Infinity;
+        inSubpath = false;
+        const adjMinX = -Math.floor((originX - 15) / scale) - 0.5;
+        const adjMaxX = Math.floor((width - originX - 15) / scale) + 0.5;
+        const adjStep = Math.max(0.02, (adjMaxX - adjMinX) / 220);
+        for (let xVal = adjMinX; xVal <= adjMaxX; xVal += adjStep) {
+          if (xAsym !== null && Math.abs(xVal - xAsym) < 0.12) {
+            inSubpath = false;
+            continue;
+          }
+          const yVal = evalY(xVal, currentExpr);
+          if (yVal === null || !isFinite(yVal)) {
+            inSubpath = false;
+            continue;
+          }
+          const sx = snapCoordinateToGrid(originX + xVal * scale, 1e-2);
+          const sy = snapCoordinateToGrid(originY - yVal * scale, 1e-2);
+          if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) {
+            inSubpath = false;
+            continue;
+          }
+          if (yVal < minPlottedY) minPlottedY = yVal;
+          if (yVal > maxPlottedY) maxPlottedY = yVal;
+          if (!inSubpath) {
+            pathD += ` M ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+            inSubpath = true;
+          } else {
+            pathD += ` L ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+          }
+          validPointsCount++;
+        }
+      }
+    }
+
+    // ZERO EMPTY AXES GUARANTEE: Never return axes without an actual plotted function curve!
+    if (!pathD.trim() || validPointsCount < 4) {
+      return null;
     }
 
     const svgParts: string[] = [];
@@ -2264,18 +2514,20 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
     svgParts.push(`<rect width="${width}" height="${height}" fill="#ffffff" />`);
     svgParts.push(`<rect width="${width}" height="${height}" fill="url(#graph-grid)" />`);
 
-    // Asymptotes (Đường tiệm cận nét đứt, TUYỆT ĐỐI không ghi phương trình rườm rà, vạch tọa độ chính xác)
+    // Asymptotes
     if (xAsym !== null && isFinite(xAsym)) {
       const sx = toSvgX(xAsym);
-      svgParts.push(`<line x1="${sx.toFixed(1)}" y1="8" x2="${sx.toFixed(1)}" y2="${height - 8}" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5,4" />`);
-      // Vạch tọa độ trên trục Ox
-      svgParts.push(`<line x1="${sx.toFixed(1)}" y1="${originY - 4}" x2="${sx.toFixed(1)}" y2="${originY + 4}" stroke="#dc2626" stroke-width="1.5" />`);
+      if (sx > 10 && sx < width - 10) {
+        svgParts.push(`<line x1="${sx.toFixed(1)}" y1="8" x2="${sx.toFixed(1)}" y2="${height - 8}" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5,4" />`);
+        svgParts.push(`<line x1="${sx.toFixed(1)}" y1="${originY - 4}" x2="${sx.toFixed(1)}" y2="${originY + 4}" stroke="#dc2626" stroke-width="1.5" />`);
+      }
     }
     if (yAsym !== null && isFinite(yAsym)) {
       const sy = toSvgY(yAsym);
-      svgParts.push(`<line x1="8" y1="${sy.toFixed(1)}" x2="${width - 8}" y2="${sy.toFixed(1)}" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5,4" />`);
-      // Vạch tọa độ trên trục Oy
-      svgParts.push(`<line x1="${originX - 4}" y1="${sy.toFixed(1)}" x2="${originX + 4}" y2="${sy.toFixed(1)}" stroke="#dc2626" stroke-width="1.5" />`);
+      if (sy > 10 && sy < height - 10) {
+        svgParts.push(`<line x1="8" y1="${sy.toFixed(1)}" x2="${width - 8}" y2="${sy.toFixed(1)}" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5,4" />`);
+        svgParts.push(`<line x1="${originX - 4}" y1="${sy.toFixed(1)}" x2="${originX + 4}" y2="${sy.toFixed(1)}" stroke="#dc2626" stroke-width="1.5" />`);
+      }
     }
     if (slantAsym !== null && isFinite(slantAsym.m) && isFinite(slantAsym.n)) {
       const sx1 = toSvgX(minX);
@@ -2311,13 +2563,14 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
     // Tick marks on axes
     const minTickX = Math.ceil((15 - originX) / scale);
     const maxTickX = Math.floor((width - 15 - originX) / scale);
+    const tickLabelStep = scale < 17 ? 2 : 1;
     for (let u = minTickX; u <= maxTickX; u++) {
       if (u === 0) continue;
       const tx = toSvgX(u);
       if (tx > 15 && tx < width - 15) {
         svgParts.push(`<line x1="${tx}" y1="${originY - 3}" x2="${tx}" y2="${originY + 3}" stroke="#1e293b" stroke-width="1" />`);
-        if (Math.abs(u) <= 4) {
-          svgParts.push(`<text x="${tx}" y="${originY + 16}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="12" fill="#475569">${u}</text>`);
+        if (Math.abs(u) <= 4 && (u % tickLabelStep === 0 || Math.abs(u) === 1)) {
+          svgParts.push(`<text x="${tx}" y="${originY + 16}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="11.5" fill="#475569">${u}</text>`);
         }
       }
     }
@@ -2329,15 +2582,157 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
       const ty = toSvgY(u);
       if (ty > 15 && ty < height - 15) {
         svgParts.push(`<line x1="${originX - 3}" y1="${ty}" x2="${originX + 3}" y2="${ty}" stroke="#1e293b" stroke-width="1" />`);
-        if (Math.abs(u) <= 4 || (mapped.extrema && mapped.extrema.some(e => Math.abs(e.y - u) < 0.1))) {
-          svgParts.push(`<text x="${originX - 8}" y="${ty + 4}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="12" fill="#475569">${u}</text>`);
+        if ((Math.abs(u) <= 4 && u % tickLabelStep === 0) || (activeExtrema && activeExtrema.some(e => Math.abs(e.y - u) < 0.1))) {
+          svgParts.push(`<text x="${originX - 8}" y="${ty + 4}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="11.5" fill="#475569">${u}</text>`);
         }
       }
     }
 
-    // Vibrant royal blue curve
+    // Shade bounded planar region & draw secondary curves (e.g. y = x^2 - 2x và y = x, or y = e^x with x = 0, x = 1)
+    const isBoundedAreaContext =
+      extraExprs.length > 0 ||
+      /(?:diện\s*tích\s*hình\s*phẳng|hình\s*phẳng\s*giới\s*hạn|thể\s*tích\s*khối\s*tròn\s*xoay)/i.test(contextBlock || '');
+
+    const verticalBounds: number[] = [];
+    if (isBoundedAreaContext && contextBlock) {
+      for (const xm of contextBlock.matchAll(/\bx\s*=\s*([-–—]?\d+(?:[.,]\d+)?)/gi)) {
+        const v = parseFloat(xm[1].replace(/[−–—]/g, '-').replace(',', '.'));
+        if (Number.isFinite(v) && !verticalBounds.some((b) => Math.abs(b - v) < 1e-6)) {
+          verticalBounds.push(v);
+        }
+      }
+      verticalBounds.sort((a, b) => a - b);
+    }
+
+    let shadeRange: [number, number] | null = null;
+    const intersections: Array<{ x: number; y: number }> = [];
+    if (extraExprs.length > 0) {
+      const expr2 = extraExprs[0].clean;
+      let prevX = minX;
+      let prevDiff: number | null = null;
+      for (let xv = minX; xv <= maxX; xv += 0.05) {
+        const y1 = evalY(xv, currentExpr);
+        const y2 = evalY(xv, expr2);
+        if (y1 === null || y2 === null || !isFinite(y1) || !isFinite(y2)) {
+          prevDiff = null;
+          continue;
+        }
+        const diff = y1 - y2;
+        if (Math.abs(diff) < 1e-4) {
+          if (!intersections.some((pt) => Math.abs(pt.x - xv) < 0.12)) {
+            intersections.push({ x: snapCoordinateToGrid(xv, 1e-2), y: snapCoordinateToGrid(y1, 1e-2) });
+          }
+        } else if (prevDiff !== null && prevDiff * diff < 0) {
+          const t = Math.abs(prevDiff) / (Math.abs(prevDiff) + Math.abs(diff));
+          const rx = prevX + t * (xv - prevX);
+          const ry = evalY(rx, currentExpr);
+          if (ry !== null && isFinite(ry) && !intersections.some((pt) => Math.abs(pt.x - rx) < 0.12)) {
+            intersections.push({ x: snapCoordinateToGrid(rx, 1e-2), y: snapCoordinateToGrid(ry, 1e-2) });
+          }
+        }
+        prevX = xv;
+        prevDiff = diff;
+      }
+      if (verticalBounds.length >= 2) {
+        shadeRange = [verticalBounds[0], verticalBounds[verticalBounds.length - 1]];
+      } else if (intersections.length >= 2) {
+        shadeRange = [intersections[0].x, intersections[intersections.length - 1].x];
+      }
+    } else if (isBoundedAreaContext && verticalBounds.length >= 2) {
+      shadeRange = [verticalBounds[0], verticalBounds[verticalBounds.length - 1]];
+    }
+
+    if (shadeRange && shadeRange[1] > shadeRange[0]) {
+      const [sA, sB] = shadeRange;
+      const shadeN = 80;
+      const topPts: string[] = [];
+      const botPts: string[] = [];
+      for (let i = 0; i <= shadeN; i++) {
+        const xv = sA + ((sB - sA) * i) / shadeN;
+        const y1 = evalY(xv, currentExpr);
+        if (y1 === null || !isFinite(y1)) continue;
+        const sx = toSvgX(xv);
+        const sy1 = Math.max(8, Math.min(height - 8, toSvgY(y1)));
+        topPts.push(`${topPts.length === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy1.toFixed(1)}`);
+        const y2 = extraExprs.length > 0 ? evalY(xv, extraExprs[0].clean) : 0;
+        if (y2 !== null && isFinite(y2)) {
+          const sy2 = Math.max(8, Math.min(height - 8, toSvgY(y2)));
+          botPts.unshift(`L ${sx.toFixed(1)} ${sy2.toFixed(1)}`);
+        }
+      }
+      if (topPts.length >= 2 && botPts.length >= 2) {
+        svgParts.push(`<path d="${topPts.join(' ')} ${botPts.join(' ')} Z" fill="#3b82f6" fill-opacity="0.18" stroke="none" />`);
+      }
+    }
+
+    // Vertical boundary lines x = a, x = b for planar area problems
+    for (const bx of verticalBounds) {
+      if (Math.abs(bx) < 1e-6) continue; // x = 0 is Oy axis itself
+      const sx = toSvgX(bx);
+      if (sx > 12 && sx < width - 12) {
+        svgParts.push(`<line x1="${sx.toFixed(1)}" y1="12" x2="${sx.toFixed(1)}" y2="${height - 12}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,4" />`);
+      }
+    }
+
+    // Vibrant royal blue primary curve
     if (pathD.trim()) {
       svgParts.push(`<path d="${pathD.trim()}" stroke="#2563eb" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />`);
+    }
+
+    // Secondary curves (e.g. y = x alongside y = x^2 - 2x)
+    const secondaryColors = ['#059669', '#dc2626', '#7c3aed'];
+    extraExprs.forEach((sec, idx) => {
+      let secPath = '';
+      let secIn = false;
+      for (let xVal = minX; xVal <= maxX; xVal += step) {
+        const yVal = evalY(xVal, sec.clean);
+        if (yVal === null || !isFinite(yVal)) {
+          secIn = false;
+          continue;
+        }
+        const sx = toSvgX(xVal);
+        const sy = toSvgY(yVal);
+        if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) {
+          secIn = false;
+          continue;
+        }
+        secPath += secIn ? ` L ${sx.toFixed(1)} ${sy.toFixed(1)}` : ` M ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+        secIn = true;
+      }
+      if (secPath.trim()) {
+        svgParts.push(`<path d="${secPath.trim()}" stroke="${secondaryColors[idx % secondaryColors.length]}" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />`);
+      }
+    });
+
+    // Highlight intersections between 2 curves
+    intersections.forEach((pt) => {
+      const px = toSvgX(pt.x);
+      const py = toSvgY(pt.y);
+      if (px > 12 && px < width - 12 && py > 12 && py < height - 12) {
+        svgParts.push(`<line x1="${px}" y1="${originY}" x2="${px}" y2="${py}" stroke="#94a3b8" stroke-dasharray="3,3" stroke-width="1" />`);
+        svgParts.push(`<line x1="${originX}" y1="${py}" x2="${px}" y2="${py}" stroke="#94a3b8" stroke-dasharray="3,3" stroke-width="1" />`);
+        svgParts.push(`<circle cx="${px}" cy="${py}" r="3.6" fill="#dc2626" stroke="#ffffff" stroke-width="1.2" />`);
+      }
+    });
+
+    // Clean legend badges when plotting multiple curves
+    if (extraExprs.length > 0) {
+      const formatBadgeExpr = (rawExpr: string) =>
+        `y = ${rawExpr
+          .replace(/^\$+|\$+$/g, '')
+          .replace(/^y\s*=\s*/i, '')
+          .replace(/\^2/g, '²')
+          .replace(/\^3/g, '³')
+          .replace(/\*/g, '')
+          .trim()}`;
+      const b1 = formatBadgeExpr(expression);
+      const b2 = formatBadgeExpr(extraExprs[0].raw);
+      svgParts.push(`<rect x="10" y="10" width="${Math.min(145, b1.length * 6.8 + 24)}" height="20" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />`);
+      svgParts.push(`<line x1="16" y1="20" x2="26" y2="20" stroke="#2563eb" stroke-width="2.2" />`);
+      svgParts.push(`<text x="30" y="24" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="700" fill="#1e40af">${b1.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
+      svgParts.push(`<rect x="10" y="34" width="${Math.min(145, b2.length * 6.8 + 24)}" height="20" rx="4" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1" />`);
+      svgParts.push(`<line x1="16" y1="44" x2="26" y2="44" stroke="#059669" stroke-width="2.2" />`);
+      svgParts.push(`<text x="30" y="48" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="700" fill="#047857">${b2.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
     }
 
     // Key extreme points validated against mathematical function evalY
@@ -2347,7 +2742,7 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
       minY: minTickY - 0.5,
       maxY: maxTickY + 0.5
     };
-    const validationResult = validateExtremaCoordinates(mapped.extrema, (x) => evalY(x, currentExpr), dynamicBounds);
+    const validationResult = validateExtremaCoordinates(activeExtrema, (x) => evalY(x, currentExpr), dynamicBounds);
     validationResult.validExtrema.forEach(pt => {
       const px = toSvgX(pt.x);
       const py = toSvgY(pt.y);
@@ -2358,23 +2753,25 @@ export function generateFunctionGraphSvg(expression: string, contextBlock?: stri
       }
     });
 
-    // Highlight explicit y-intercept (0, d) e.g. (0,1) with dashed lines and axis tick mark
+    // Highlight explicit y-intercept (0, d) with crisp stacked SVG fraction label (never raw LaTeX)
     const yAt0 = evalY(0, currentExpr);
     if (yAt0 !== null && isFinite(yAt0) && Math.abs(yAt0) > 0.01) {
       const px = toSvgX(0);
       const py = toSvgY(yAt0);
-      if (py > 12 && py < height - 12) {
+      if (py > 16 && py < height - 16) {
         svgParts.push(`<line x1="${originX - 4}" y1="${py}" x2="${originX + 4}" y2="${py}" stroke="#dc2626" stroke-width="1.5" />`);
-        svgParts.push(`<text x="${originX + 6}" y="${py + 4}" font-family="'Times New Roman', Times, serif" font-size="12" font-weight="bold" fill="#dc2626">${formatNumDisplay(yAt0)}</text>`);
+        svgParts.push(renderSvgGraphNumberLabel(yAt0, originX + 8, py, '#dc2626'));
         svgParts.push(`<circle cx="${px}" cy="${py}" r="3" fill="#dc2626" />`);
       }
     }
 
-    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" class="max-w-full h-auto mx-auto my-3 drop-shadow-sm bg-white rounded-lg border border-slate-200">
+    const finalSvg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" class="max-w-full h-auto mx-auto my-3 drop-shadow-sm bg-white rounded-lg border border-slate-200">
       ${svgParts.join('\n      ')}
     </svg>`;
+    if (isEmptyCoordinateAxesSvg(finalSvg)) return null;
+    return finalSvg;
   } catch (e) {
-    return generateFunctionGraphSvg('x^3 - 3*x');
+    return null;
   }
 }
 
@@ -2417,7 +2814,7 @@ export function aiFixQuestionVisuals(content: string, solution?: string, options
   let updatedC = content;
   let updatedS = solution || '';
 
-  if (formulaMatch && formulaMatch[1].trim().length > 1) {
+  if (formulaMatch && isPlottableAlgebraicExpression(formulaMatch[1])) {
     const formula = formulaMatch[1].trim();
     const bbtData = analyzeFunctionToBbt(formula);
     const graphSvg = generateFunctionGraphSvg(formula, content);
@@ -2656,7 +3053,49 @@ export function syntheticBbtFromQuestion(block: string, options?: string[]): BBT
   };
 }
 
-export function generateSyntheticGraphSvg(block: string, options?: string[]): string | null {
+/**
+ * Resolves the exact correct option text when a question has multiple-choice options,
+ * preventing blind plotting of Option A when the true answer is B, C, or D.
+ */
+function resolveCorrectOptionText(
+  options?: string[],
+  correctOptionIndex?: number | string,
+  solution?: string
+): string | null {
+  if (!Array.isArray(options) || options.length === 0) return null;
+
+  let idx = -1;
+  if (typeof correctOptionIndex === 'number' && Number.isInteger(correctOptionIndex)) {
+    idx = correctOptionIndex;
+  } else if (typeof correctOptionIndex === 'string') {
+    const trimmed = correctOptionIndex.trim().toUpperCase();
+    const letterMatch = trimmed.match(/^(?:ĐÁP\s*ÁN\s*[:\.]?\s*|CHỌN\s+)?([A-D])\b/);
+    if (letterMatch) {
+      idx = letterMatch[1].charCodeAt(0) - 65;
+    } else if (/^[0-3]$/.test(trimmed)) {
+      idx = Number(trimmed);
+    }
+  }
+
+  if (idx < 0 && solution) {
+    const solLetterMatch = solution.match(/(?:Chọn(?:\s+đáp\s+án)?|Đáp\s+án(?:\s+đúng)?(?:\s+là)?)\s*[:\.]?\s*\*{0,2}([A-D])\*{0,2}\b/i);
+    if (solLetterMatch) {
+      idx = solLetterMatch[1].toUpperCase().charCodeAt(0) - 65;
+    }
+  }
+
+  if (idx >= 0 && idx < options.length) {
+    return options[idx] || null;
+  }
+  return null;
+}
+
+export function generateSyntheticGraphSvg(
+  block: string,
+  options?: string[],
+  correctOptionIndex?: number | string,
+  solution?: string
+): string | null {
   if (!block) return null;
 
   // Strip page separators before inspection so '/' in 'Hết Trang X / Sang Trang Y' never triggers rational graph fallback
@@ -2668,29 +3107,21 @@ export function generateSyntheticGraphSvg(block: string, options?: string[]): st
     return null;
   }
 
-  // 1. Kiểm tra nếu có công thức trong các phương án Lựa chọn (từ options truyền vào hoặc trong thân block)
-  if (Array.isArray(options) && options.length > 0) {
-    for (const opt of options) {
-      const rawOpt = opt.replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^\$|\$$/g, '').trim();
-      const optMatch = rawOpt.match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) || rawOpt.match(/([^$]+)/);
-      if (optMatch && (optMatch[1].includes('x') || optMatch[1].includes('X')) && !/nào\s*dưới\s*đây/i.test(optMatch[1])) {
-        const expr = optMatch[1].replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^y\s*=\s*/i, '').trim();
+  // 1. CHỈ trích xuất công thức từ ĐÁP ÁN ĐÚNG (tuyệt đối không đoán bừa phương án A khi đáp án là B/C/D!)
+  const correctOpt = resolveCorrectOptionText(options, correctOptionIndex, solution);
+  if (correctOpt) {
+    const rawOpt = correctOpt.replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^\$|\$$/g, '').trim();
+    const optMatch = rawOpt.match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) || rawOpt.match(/([^$]+)/);
+    if (optMatch && (optMatch[1].includes('x') || optMatch[1].includes('X')) && !/nào\s*dưới\s*đây/i.test(optMatch[1])) {
+      const expr = optMatch[1].replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^y\s*=\s*/i, '').trim();
+      if (isPlottableAlgebraicExpression(expr)) {
         const svg = generateFunctionGraphSvg(expr, cleanedBlock);
         if (svg) return svg;
       }
     }
   }
 
-  const optAMatch = cleanedBlock.match(/(?:^|\n)\s*(?:\*{0,2}|[-*]\s*)?A[\.\:\)]\s*(?:\$)?(?:y\s*=\s*)?([^,\n\$\|]+)/i);
-  if (optAMatch) {
-    const candidate = optAMatch[1].replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^y\s*=\s*/i, '').trim();
-    if ((candidate.includes('x') || candidate.includes('X')) && !/nào\s*dưới\s*đây/i.test(candidate)) {
-      const svg = generateFunctionGraphSvg(candidate, cleanedBlock);
-      if (svg) return svg;
-    }
-  }
-
-  // 2. Kiểm tra nếu đề bài mô tả các điểm cực trị (ví dụ: cực trị (0;2) và (2;-2), dạng chữ N)
+  // 2. Kiểm tra nếu đề bài mô tả chính xác các điểm cực trị (ví dụ: cực trị (0;2) và (2;-2))
   const ptRegex = /\(\s*([-–—]?\d+(?:\.\d+)?)\s*;\s*([-–—]?\d+(?:\.\d+)?)\s*\)/g;
   const pts: [number, number][] = [];
   let m: RegExpExecArray | null;
@@ -2719,29 +3150,29 @@ export function generateSyntheticGraphSvg(block: string, options?: string[]): st
     }
   }
 
-  // 3. Xử lý hàm phân thức dạng tổng quát $y = \frac{ax+b}{cx+d}$ dựa trên các thông số tiệm cận và giao điểm từ đề bài
+  // 3. Xử lý hàm phân thức dựa trên thông số tiệm cận VÀ giao điểm tường minh trong đề bài (không tự bịa công thức!)
   if (lower.includes('phân thức') || lower.includes('tiệm cận') || lower.includes('ax+b')) {
     const xAsymMatch = cleanedBlock.match(/(?:tiệm\s*cận\s*đứng|x\s*=)\s*([-–—]?\d+(?:\.\d+)?)/i);
     const yAsymMatch = cleanedBlock.match(/(?:tiệm\s*cận\s*ngang|y\s*=)\s*([-–—]?\d+(?:\.\d+)?)/i);
     const yIntMatch = cleanedBlock.match(/(?:trục\s*tung|cắt\s*trục\s*tung|điểm)\s*\(\s*0\s*;\s*([-–—]?\d+(?:\.\d+)?)\s*\)/i);
 
-    const x0 = xAsymMatch ? parseFloat(xAsymMatch[1].replace(/[−–—]/g, '-')) : 1;
-    const y0 = yAsymMatch ? parseFloat(yAsymMatch[1].replace(/[−–—]/g, '-')) : 1;
-    const yInt = yIntMatch ? parseFloat(yIntMatch[1].replace(/[−–—]/g, '-')) : 2;
+    if (xAsymMatch && yAsymMatch && yIntMatch) {
+      const x0 = parseFloat(xAsymMatch[1].replace(/[−–—]/g, '-'));
+      const y0 = parseFloat(yAsymMatch[1].replace(/[−–—]/g, '-'));
+      const yInt = parseFloat(yIntMatch[1].replace(/[−–—]/g, '-'));
 
-    if (!isNaN(x0) && !isNaN(y0) && !isNaN(yInt) && x0 !== 0) {
-      const numConst = -yInt * x0;
-      const numStr = numConst >= 0 ? `${y0 === 1 ? '' : y0}x + ${numConst}` : `${y0 === 1 ? '' : y0}x - ${Math.abs(numConst)}`;
-      const denStr = x0 >= 0 ? `x - ${x0}` : `x + ${Math.abs(x0)}`;
-      const ratioExpr = `(${numStr})/(${denStr})`;
-      const svg = generateFunctionGraphSvg(ratioExpr, cleanedBlock);
-      if (svg) return svg;
+      if (!isNaN(x0) && !isNaN(y0) && !isNaN(yInt) && x0 !== 0) {
+        const numConst = -yInt * x0;
+        const numStr = numConst >= 0 ? `${y0 === 1 ? '' : y0}x + ${numConst}` : `${y0 === 1 ? '' : y0}x - ${Math.abs(numConst)}`;
+        const denStr = x0 >= 0 ? `x - ${x0}` : `x + ${Math.abs(x0)}`;
+        const ratioExpr = `(${numStr})/(${denStr})`;
+        const svg = generateFunctionGraphSvg(ratioExpr, cleanedBlock);
+        if (svg) return svg;
+      }
     }
-
-    return generateFunctionGraphSvg('(x-2)/(x-1)', cleanedBlock);
   }
 
-  // 4. Xử lý hàm số liên tục trên đoạn [a; b] với cực trị trong đề bài
+  // 4. Xử lý hàm số liên tục trên đoạn [a; b] khi có cả cực đại và cực tiểu tường minh
   const domainMatch = cleanedBlock.match(/(?:trên\s*đoạn|liên\s*tục\s*trên)\s*\[\s*([-–—]?\d+)\s*;\s*([-–—]?\d+)\s*\]/i);
   if (domainMatch) {
     const cdMatch = cleanedBlock.match(/(?:lớn\s*nhất|cực\s*đại)\s*tại\s*x\s*=\s*([-–—]?\d+)\s*bằng\s*([-–—]?\d+)/i);
@@ -2762,24 +3193,28 @@ export function generateSyntheticGraphSvg(block: string, options?: string[]): st
     }
   }
 
-  if (lower.includes('trùng phương') || lower.includes('bậc 4') || lower.includes('x^4') || lower.includes('x⁴')) {
-    return generateFunctionGraphSvg('x^4 - 2*x^2', cleanedBlock);
-  }
-
-  if (lower.includes('parabol') || lower.includes('bậc 2') || lower.includes('bậc hai')) {
-    return generateFunctionGraphSvg('x^2 - 2*x - 1', cleanedBlock);
-  }
-
-  if (lower.includes('bậc 3') || lower.includes('bậc ba')) {
-    return generateFunctionGraphSvg('x^3 - 3*x', cleanedBlock);
-  }
-
   return null;
 }
 
-export function autoEnrichTextWithVisuals(text: string, isSolution: boolean = false, options?: string[]): string {
+export function autoEnrichTextWithVisuals(
+  text: string,
+  isSolution: boolean = false,
+  options?: string[],
+  correctOptionIndex?: number | string,
+  solution?: string
+): string {
   if (!text) return '';
   let updated = text;
+
+  // 1. Resolve [REALWORLD_FIG:{...}] and fenced ```svg``` blocks FIRST (mathematically exact SVGs in-place!)
+  updated = resolveRealWorldFiguresInText(updated, false);
+
+  // 2. Strip any raw empty coordinate-axes <svg> so blank axes never slip into questions/solutions
+  if (/<svg\b/i.test(updated)) {
+    updated = updated.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svgBlock) =>
+      isEmptyCoordinateAxesSvg(svgBlock) ? '' : svgBlock
+    );
+  }
 
   if (/```tikz|\\begin\{tikzpicture\}/i.test(updated)) {
     try {
@@ -2830,17 +3265,15 @@ export function autoEnrichTextWithVisuals(text: string, isSolution: boolean = fa
         exprCandidate = '';
       }
 
-      if (!exprCandidate && Array.isArray(options) && options.length > 0) {
-        const optMatch = options[0].match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) ||
-                         options[0].match(/(?:\$)?([^$]+)(?:\$)?/);
-        if (optMatch && (optMatch[1].includes('x') || optMatch[1].includes('X'))) {
-          exprCandidate = optMatch[1].trim().replace(/^\$|\$$/g, '');
-        }
-      }
+      // Only use the TRUE correct option if available (never blindly plot Option A when answer is B/C/D)
       if (!exprCandidate) {
-        const optAMatch = b.match(/(?:^|\n)\s*(?:\*{0,2}|[-*]\s*)?A[\.\:\)]\s*(?:\$)?(?:y\s*=\s*)?([^,\n\$\|]+)/i);
-        if (optAMatch && (optAMatch[1].includes('x') || optAMatch[1].includes('X'))) {
-          exprCandidate = optAMatch[1].trim();
+        const correctOpt = resolveCorrectOptionText(options, correctOptionIndex, solution);
+        if (correctOpt) {
+          const optMatch = correctOpt.match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) ||
+                           correctOpt.match(/(?:\$)?([^$]+)(?:\$)?/);
+          if (optMatch && (optMatch[1].includes('x') || optMatch[1].includes('X'))) {
+            exprCandidate = optMatch[1].replace(/^[A-Da-d][\.\:\)]\s*/, '').trim().replace(/^\$|\$$/g, '');
+          }
         }
       }
 
@@ -2878,42 +3311,61 @@ export function autoEnrichTextWithVisuals(text: string, isSolution: boolean = fa
       }
     }
 
-    const hasGraphText = /(?:đồ\s*thị|hình\s*bên|hình\s*vẽ|cho\s*đồ\s*thị)/i.test(b);
+    const isNonFunctionGraphTopic = /(?:hình\s*chóp|lăng\s*trụ|tứ\s*diện|tam\s*giác|hình\s*vuông|hình\s*chữ\s*nhật|hình\s*thang\s*cong|hình\s*thang|đường\s*tròn|mặt\s*cầu|hình\s*nón|hình\s*trụ|con\s*lắc|vận\s*động\s*viên|mẫu\s*số\s*liệu|bảng\s*tần\s*số|ý\s*nghĩa\s*hình\s*học|tính\s*chất\s*:)/i.test(b);
+    const hasGraphText = !isNonFunctionGraphTopic && /(?:đồ\s*thị|hình\s*bên|hình\s*vẽ|cho\s*đồ\s*thị)/i.test(b);
+    const hasExplicitFigurePrompt = /(?:như\s*hình|hình\s*bên|hình\s*vẽ|cho\s*đồ\s*thị|đồ\s*thị\s*(?:hàm\s*số\s*)?(?:sau|dưới\s*đây|như\s*hình)|là\s*đồ\s*thị\s*của\s*hàm\s*số)/i.test(b);
     const hasGraphAlready = b.includes('svg-wrapper') || b.includes('<img') || b.includes('data:image/') || b.includes('<svg') || b.includes('\\begin{tikzpicture}');
 
     if (hasGraphText && !hasGraphAlready) {
       let graphSvg: string | null = null;
-      let fMatch = b.match(/(?:y|f\(x\)|g\(x\))\s*=\s*([^,;.\n$]+)/i) ||
-                   b.match(/hàm\s*số\s*(?:\$)?(?:y\s*=\s*)?([^,;.\n$]+)/i);
+      let exprCandidate = '';
 
-      let exprCandidate = fMatch ? fMatch[1].trim() : '';
-      if (/nào\s*dưới\s*đây|cho\s*trước|đồng\s*biến|nghịch\s*biến/i.test(exprCandidate)) {
-        exprCandidate = '';
+      // Quét TẤT CẢ các khớp y = ... / f(x) = ... trong thân câu hỏi (hỗ trợ vẽ đủ 2 đường cho bài toán hình phẳng!)
+      const formulaCandidates: string[] = [];
+      for (const m of b.matchAll(/(?:y|f\(x\)|g\(x\))\s*=\s*([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
+        if (m[1]) formulaCandidates.push(m[1].trim());
       }
-
-      if (!exprCandidate && Array.isArray(options) && options.length > 0) {
-        const optMatch = options[0].match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) ||
-                         options[0].match(/(?:\$)?([^$]+)(?:\$)?/);
-        if (optMatch && (optMatch[1].includes('x') || optMatch[1].includes('X'))) {
-          exprCandidate = optMatch[1].trim().replace(/^\$|\$$/g, '');
+      for (const m of b.matchAll(/hàm\s*số\s*(?:\$)?(?:y\s*=\s*)?([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
+        if (m[1]) formulaCandidates.push(m[1].trim());
+      }
+      const validFormulas: string[] = [];
+      for (const cand of formulaCandidates) {
+        if (isPlottableAlgebraicExpression(cand)) {
+          const normCand = normalizeLatexMathExpression(cand);
+          if (normCand && !validFormulas.some((v) => normalizeLatexMathExpression(v) === normCand)) {
+            validFormulas.push(cand);
+          }
         }
       }
-      if (!exprCandidate) {
-        const optAMatch = b.match(/(?:^|\n)\s*(?:\*{0,2}|[-*]\s*)?A[\.\:\)]\s*(?:\$)?(?:y\s*=\s*)?([^,\n\$\|]+)/i);
-        if (optAMatch && (optAMatch[1].includes('x') || optAMatch[1].includes('X'))) {
-          exprCandidate = optAMatch[1].trim();
+      if (validFormulas.length > 0) {
+        exprCandidate = validFormulas[0];
+      }
+      const secondaryCandidates = validFormulas.slice(1, 3);
+
+      // CHỈ dùng đáp án đúng khi câu hỏi là dạng "Đồ thị hình bên là của hàm số nào?" (KHÔNG tự ý vẽ đáp án A!)
+      if (!exprCandidate && hasExplicitFigurePrompt) {
+        const correctOpt = resolveCorrectOptionText(options, correctOptionIndex, solution);
+        if (correctOpt) {
+          const optMatch = correctOpt.match(/(?:y|f\(x\))\s*=\s*([^,;.\n$]+)/i) ||
+                           correctOpt.match(/(?:\$)?([^$]+)(?:\$)?/);
+          if (optMatch) {
+            const cleanOpt = optMatch[1].replace(/^[A-Da-d][\.\:\)]\s*/, '').replace(/^\$|\$$/g, '').trim();
+            if (isPlottableAlgebraicExpression(cleanOpt)) {
+              exprCandidate = cleanOpt;
+            }
+          }
         }
       }
 
       if (exprCandidate) {
-        graphSvg = generateFunctionGraphSvg(exprCandidate, b);
+        graphSvg = generateFunctionGraphSvg(exprCandidate, b, secondaryCandidates);
       }
 
-      if (!graphSvg) {
-        graphSvg = generateSyntheticGraphSvg(b, options);
+      if (!graphSvg && hasExplicitFigurePrompt) {
+        graphSvg = generateSyntheticGraphSvg(b, options, correctOptionIndex, solution);
       }
 
-      if (graphSvg) {
+      if (graphSvg && !isEmptyCoordinateAxesSvg(graphSvg)) {
         const b64 = typeof btoa !== 'undefined'
           ? btoa(unescape(encodeURIComponent(graphSvg)))
           : Buffer.from(graphSvg, 'utf8').toString('base64');

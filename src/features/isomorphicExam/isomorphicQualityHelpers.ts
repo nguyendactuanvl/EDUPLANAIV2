@@ -161,12 +161,14 @@ export const COMPLETE_SVG_DRAWING_RULES = `QUY CHUẨN VẼ HÌNH MINH HỌA <sv
      + Vẽ đầy đủ 2 trục $Ox$, $Oy$ màu \`#0f172a\` có đầu mũi tên (bằng \`<polygon>\`), gốc $O$, nhãn \`x\`, \`y\`.
      + Vẽ đầy đủ các đường tiệm cận (đứng/ngang/xiên) bằng **nét đứt**, đường gióng tọa độ nét đứt từ điểm cực trị/giao điểm xuống trục, chấm tròn tại các điểm đặc biệt và đầy đủ số vạch chia tọa độ khớp 100% với hàm số đề mới.
      + Đường cong đồ thị vẽ mượt bằng \`<path d="M ... C ..." fill="none" stroke="#1d4ed8" stroke-width="2.2"/>\` đi chính xác qua cực trị và giao trục.
+     + **TUYỆT ĐỐI CẤM HỆ TRỤC TỌA ĐỘ TRỐNG**: Mọi hệ trục $Oxy$ BẮT BUỘC phải có đường cong đồ thị/hình phẳng thực sự khớp 100% với hàm số và đáp án của đúng câu hỏi đó.
    - **Hình mô hình thực tế / Tối ưu hóa / Diện tích miền phẳng**:
      + Vẽ đầy đủ đường biên, tô màu nhạt bán trong suốt (\`fill="#bfdbfe" fill-opacity="0.45"\`) cho miền cần tính diện tích/thể tích, kèm đường kích thước có mũi tên và ghi đầy đủ số đo mới khớp 100% với đề bài mới.
-3. QUY TẮC NHÃN CHỮ \`<text>\` TRONG SVG:
+3. QUY TẮC NHÃN CHỮ \`<text>\` & ĐẶT ĐÚNG VỊ TRÍ CÂU HỎI:
    - Dùng \`font-family="Times New Roman, serif" font-size="14" font-weight="bold" fill="#0f172a"\` (in nghiêng \`font-style="italic"\` cho tên điểm/biến).
    - Đặt tọa độ \`x, y\` của \`<text>\` lệch ra phía ngoài cạnh/đường tròn $10$–$16\\text{px}$ để TUYỆT ĐỐI KHÔNG chồng lên nét vẽ.
    - TUYỆT ĐỐI KHÔNG dùng dấu \`$\` hay lệnh LaTeX (như \`\\frac\`, \`\\sqrt\`) bên trong thẻ \`<text>\` của SVG — dùng ký tự Unicode chuẩn (\`A'\`, \`O\`, \`x\`, \`y\`, \`α\`, \`π\`, \`√2\`, \`90°\`, \`cm\`, \`m\`).
+   - ĐẶT ĐÚNG VỊ TRÍ: Chèn hình vẽ NGAY TRONG thân của ĐÚNG câu hỏi chứa nó (trước \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`), TUYỆT ĐỐI KHÔNG để nhầm sang câu hỏi khác.
    - CẤM TUYỆT ĐỐI hình placeholder, hình chỉ có 2-3 đoạn thẳng sơ sài hoặc thiếu tên đỉnh/điểm.`;
 
 export interface SvgAuditIssue {
@@ -320,6 +322,69 @@ export function inspectSvgCompleteness(
     !/stroke-dasharray/i.test(raw)
   ) {
     reasons.push("Hình không gian 3D thiếu nét đứt (stroke-dasharray) cho các cạnh khuất/đường cao");
+  }
+
+  // Coordinate-plane / function-graph check: catch axes-only SVGs or degenerate flat y = 0 curves
+  const looksLikeGraphSvg =
+    (textLabels.some((t) => t === "O") &&
+      textLabels.some((t) => t === "x") &&
+      textLabels.some((t) => t === "y")) ||
+    /(?:đồ\s+thị\s+hàm\s+số|hình\s+thang\s+cong|tiệm\s+cận|parabol|hệ\s+trục\s+tọa\s+độ\s+Oxy)/i.test(
+      questionContext
+    );
+
+  if (looksLikeGraphSvg) {
+    const pathMatches = Array.from(raw.matchAll(/<path\b[^>]*\bd\s*=\s*["']([^"']+)["'][^>]*>/gi));
+    let hasNonFlatCurve = false;
+    for (const pm of pathMatches) {
+      const tag = pm[0];
+      const dAttr = pm[1];
+      // Skip dashed asymptotes / grid lines when checking for the actual function curve
+      if (/stroke-dasharray/i.test(tag)) continue;
+      const coords = Array.from(dAttr.matchAll(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/g));
+      if (coords.length >= 3) {
+        const ys = coords.map((c) => Number(c[2])).filter((n) => Number.isFinite(n));
+        const xs = coords.map((c) => Number(c[1])).filter((n) => Number.isFinite(n));
+        if (ys.length >= 3 && xs.length >= 3) {
+          const ySpan = Math.max(...ys) - Math.min(...ys);
+          const xSpan = Math.max(...xs) - Math.min(...xs);
+          if (ySpan >= 8 && xSpan >= 10) {
+            hasNonFlatCurve = true;
+            break;
+          }
+        }
+      }
+    }
+    // Also accept large circle/ellipse/polyline/slanted line if it's a circle/line graph in Oxy
+    if (!hasNonFlatCurve) {
+      const largeShapes = Array.from(raw.matchAll(/<(?:circle|ellipse)\b[^>]*>/gi)).some((m) => {
+        const rM = m[0].match(/\brx?\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
+        return rM && Number(rM[1]) >= 12;
+      });
+      const slopedLines = Array.from(raw.matchAll(/<line\b[^>]*>/gi)).some((m) => {
+        if (/stroke-dasharray/i.test(m[0])) return false;
+        const x1 = Number(m[0].match(/\bx1\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+        const y1 = Number(m[0].match(/\by1\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+        const x2 = Number(m[0].match(/\bx2\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+        const y2 = Number(m[0].match(/\by2\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+        return (
+          Number.isFinite(x1) &&
+          Number.isFinite(y1) &&
+          Number.isFinite(x2) &&
+          Number.isFinite(y2) &&
+          Math.abs(x2 - x1) >= 25 &&
+          Math.abs(y2 - y1) >= 15
+        );
+      });
+      if (largeShapes || slopedLines) {
+        hasNonFlatCurve = true;
+      }
+    }
+    if (!hasNonFlatCurve) {
+      reasons.push(
+        "Đồ thị chỉ có hệ trục tọa độ hoặc đường phẳng y = 0, chưa vẽ đường cong đồ thị thực tế"
+      );
+    }
   }
 
   return reasons;
@@ -506,9 +571,26 @@ export function extractCleanSvgBlock(rawAiResponse: string): string | null {
   if (!/viewBox\s*=/i.test(svg)) {
     svg = svg.replace(/^<svg\b/i, '<svg viewBox="0 0 440 320"');
   }
-  // Remove stray $ delimiters inside <text>...</text> if any slipped through
+  // Remove stray $ delimiters and raw LaTeX commands inside <text>...</text> if any slipped through
   svg = svg.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi, (_full, attrs, inner) => {
-    const cleaned = String(inner).replace(/\$/g, "");
+    let cleaned = String(inner).replace(/\$/g, "");
+    cleaned = cleaned
+      .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "$1/$2")
+      .replace(/\\sqrt\s*\{([^{}]+)\}/g, (_m, arg: string) =>
+        arg.trim().length <= 2 ? `√${arg.trim()}` : `√(${arg.trim()})`
+      )
+      .replace(/\\pi\b/g, "π")
+      .replace(/\\infty\b/g, "∞")
+      .replace(/\\alpha\b/g, "α")
+      .replace(/\\beta\b/g, "β")
+      .replace(/\\gamma\b/g, "γ")
+      .replace(/\\Delta\b/g, "Δ")
+      .replace(/\\le(?:q)?\b/g, "≤")
+      .replace(/\\ge(?:q)?\b/g, "≥")
+      .replace(/\\neq?\b/g, "≠")
+      .replace(/\\cdot\b/g, "·")
+      .replace(/\\times\b/g, "×")
+      .replace(/\\pm\b/g, "±");
     return `<text${attrs}>${cleaned}</text>`;
   });
   return svg;
@@ -580,3 +662,538 @@ export function applySvgRepairsToExamMarkdown(
 
   return updated.replace(/\n{3,}/g, "\n\n");
 }
+
+// ============================================================================
+// STRICT 100% QUESTION-COUNT & 1-TO-1 MATH-TYPE FIDELITY HELPERS (FEATURE 5b)
+// ============================================================================
+
+export interface PreScanSectionHint {
+  label: string;
+  detectedCount: number;
+  questionNumbers: number[];
+}
+
+export interface SourceExamPreScan {
+  totalDetectedQuestions: number;
+  sectionHints: PreScanSectionHint[];
+  preScanPromptHint: string;
+}
+
+/**
+ * Deterministically scans pasted / Word-extracted source exam text before Stage 1
+ * to count exact sections and exact question numbers (ignoring trailing Answer Key / HDC).
+ */
+export function preScanSourceExamStructure(rawText: string): SourceExamPreScan {
+  const empty: SourceExamPreScan = {
+    totalDetectedQuestions: 0,
+    sectionHints: [],
+    preScanPromptHint: ""
+  };
+  if (!rawText || !String(rawText).trim()) return empty;
+
+  // Strip trailing answer key / solution section so questions aren't double-counted
+  let examOnly = String(rawText).replace(/\r\n/g, "\n");
+  const answerCutoffRe =
+    /\n[ \t]*(?:#{1,4}[ \t]*|\*{0,2})(?:ĐÁP\s*ÁN(?:\s*(?:VÀ|&|-|–)\s*HƯỚNG\s*DẪN\s*CHẤM|\s*CHI\s*TIẾT|\s*THAM\s*KHẢO)?|HƯỚNG\s*DẪN\s*CHẤM|BẢNG\s*ĐÁP\s*ÁN|LỜI\s*GIẢI\s*CHI\s*TIẾT)\b/i;
+  const cutMatch = answerCutoffRe.exec(examOnly);
+  if (cutMatch && cutMatch.index > Math.min(250, examOnly.length * 0.25)) {
+    examOnly = examOnly.slice(0, cutMatch.index);
+  }
+
+  const lines = examOnly.split("\n");
+  const sectionHeaderRe =
+    /^[ \t]*(?:#{1,4}[ \t]*|\*{0,2})(?:(PHẦN\s*(?:IV|I{1,3}|[1-4]|A|B|C|D|TỰ\s*LUẬN|TRẮC\s*NGHIỆM)[^\n]{0,90})|((?:I{1,3}|IV|[AB])\.\s*(?:TRẮC\s*NGHIỆM|TỰ\s*LUẬN|CÂU\s*TRẮC\s*NGHIỆM|PHẦN\s*TRẮC\s*NGHIỆM|PHẦN\s*TỰ\s*LUẬN)[^\n]{0,80}))/i;
+  const questionStartRe =
+    /^[ \t]*(?:[-*•●]\s*)?(?:<strong>|\*{0,2})?(?:Câu|Bài)\s+(\d{1,2})\b(?:\s*[\.:\(\-–]|\s*\*\*|\s*<\/strong>|\s+\S)/i;
+
+  const sections: Array<{ label: string; qNums: number[]; seen: Set<number> }> = [];
+  let currentSection: { label: string; qNums: number[]; seen: Set<number> } = {
+    label: "TOÀN ĐỀ",
+    qNums: [],
+    seen: new Set<number>()
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const secMatch = sectionHeaderRe.exec(line);
+    if (secMatch) {
+      const label = (secMatch[1] || secMatch[2] || line)
+        .replace(/[*#`_]+/g, "")
+        .trim()
+        .slice(0, 80);
+      if (currentSection.qNums.length > 0 || sections.length > 0) {
+        if (currentSection.qNums.length > 0 || currentSection.label !== "TOÀN ĐỀ") {
+          sections.push(currentSection);
+        }
+      }
+      currentSection = { label, qNums: [], seen: new Set<number>() };
+      continue;
+    }
+
+    const qMatch = questionStartRe.exec(line);
+    if (qMatch) {
+      const num = Number(qMatch[1]);
+      if (Number.isFinite(num) && num >= 1 && num <= 80 && !currentSection.seen.has(num)) {
+        currentSection.seen.add(num);
+        currentSection.qNums.push(num);
+      }
+    }
+  }
+
+  if (currentSection.qNums.length > 0 || sections.length === 0) {
+    if (currentSection.qNums.length > 0) {
+      sections.push(currentSection);
+    }
+  }
+
+  const sectionHints: PreScanSectionHint[] = sections
+    .filter((s) => s.qNums.length > 0)
+    .map((s) => ({
+      label: s.label,
+      detectedCount: s.qNums.length,
+      questionNumbers: s.qNums
+    }));
+
+  const totalDetectedQuestions = sectionHints.reduce((acc, s) => acc + s.detectedCount, 0);
+  if (totalDetectedQuestions === 0) return empty;
+
+  const breakdownLines = sectionHints
+    .map(
+      (s, i) =>
+        `  ${i + 1}. "${s.label}": phát hiện ĐÚNG ${s.detectedCount} câu (số hiệu: ${s.questionNumbers.join(", ")})`
+    )
+    .join("\n");
+
+  const preScanPromptHint = `KẾT QUẢ QUÉT ĐẾM TỰ ĐỘNG TỪ VĂN BẢN ĐỀ GỐC (BẮT BUỘC KIỂM CHÉO ĐỦ 100%):
+- Tổng số câu hỏi phát hiện được trong văn bản đề gốc: ĐÚNG ${totalDetectedQuestions} câu.
+${breakdownLines}
+- LƯU Ý BẮT BUỘC: Mảng "items" trong JSON trả về PHẢI có ĐỦ 100% tất cả ${totalDetectedQuestions} câu này (mỗi câu gốc là 1 phần tử riêng biệt trong "items", TUYỆT ĐỐI KHÔNG bỏ sót câu nào, KHÔNG gộp 2 câu làm 1, và tổng sum(sections[].question_count) PHẢI BẰNG ĐÚNG items.length).`;
+
+  return {
+    totalDetectedQuestions,
+    sectionHints,
+    preScanPromptHint
+  };
+}
+
+export interface GroupedBlueprintSection {
+  section: any;
+  items: any[];
+}
+
+/**
+ * Deterministically groups blueprint.items under blueprint.sections while preserving order.
+ */
+export function groupBlueprintItemsBySection(blueprint: any): GroupedBlueprintSection[] {
+  const itemsList: any[] = Array.isArray(blueprint?.items) ? blueprint.items : [];
+  let sectionsList: any[] = Array.isArray(blueprint?.sections) ? blueprint.sections : [];
+
+  if (sectionsList.length === 0 && itemsList.length > 0) {
+    const bySec = new Map<string, any[]>();
+    for (const it of itemsList) {
+      const key = String(it.section || "PHẦN I").trim() || "PHẦN I";
+      if (!bySec.has(key)) bySec.set(key, []);
+      bySec.get(key)!.push(it);
+    }
+    sectionsList = Array.from(bySec.entries()).map(([secId, list]) => ({
+      section_id: secId,
+      title: secId,
+      format_type: list[0]?.question_type || "multiple_choice",
+      question_count: list.length,
+      total_points: Number(
+        list.reduce((s, x) => s + (Number(x.points) || 0), 0).toFixed(2)
+      )
+    }));
+  }
+
+  const usedIndices = new Set<number>();
+  const grouped = sectionsList.map((sec: any, sIdx: number) => {
+    const secId = String(sec.section_id || `PHẦN ${sIdx + 1}`).trim();
+    const secTitle = String(sec.title || "").trim();
+    const secItems: any[] = [];
+    const secNorm = secId.toLowerCase().replace(/\s+/g, " ");
+    const secTitleNorm = secTitle.toLowerCase().replace(/\s+/g, " ");
+
+    itemsList.forEach((it: any, iIdx: number) => {
+      if (usedIndices.has(iIdx)) return;
+      const itSec = String(it.section || "").trim();
+      const itId = String(it.id || "").trim();
+      const itSecNorm = itSec.toLowerCase().replace(/\s+/g, " ");
+      const itIdNorm = itId.toLowerCase().replace(/\s+/g, " ");
+
+      const exactSecMatch =
+        itSecNorm === secNorm ||
+        (secNorm.length >= 4 && itSecNorm.includes(secNorm)) ||
+        (itSecNorm.length >= 4 && secNorm.includes(itSecNorm)) ||
+        (secTitleNorm.length >= 6 && itSecNorm.length >= 4 && secTitleNorm.includes(itSecNorm)) ||
+        (secNorm.length >= 4 && itIdNorm.includes(secNorm));
+
+      const uniqueFormatFallback =
+        !itSecNorm &&
+        sec.format_type === it.question_type &&
+        sectionsList.filter((x: any) => x.format_type === sec.format_type).length === 1;
+
+      if (exactSecMatch || uniqueFormatFallback) {
+        usedIndices.add(iIdx);
+        secItems.push(it);
+      }
+    });
+    return { section: sec, items: secItems };
+  });
+
+  // Second pass for any remaining unmatched items: match by unique format_type first, else last section
+  itemsList.forEach((it: any, iIdx: number) => {
+    if (!usedIndices.has(iIdx) && grouped.length > 0) {
+      const target =
+        grouped.find((g) => g.section.format_type === it.question_type) ||
+        grouped[grouped.length - 1];
+      target.items.push(it);
+      usedIndices.add(iIdx);
+    }
+  });
+
+  return grouped;
+}
+
+export interface BlueprintCompletenessAudit {
+  isComplete: boolean;
+  expectedTotal: number;
+  actualTotal: number;
+  preScanTotal: number;
+  missingCount: number;
+  missingDetails: string[];
+  sectionDiscrepancies: Array<{
+    sectionId: string;
+    title: string;
+    declared: number;
+    actual: number;
+  }>;
+}
+
+/**
+ * Audits a Stage-1 extracted blueprint for missing items compared to:
+ * 1. Its own declared section.question_count values
+ * 2. Deterministic pre-scan of raw source text (when available)
+ */
+export function auditBlueprintCompleteness(
+  blueprint: any,
+  rawText = ""
+): BlueprintCompletenessAudit {
+  const grouped = groupBlueprintItemsBySection(blueprint);
+  const actualTotal = Array.isArray(blueprint?.items) ? blueprint.items.length : 0;
+  const declaredSum = grouped.reduce(
+    (acc, g) => acc + (Number(g.section?.question_count) || g.items.length || 0),
+    0
+  );
+  const preScan = preScanSourceExamStructure(rawText);
+  const preScanTotal = preScan.totalDetectedQuestions;
+
+  const missingDetails: string[] = [];
+  const sectionDiscrepancies: BlueprintCompletenessAudit["sectionDiscrepancies"] = [];
+
+  for (const g of grouped) {
+    const declared = Number(g.section?.question_count) || 0;
+    const actual = g.items.length;
+    if (declared > 0 && actual < declared) {
+      sectionDiscrepancies.push({
+        sectionId: String(g.section?.section_id || ""),
+        title: String(g.section?.title || g.section?.section_id || ""),
+        declared,
+        actual
+      });
+      missingDetails.push(
+        `Phần "${g.section?.title || g.section?.section_id}": khai báo ${declared} câu nhưng mới trích xuất được ${actual} mục trong items[] (còn thiếu ${declared - actual} câu).`
+      );
+    }
+  }
+
+  const expectedTotal = Math.max(
+    declaredSum,
+    preScanTotal >= 3 ? preScanTotal : 0,
+    actualTotal
+  );
+  if (preScanTotal >= 3 && actualTotal < preScanTotal) {
+    missingDetails.push(
+      `Văn bản đề gốc có ${preScanTotal} câu hỏi nhưng items[] mới trích xuất ${actualTotal} mục (còn thiếu ${preScanTotal - actualTotal} câu).`
+    );
+  }
+
+  const missingCount = Math.max(0, expectedTotal - actualTotal);
+  const isComplete = missingDetails.length === 0 && missingCount === 0 && actualTotal > 0;
+
+  return {
+    isComplete,
+    expectedTotal,
+    actualTotal,
+    preScanTotal,
+    missingCount,
+    missingDetails,
+    sectionDiscrepancies
+  };
+}
+
+/**
+ * Deduplicates merged Stage-1 items and synchronizes section.question_count to match actual grouped items
+ * so Stage 2 receives an exact 1-to-1 item list for every single slot.
+ */
+export function reconcileBlueprintAfterExtraction(blueprint: any): any {
+  if (!blueprint || !Array.isArray(blueprint.items)) return blueprint;
+
+  const seenKeys = new Set<string>();
+  const dedupedItems: any[] = [];
+  for (const it of blueprint.items) {
+    if (!it || typeof it !== "object") continue;
+    const secKey = String(it.section || "").trim().toLowerCase();
+    const idKey = String(it.id || "").trim().toLowerCase();
+    const sumKey = String(it.original_summary || "").trim().toLowerCase().slice(0, 60);
+    const compositeKey = `${secKey}::${idKey}`;
+    // Only deduplicate if both section+id match AND (summary is empty or starts identically)
+    if (idKey && seenKeys.has(compositeKey)) {
+      const existing = dedupedItems.find(
+        (x) =>
+          `${String(x.section || "").trim().toLowerCase()}::${String(x.id || "").trim().toLowerCase()}` ===
+          compositeKey
+      );
+      if (
+        existing &&
+        (!sumKey ||
+          String(existing.original_summary || "").trim().toLowerCase().slice(0, 60) === sumKey)
+      ) {
+        continue;
+      }
+    }
+    if (idKey) seenKeys.add(compositeKey);
+    dedupedItems.push(it);
+  }
+
+  const updated = {
+    ...blueprint,
+    items: dedupedItems
+  };
+
+  const grouped = groupBlueprintItemsBySection(updated);
+  updated.sections = grouped.map((g) => ({
+    ...g.section,
+    question_count: g.items.length > 0 ? g.items.length : Number(g.section?.question_count) || 0
+  }));
+
+  return updated;
+}
+
+/**
+ * Shared robust section-header regex builder (never matches multiple-choice options A. / B.).
+ */
+export function findBlueprintSectionHeaderRegex(sec: any): RegExp {
+  const rawId = String(sec?.section_id || "").trim();
+  const rawTitle = String(sec?.title || "").trim();
+  const candidates = new Set<string>();
+
+  const addCand = (s: string) => {
+    const cleaned = s.trim();
+    if (cleaned.length >= 4) {
+      candidates.add(cleaned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    }
+  };
+
+  addCand(rawId);
+  const titlePrefix = rawTitle.split(/[\(\n]/)[0]?.trim() || "";
+  if (titlePrefix.length >= 6) {
+    addCand(titlePrefix);
+  }
+  const phanMatch = `${rawId} ${rawTitle}`.match(
+    /PHẦN\s*(?:IV|I{1,3}|[1-4]|TỰ\s*LUẬN|TRẮC\s*NGHIỆM)/i
+  );
+  if (phanMatch) {
+    addCand(phanMatch[0]);
+  }
+  if (/tự\s*luận/i.test(`${rawId} ${rawTitle}`)) {
+    candidates.add("(?:PHẦN\\s*(?:IV|B|II)\\s*[\\.\\-:]?\\s*|B\\s*[\\.\\-:]\\s*)?TỰ\\s*LUẬN");
+  }
+  if (/đúng[\s/-]*sai/i.test(`${rawId} ${rawTitle}`)) {
+    candidates.add("(?:PHẦN\\s*(?:II|2)\\s*[\\.\\-:]?\\s*)?(?:TRẮC\\s*NGHIỆM\\s*)?(?:CÂU\\s*)?ĐÚNG\\s*[-/–]?\\s*SAI");
+  }
+  if (/trả\s*lời\s*ngắn/i.test(`${rawId} ${rawTitle}`)) {
+    candidates.add("(?:PHẦN\\s*(?:III|3)\\s*[\\.\\-:]?\\s*)?(?:TRẮC\\s*NGHIỆM\\s*)?(?:CÂU\\s*)?TRẢ\\s*LỜI\\s*NGẮN");
+  }
+  if (candidates.size === 0) {
+    addCand(titlePrefix || "PHẦN");
+  }
+
+  return new RegExp(
+    `(?:^|\\n)[ \\t]*(?:#{1,4}[ \\t]*|\\*{0,2})(?:${Array.from(candidates).join("|")})(?:\\b|[\\.:\\s\\(])`,
+    "i"
+  );
+}
+
+export const ISOMORPHIC_LAZINESS_REGEX =
+  /\(\s*(?:Các\s*câu|Tương\s*tự|Giải\s*tương\s*tự|Đề\s*tương\s*đương|Phần\s*còn\s*lại|Nội\s*dung\s*tương\s*ứng|Xem\s*đề\s*gốc)[^)]*\)|tương\s*đương\s*đề\s*gốc/i;
+
+export interface IsomorphicSectionDefect {
+  group: GroupedBlueprintSection;
+  reason: string;
+  slice: string;
+  detectedCount: number;
+  expectedCount: number;
+}
+
+export interface IsomorphicCompletenessReport {
+  defects: IsomorphicSectionDefect[];
+  expectedTotal: number;
+  generatedTotal: number;
+  isExact100Percent: boolean;
+  sectionSummary: Array<{
+    sectionId: string;
+    title: string;
+    formatType: string;
+    expectedCount: number;
+    detectedCount: number;
+    ok: boolean;
+  }>;
+}
+
+/**
+ * STRICT 100% completeness inspector for Stage 2 examMarkdown.
+ * Zero off-by-one tolerance: every single section must match expectedCount 100%,
+ * every true/false question must have all 4 statements a) b) c) d),
+ * and every multiple-choice question must have all 4 options A, B, C, D.
+ */
+export function inspectIsomorphicExamCompleteness(
+  md: string,
+  groupedSections: GroupedBlueprintSection[]
+): IsomorphicCompletenessReport {
+  const located = groupedSections.map((g) => {
+    const re = findBlueprintSectionHeaderRegex(g.section);
+    const match = re.exec(md);
+    return {
+      ...g,
+      startIdx: match ? match.index : -1
+    };
+  });
+
+  // Special case: single-section exam where AI omitted explicit "PHẦN I" header and started straight with "**Câu 1.**"
+  if (located.length === 1 && located[0].startIdx === -1) {
+    const firstQ = /(?:^|\n)[ \t]*(?:\*{0,2})(?:Câu|Bài)\s*1\b/i.exec(md);
+    if (firstQ) {
+      located[0].startIdx = firstQ.index;
+    }
+  }
+
+  const foundStarts = located
+    .filter((x) => x.startIdx >= 0)
+    .map((x) => x.startIdx)
+    .sort((a, b) => a - b);
+
+  const defects: IsomorphicSectionDefect[] = [];
+  const sectionSummary: IsomorphicCompletenessReport["sectionSummary"] = [];
+  let expectedTotal = 0;
+  let generatedTotal = 0;
+
+  for (const entry of located) {
+    const expectedCount =
+      entry.items.length > 0
+        ? entry.items.length
+        : Number(entry.section?.question_count) || 1;
+    expectedTotal += expectedCount;
+
+    if (entry.startIdx === -1) {
+      defects.push({
+        group: { section: entry.section, items: entry.items },
+        reason: `Thiếu hoàn toàn tiêu đề phần (0/${expectedCount} câu)`,
+        slice: "",
+        detectedCount: 0,
+        expectedCount
+      });
+      sectionSummary.push({
+        sectionId: String(entry.section?.section_id || ""),
+        title: String(entry.section?.title || entry.section?.section_id || ""),
+        formatType: String(entry.section?.format_type || ""),
+        expectedCount,
+        detectedCount: 0,
+        ok: false
+      });
+      continue;
+    }
+
+    const nextStart = foundStarts.find((idx) => idx > entry.startIdx) ?? md.length;
+    const slice = md.slice(entry.startIdx, nextStart);
+
+    // Strip SVG blocks before counting questions/options so SVG text never causes false matches
+    const sliceNoSvg = slice.replace(/<svg\b[\s\S]*?<\/svg>/gi, " ");
+    const qMatches =
+      sliceNoSvg.match(/(?:^|\n)[ \t]*(?:[-*•●]\s*)?(?:<strong>|\*{0,2})(?:Câu|Bài)\s*\d+\b/gi) ||
+      [];
+    const ordListMatches =
+      sliceNoSvg.match(
+        /(?:^|\n)[ \t]*\d{1,2}\.\s+(?:[A-ZÀ-Ỹ\$\\]|Cho|Tính|Tìm|Giải|Biết|Hỏi|Xét|Gọi|Hàm|Đạo|Một|Trong|Người|Khảo|Cực)/g
+      ) || [];
+    const detectedQCount = Math.max(qMatches.length, ordListMatches.length);
+    generatedTotal += detectedQCount;
+
+    let sectionDefectReason: string | null = null;
+
+    if (ISOMORPHIC_LAZINESS_REGEX.test(sliceNoSvg)) {
+      sectionDefectReason = "Chứa câu tóm tắt/giữ chỗ thay vì đề bài hoàn chỉnh";
+    } else if (detectedQCount !== expectedCount) {
+      sectionDefectReason =
+        detectedQCount < expectedCount
+          ? `Thiếu số câu hỏi: mới có ${detectedQCount}/${expectedCount} câu (bắt buộc đủ 100% ${expectedCount} câu)`
+          : `Thừa số câu hỏi: có ${detectedQCount}/${expectedCount} câu (bắt buộc khớp chính xác ${expectedCount} câu)`;
+    } else if (entry.section?.format_type === "true_false") {
+      const abcdCount = (
+        sliceNoSvg.match(/(?:^|\n)[ \t]*(?:<strong>|\*{0,2})?[a-d]\)/g) || []
+      ).length;
+      if (abcdCount < expectedCount * 4) {
+        sectionDefectReason = `Thiếu mệnh đề Đúng/Sai a, b, c, d: mới có ${abcdCount}/${expectedCount * 4} mệnh đề`;
+      }
+    } else if (entry.section?.format_type === "multiple_choice") {
+      const optionACount = (
+        sliceNoSvg.match(/(?:^|\n|[ \t]{2,})(?:<strong>|\*{0,2})?A\.(?:\*\*|<\/strong>)?\s+/g) || []
+      ).length;
+      const optionDCount = (
+        sliceNoSvg.match(/(?:^|\n|[ \t]{2,})(?:<strong>|\*{0,2})?D\.(?:\*\*|<\/strong>)?\s+/g) || []
+      ).length;
+      if (optionACount < expectedCount || optionDCount < expectedCount) {
+        sectionDefectReason = `Thiếu phương án trắc nghiệm A, B, C, D (A: ${optionACount}/${expectedCount}, D: ${optionDCount}/${expectedCount})`;
+      }
+    } else if (
+      entry.section?.format_type === "essay" ||
+      entry.section?.format_type === "short_answer"
+    ) {
+      const avgCharsPerItem = sliceNoSvg.length / Math.max(1, expectedCount);
+      const minThreshold = entry.section?.format_type === "essay" ? 95 : 45;
+      if (avgCharsPerItem < minThreshold) {
+        sectionDefectReason = `Nội dung câu quá ngắn/dạng gợi ý (${Math.round(avgCharsPerItem)} ký tự/câu)`;
+      }
+    }
+
+    if (sectionDefectReason) {
+      defects.push({
+        group: { section: entry.section, items: entry.items },
+        reason: sectionDefectReason,
+        slice,
+        detectedCount: detectedQCount,
+        expectedCount
+      });
+    }
+
+    sectionSummary.push({
+      sectionId: String(entry.section?.section_id || ""),
+      title: String(entry.section?.title || entry.section?.section_id || ""),
+      formatType: String(entry.section?.format_type || ""),
+      expectedCount,
+      detectedCount: detectedQCount,
+      ok: !sectionDefectReason
+    });
+  }
+
+  return {
+    defects,
+    expectedTotal,
+    generatedTotal,
+    isExact100Percent: defects.length === 0 && generatedTotal === expectedTotal && expectedTotal > 0,
+    sectionSummary
+  };
+}
+

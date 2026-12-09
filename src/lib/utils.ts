@@ -1645,7 +1645,19 @@ export const cleanVietnameseUnicode = (str: string): string => {
   // 1. Luôn chuẩn hóa trực tiếp sang NFC (Precomposed Form) để ghép liền dấu thanh tiếng Việt
   res = res.normalize('NFC');
 
-  // 2. Triệt tiêu triệt để các ký tự dấu thanh bị gãy rụng hoặc dấu phẩy/accent tách rời
+  // 1.5. Bảo vệ tuyệt đối khối công thức toán ($$...$$, $...$, \[...\], \(...\)) và code khỏi bộ lọc xóa dấu thanh tiếng Việt
+  // để TUYỆT ĐỐI KHÔNG bao giờ xóa dấu mũ ^ trong \int_a^b, e^x, a^n, u^k...
+  const mathVault: string[] = [];
+  res = res.replace(
+    /(```[\s\S]*?```|`[^`\n]+`|\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\.|[^\$\\\n])+?(?<!\\)\$(?!\$)|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g,
+    (m) => {
+      const idx = mathVault.length;
+      mathVault.push(m);
+      return `\uE040CVU_${idx}\uE041`;
+    }
+  );
+
+  // 2. Triệt tiêu triệt để các ký tự dấu thanh bị gãy rụng hoặc dấu phẩy/accent tách rời (CHỈ ngoài khối toán)
   res = res
     .replace(/PHÂ\s*[`'´’^]\s*N/gi, 'PHẦN')
     .replace(/TẮ\s*[`'´’^]\s*T/gi, 'TẮT')
@@ -1686,9 +1698,15 @@ export const cleanVietnameseUnicode = (str: string): string => {
     .replace(/ê[`']/g, 'ề')
     .replace(/ế[´'’^]/g, 'ế')
     .replace(/ố[´'’^]/g, 'ố')
-    // Chỉ loại bỏ dấu thanh gãy rụng trên nguyên âm tiếng Việt, TUYỆT ĐỐI KHÔNG xóa dấu đạo hàm y', f'(x), y'', ...
-    .replace(/([aAeEiIoOuU\u00C0-\u1EF9])[\s]*[`´^](?=[a-zA-Z\u00C0-\u1EF9\s]|$)/g, '$1')
+    // Chỉ loại bỏ dấu thanh gãy rụng trên nguyên âm tiếng Việt có dấu; TUYỆT ĐỐI KHÔNG xóa dấu mũ ^ sau chữ cái ASCII (như \int_a^b, e^x, a^n) hay dấu đạo hàm y', f'(x)
+    .replace(/([\u00C0-\u1EF9])[\s]*[`´^](?=[a-zA-Z\u00C0-\u1EF9\s]|$)/g, '$1')
+    .replace(/([aAeEiIoOuU])[\s]*´(?=[a-zA-Z\u00C0-\u1EF9\s]|$)/g, '$1')
     .replace(/´([A-ZÀ-Ỹa-zà-ỹ])/g, '$1');
+
+  // Khôi phục nguyên vẹn các khối công thức toán đã bảo vệ
+  if (mathVault.length > 0) {
+    res = res.replace(/\uE040CVU_(\d+)\uE041/g, (_m, idx) => mathVault[Number(idx)] ?? '');
+  }
 
   // Chuẩn hóa lần cuối về NFC
   res = res.normalize('NFC');
@@ -1745,6 +1763,12 @@ export function fixSequencesAndFractions(text: string): string {
   for (let i = 0; i < parts.length; i += 2) {
     let p = parts[i];
     if (!p) continue;
+
+    const localVault: string[] = [];
+    const maskLocal = (expr: string) => {
+      localVault.push(expr);
+      return `\uE005FV_${localVault.length - 1}\uE006`;
+    };
     
     // 1. Standalone sequence terms list: "u1, u2, u3" -> "$u_1, u_2, u_3$", "u1, u2, ..., un" -> "$u_1, u_2, ..., u_n$"
     p = p.replace(/\b([uv])(\d+)\s*,\s*([uv])(\d+)\s*,\s*([uv])(\d+)\b/g, (_, a, b, c, d, e, f) => `$${a}_${b}, ${c}_${d}, ${e}_${f}$`);
@@ -1763,11 +1787,23 @@ export function fixSequencesAndFractions(text: string): string {
     p = p.replace(/\b([dq])\s*=\s*([+-]?\d+(?:\/\d+)?)\b/g, (_, a, b) => `$${a} = ${b}$`);
     p = p.replace(/\b([dq])\s*=\s*(\\frac\{[^{}]*\}\s*\{[^{}]*\})/g, (_, a, b) => `$${a} = ${b}$`);
 
+    // 5.4 Naked integral equations/expressions (e.g. "S = \int_a^b |f(x)|dx", "V = \pi \int_a^b [f(x)]^2 dx")
+    if (p.includes('\\int')) {
+      p = p.replace(
+        /(?<![\$\\\w])((?:(?:[A-Za-z](?:_(?:\{[^{}]+\}|[A-Za-z0-9]+)|\([a-zA-Z]\))?\s*=\s*)?(?:[+-]?\s*(?:\d+(?:\/\d+)?|\\frac\{[^{}]+\}\{[^{}]+\}|\d*\\pi)\s*(?:\\cdot\s*)?)?)?\\int(?:\s*\\limits)?(?:_\{[^{}]*\}|\^\{[^{}]*\}|_[a-zA-Z0-9\-+\\]+|\^[a-zA-Z0-9\-+\\]+)*[^\n$\u00C0-\u1EF9]*?(?:d[xtus\theta]|\\mathrm\{d\}[xtus]))/g,
+        (match) => {
+          if (match.includes('$')) return match;
+          return maskLocal(`$${match.trim()}$`);
+        }
+      );
+    }
+
     // 5. Raw LaTeX fractions with variables: "d=\frac{5}{3}", "u_n=\frac{n}{n+1}"
     p = p.replace(/\b([a-zA-Z0-9_{}\(\)\+\-\*\/']+[ \t]*=[ \t]*\\frac\{[^{}]*\}\s*\{[^{}]*\})/g, (_, a) => `$${a}$`);
     
     // 5.5 Match equations or declarations containing LaTeX symbols: e.g. "D = \mathbb{R} \setminus {1}"
-    p = p.replace(/(?<![\$\w])([a-zA-Z0-9_']+\s*=\s*(?:\\[a-zA-Z]+(?:\{[^{}]*\}|\s)*)+)/g, (_, a) => `$${a}$`);
+    // Never slice before _ or ^ or big operators (\int, \sum, \prod, \lim)
+    p = p.replace(/(?<![\$\w])([a-zA-Z0-9_']+\s*=\s*(?:\\(?!i{1,3}nt\b|oint\b|sum\b|prod\b|lim\b)[a-zA-Z]+(?:\{[^{}]*\}|\s)*)+)(?![_^])/g, (_, a) => `$${a}$`);
 
     // 6. Naked fractions: "\frac{5}{3}"
     p = p.replace(/(?<![\$\\\w])(\\frac\{[^{}]*\}\s*\{[^{}]*\})/g, (_, a) => `$${a}$`);
@@ -1786,6 +1822,10 @@ export function fixSequencesAndFractions(text: string): string {
 
     // 9. Raw interval and coordinate notations outside math: e.g. "(-\infty; 1)", "(1; +\infty)"
     p = p.replace(/(?<![\$\w])([\[\(]\s*[+-]?\\?(?:infty|[0-9a-zA-Z\pi\theta]+)\s*[;,]\s*[+-]?\\?(?:infty|[0-9a-zA-Z\pi\theta]+)\s*[\]\)])/g, (_, a) => `$${a}$`);
+
+    if (localVault.length > 0) {
+      p = p.replace(/\uE005FV_(\d+)\uE006/g, (_m, idx) => localVault[Number(idx)] ?? '');
+    }
 
     parts[i] = p;
   }

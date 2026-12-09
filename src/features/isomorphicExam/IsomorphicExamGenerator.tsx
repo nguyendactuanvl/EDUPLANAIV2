@@ -276,6 +276,19 @@ export function IsomorphicExamGenerator() {
   const [activeResultTab, setActiveResultTab] = useState<"tab1_matrix" | "tab2_exam" | "tab3_grading">(
     "tab2_exam"
   );
+  const [completenessReport, setCompletenessReport] = useState<{
+    expectedTotal: number;
+    generatedTotal: number;
+    isExact100Percent: boolean;
+    sectionSummary: Array<{
+      sectionId: string;
+      title: string;
+      formatType: string;
+      expectedCount: number;
+      detectedCount: number;
+      ok: boolean;
+    }>;
+  } | null>(null);
   const [isExportingWord, setIsExportingWord] = useState<boolean>(false);
 
   // Refs for MathJax typesetting & Word/PDF export
@@ -317,6 +330,7 @@ export function IsomorphicExamGenerator() {
       setSchoolName(found.defaultSchoolName);
       setSchoolSubName(found.defaultSchoolSubName);
       setExamCode(found.defaultExamCode);
+      setCompletenessReport(null);
 
       if (presetId === "periodic_7991") {
         setExamMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_EXAM_MARKDOWN));
@@ -348,6 +362,7 @@ export function IsomorphicExamGenerator() {
     setSourceOrigin("custom");
     setSourceText("");
     setUploadedFiles([]);
+    setCompletenessReport(null);
     setErrorMsg(null);
     showToast("Đã xóa trắng đề mẫu. Hãy tải file hoặc dán đề gốc của bạn!");
   };
@@ -518,7 +533,7 @@ export function IsomorphicExamGenerator() {
           blueprint: activeBp,
           presetId: selectedPreset,
           difficultyMode,
-          sourceReferenceText: sourceText ? sourceText.slice(0, 12000) : "",
+          sourceReferenceText: sourceText ? sourceText.slice(0, 45000) : "",
           examCode: activeCode,
           schoolName,
           schoolSubName,
@@ -539,10 +554,14 @@ export function IsomorphicExamGenerator() {
       if (data.gradingGuideMarkdown) {
         setGradingMarkdown(cleanIsomorphicMarkdown(data.gradingGuideMarkdown));
       }
+      setCompletenessReport(data.completenessReport || null);
 
       setPipelineProgress(100);
       setActiveResultTab("tab2_exam");
-      showToast(`Đã sinh thành công Đề đẳng cấu (Mã đề ${activeCode}) và Hướng dẫn chấm chi tiết!`);
+      const countSummary = data.completenessReport
+        ? ` (${data.completenessReport.generatedTotal}/${data.completenessReport.expectedTotal} câu khớp 100%)`
+        : "";
+      showToast(`Đã sinh thành công Đề đẳng cấu Mã đề ${activeCode}${countSummary} và Hướng dẫn chấm!`);
     } catch (err: any) {
       setErrorMsg(err?.message || "Lỗi ở Giai đoạn 2 (Sinh Đề đẳng cấu).");
     } finally {
@@ -1288,6 +1307,42 @@ export function IsomorphicExamGenerator() {
                 </button>
               </div>
             </div>
+
+            {/* COMPLETENESS VERIFICATION BAR FOR TAB 2 */}
+            {activeResultTab === "tab2_exam" && completenessReport && (
+              <div
+                className={`mt-3 px-3.5 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  completenessReport.isExact100Percent
+                    ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-200"
+                    : "bg-amber-950/60 border-amber-500/40 text-amber-200"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {completenessReport.isExact100Percent
+                      ? `Kiểm duyệt 100%: Đủ chính xác ${completenessReport.generatedTotal}/${completenessReport.expectedTotal} câu, khớp 1-đổi-1 dạng toán đề gốc`
+                      : `Kiểm đếm đề sinh ra: ${completenessReport.generatedTotal}/${completenessReport.expectedTotal} câu`}
+                  </span>
+                </div>
+                {completenessReport.sectionSummary?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {completenessReport.sectionSummary.map((s, idx) => (
+                      <span
+                        key={`${s.sectionId}_${idx}`}
+                        className={`px-2 py-0.5 rounded-md font-medium ${
+                          s.ok
+                            ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/30"
+                            : "bg-amber-500/20 text-amber-200 border border-amber-500/30"
+                        }`}
+                      >
+                        {s.sectionId}: {s.detectedCount}/{s.expectedCount} câu
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* DOCUMENT RENDERING AREA (WHITE PAPER A4 PREVIEW) */}
             <div className="flex-1 mt-4 overflow-y-auto max-h-[800px] pr-1 custom-scrollbar">

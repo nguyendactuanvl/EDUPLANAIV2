@@ -65,10 +65,11 @@ async function startServer() {
   });
 
   let activeVite: any = null;
+  let warmVite: (() => Promise<any>) | null = null;
 
   if (!isProduction) {
-    // Initialize Vite middleware lazily on the first frontend request so port 3000
-    // binds immediately with minimal RAM/CPU and never stalls readiness checks.
+    // Initialize Vite middleware asynchronously so port 3000 binds immediately
+    // with minimal RAM/CPU and never stalls readiness checks.
     let vitePromise: Promise<any> | null = null;
     const getVite = () => {
       if (!vitePromise) {
@@ -93,6 +94,7 @@ async function startServer() {
       }
       return vitePromise;
     };
+    warmVite = getVite;
 
     // Mount Vite dev middleware wrapper
     app.use(async (req, res, next) => {
@@ -143,6 +145,11 @@ async function startServer() {
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on port ${PORT}`);
     console.log(`Local: http://localhost:${PORT}`);
+    if (!isProduction && warmVite) {
+      setImmediate(() => {
+        void warmVite!().catch(() => {});
+      });
+    }
   });
 
   server.on("error", (err: NodeJS.ErrnoException) => {

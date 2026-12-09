@@ -2,9 +2,9 @@ import { apiFetch } from '../lib/apiFetch';
 import { useSubjects } from '../lib/subjects';
 import { exportHtmlToWord, generateDocxBlobFromElement } from '../lib/exportUtils';
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Sparkles, Save, BookOpen, Download, FileText, AlertCircle, Upload, Edit3, Eye, Presentation, TrendingUp, BarChart2, X, Box, BarChart3, Wand2, Cloud, LayoutTemplate, Layers, Cpu, ArrowRight } from "lucide-react";
+import { Sparkles, Save, BookOpen, Download, FileText, AlertCircle, Upload, Edit3, Eye, Presentation, TrendingUp, BarChart2, X, Box, BarChart3, Wand2, Cloud, LayoutTemplate, Layers, Cpu, ArrowRight, ShieldCheck } from "lucide-react";
 import { GoogleDriveSaveModal } from "../components/GoogleDriveSaveModal";
-import { fullPlan } from "../data/mockData";
+import { fullPlan, createPeriodicReviewLessons } from "../data/mockData";
 import { MarkdownRenderer, fixMath } from "../components/MarkdownRenderer";
 import { MathView } from "../components/MathView";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -38,6 +38,7 @@ export function LessonPlan() {
   const [customPeriods, setCustomPeriods] = useState<number>(2);
   const [subject, setSubject] = useState("Toán");
   const [includeInclusiveEducation, setIncludeInclusiveEducation] = useState(false);
+  const [integrateCyberSafetyNLS, setIntegrateCyberSafetyNLS] = useState(false);
   const [disabilityType, setDisabilityType] = useState("Khuyết tật trí tuệ nhẹ / Chậm phát triển / Vận động / Tăng động / Ngôn ngữ / Khiếm thị / Khiếm thính");
   const [uploadedFiles, setUploadedFiles] = useState<{data: string, type: string, name: string}[]>([]);
   
@@ -89,13 +90,38 @@ export function LessonPlan() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
-  // Filter lessons by selected grade
-  const availableLessons = useMemo(() => {
-    return fullPlan.filter(plan => plan.grade === selectedGrade && (plan.subject === subject || (!plan.subject && subject === "Toán")));
+  // Filter lessons by selected grade & subject, and always include the 5 periodic review lessons (1 tiết)
+  const { availableLessons, hasBaseSyllabusLessons } = useMemo(() => {
+    const isMathSubject = subject === "Toán" || subject === "Toán học";
+    const baseLessons = fullPlan.filter(
+      plan =>
+        plan.grade === selectedGrade &&
+        (plan.subject === subject ||
+          ((!plan.subject || plan.subject === "Toán") && isMathSubject))
+    );
+    const existingNames = new Set(baseLessons.map(l => l.lesson.trim().toLowerCase()));
+    const maxStt = baseLessons.reduce((acc, l) => Math.max(acc, l.stt || 0), 0);
+    const missingReviews = createPeriodicReviewLessons(
+      selectedGrade,
+      subject,
+      maxStt + 1
+    ).filter(r => !existingNames.has(r.lesson.trim().toLowerCase()));
+
+    const regularBaseCount = baseLessons.filter(
+      l => !l.note?.includes("Ôn tập định kỳ")
+    ).length;
+
+    return {
+      availableLessons: [...baseLessons, ...missingReviews],
+      hasBaseSyllabusLessons: regularBaseCount > 0,
+    };
   }, [selectedGrade, subject]);
 
   // Find the fully selected lesson object with fallback to first available lesson
   const selectedLesson = useMemo(() => {
+    if (selectedLessonId === "__custom__") {
+      return null;
+    }
     if (!selectedLessonId) {
       return availableLessons.length > 0 ? availableLessons[0] : null;
     }
@@ -104,6 +130,7 @@ export function LessonPlan() {
 
   // Set the first lesson as default when changing grades or subjects
   useEffect(() => {
+    if (selectedLessonId === "__custom__") return;
     if (availableLessons.length > 0) {
       if (!selectedLessonId || !availableLessons.some(l => l.id === selectedLessonId)) {
         setSelectedLessonId(availableLessons[0].id);
@@ -112,6 +139,13 @@ export function LessonPlan() {
       setSelectedLessonId("");
     }
   }, [availableLessons, selectedLessonId]);
+
+  // Auto-sync customPeriods to selected lesson's default periods (e.g. 1 tiết for periodic review lessons)
+  useEffect(() => {
+    if (selectedLesson && selectedLesson.periods) {
+      setCustomPeriods(selectedLesson.periods);
+    }
+  }, [selectedLesson?.id, selectedLesson?.periods]);
   
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -235,7 +269,7 @@ export function LessonPlan() {
       (activeTab === "system" && selectedLesson?.periods) ||
       tpl.recommendedPeriods ||
       2;
-    const skeleton = buildLessonPlanTemplateSkeleton(tpl, {
+    let skeleton = buildLessonPlanTemplateSkeleton(tpl, {
       lesson: lessonTitle,
       subject,
       grade: selectedGrade,
@@ -243,6 +277,15 @@ export function LessonPlan() {
       textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
       requirement: activeTab === "system" ? selectedLesson?.requirement : undefined,
     });
+    if (integrateCyberSafetyNLS) {
+      if (!/Năng lực số\s*&\s*An toàn mạng/i.test(skeleton)) {
+        skeleton = skeleton.replace(
+          /(##\s*I\.\s*MỤC TIÊU[\s\S]*?(?:Năng lực số[^\n]*\n?))/i,
+          `$1   - **Năng lực số & An toàn mạng:** Nhận diện rủi ro số, bảo mật dữ liệu cá nhân/học tập, kiểm chứng nguồn tin và tuân thủ bản quyền/đạo đức số khi sử dụng công cụ số trong môn ${subject}.\n`
+        );
+      }
+      skeleton += `\n\n> **Gợi ý nhiệm vụ tích hợp An toàn mạng (NLS) ở Hoạt động Luyện tập / Vận dụng:** Yêu cầu học sinh kiểm chứng nguồn dữ liệu/kết quả AI, loại bỏ thông tin cá nhân nhạy cảm trước khi chia sẻ sản phẩm học tập trực tuyến và ghi rõ nguồn trích dẫn, bản quyền học liệu phù hợp đặc thù môn ${subject} (Lớp ${selectedGrade}).`;
+    }
     setSuggestion(skeleton);
     setIsEditing(false);
     try {
@@ -292,6 +335,7 @@ export function LessonPlan() {
           subject: subject,
           textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
           includeInclusiveEducation,
+          integrateCyberSafetyNLS,
           ...templatePayloadFields,
         };
       } else if (customLessonName.trim()) {
@@ -307,6 +351,7 @@ export function LessonPlan() {
           subject: subject,
           textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
           includeInclusiveEducation,
+          integrateCyberSafetyNLS,
           ...templatePayloadFields,
         };
       } else {
@@ -331,6 +376,7 @@ export function LessonPlan() {
         stem: tpl.defaultStem,
         files: uploadedFiles,
         includeInclusiveEducation,
+        integrateCyberSafetyNLS,
         ...templatePayloadFields,
       };
     } else if (activeTab === "upgrade") {
@@ -351,7 +397,8 @@ export function LessonPlan() {
           upgradeTemplateMode === "system" && tpl.id !== "standard-cv5512-core"
             ? `${tpl.name} (${tpl.standardRef}): ${tpl.promptDirective}`
             : customTemplateInstructions,
-        includeInclusiveEducation
+        includeInclusiveEducation,
+        integrateCyberSafetyNLS
       };
     } else if (activeTab === "inclusive") {
       const activeLesson = selectedLesson?.lesson || customLessonName.trim();
@@ -401,7 +448,8 @@ export function LessonPlan() {
           lesson: activeLessonName,
           periods: currentPeriods,
           subject: subject,
-          grade: selectedGrade
+          grade: selectedGrade,
+          integrateCyberSafetyNLS
         })
       });
 
@@ -446,7 +494,9 @@ export function LessonPlan() {
       digitalComp: "Sử dụng GeoGebra biểu diễn miền nghiệm của hệ bất phương trình",
       aiComp: "Sử dụng AI (ChatGPT/Gemini) gợi ý các tình huống thực tế tối ưu hóa kinh tế",
       stem: "Bài toán thực tiễn lập kế hoạch sản xuất kinh doanh đạt lợi nhuận cao nhất",
-      textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống"
+      textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
+      includeInclusiveEducation,
+      integrateCyberSafetyNLS
     }, '/api/generate-lesson-plan', "Hệ bất phương trình bậc nhất hai ẩn");
   };
 
@@ -557,17 +607,70 @@ export function LessonPlan() {
                 {availableLessons.length > 0 ? "Chọn Bài học từ Kế hoạch" : "Nhập tên Bài học cần soạn"}
               </label>
               {availableLessons.length > 0 ? (
-                <select 
-                  className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white"
-                  value={selectedLessonId}
-                  onChange={(e) => setSelectedLessonId(e.target.value)}
-                >
-                  {availableLessons.map(lesson => (
-                    <option key={lesson.id} value={lesson.id}>
-                      Bài {lesson.stt}: {lesson.lesson.length > 50 ? lesson.lesson.substring(0, 50) + '...' : lesson.lesson}
-                    </option>
-                  ))}
-                </select>
+                <div className="space-y-3">
+                  <select 
+                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white"
+                    value={selectedLessonId || availableLessons[0]?.id || ""}
+                    onChange={(e) => setSelectedLessonId(e.target.value)}
+                  >
+                    {availableLessons.map(lesson => {
+                      const isReview = lesson.note?.includes("Ôn tập định kỳ");
+                      const shortTitle = lesson.lesson.length > 50 ? lesson.lesson.substring(0, 50) + '...' : lesson.lesson;
+                      return (
+                        <option key={lesson.id} value={lesson.id}>
+                          {isReview
+                            ? `★ ${shortTitle} (${lesson.periods} tiết)`
+                            : `Bài ${lesson.stt}: ${shortTitle} (${lesson.periods} tiết)`}
+                        </option>
+                      );
+                    })}
+                    <option value="__custom__">✏️ Nhập tên bài học khác ngoài kế hoạch...</option>
+                  </select>
+
+                  {(!hasBaseSyllabusLessons || selectedLessonId === "__custom__") && (
+                    <div className="space-y-3">
+                      {!hasBaseSyllabusLessons && selectedLessonId !== "__custom__" && (
+                        <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 text-emerald-800 text-xs rounded-lg">
+                          Đã có sẵn 5 bài ôn tập định kỳ (1 tiết/bài) cho môn <b>{subject}</b> (Lớp {selectedGrade}). Chọn <b>"Nhập tên bài học khác ngoài kế hoạch..."</b> ở danh sách trên nếu muốn soạn bài học tùy chỉnh.
+                        </div>
+                      )}
+                      {selectedLessonId === "__custom__" && (
+                        <>
+                          <input 
+                            type="text" 
+                            placeholder="VD: Bài 1: Mệnh đề / Khái niệm về hàm số..."
+                            className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white text-sm"
+                            value={customLessonName}
+                            onChange={(e) => setCustomLessonName(e.target.value)}
+                          />
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">Số tiết</label>
+                              <input 
+                                type="number" 
+                                min={1}
+                                max={10}
+                                value={customPeriods}
+                                onChange={(e) => setCustomPeriods(Number(e.target.value) || 2)}
+                                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">Tích hợp STEM</label>
+                              <select 
+                                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white text-sm"
+                                defaultValue="Tích hợp STEM thực tiễn"
+                              >
+                                <option value="Tích hợp STEM thực tiễn">Có STEM</option>
+                                <option value="Không">Không</option>
+                              </select>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-3">
                   <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-lg">
@@ -927,18 +1030,61 @@ export function LessonPlan() {
         )}
 
         {activeTab !== 'inclusive' && (
-          <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input 
-                type="checkbox" 
-                checked={includeInclusiveEducation} 
-                onChange={(e) => setIncludeInclusiveEducation(e.target.checked)}
-                className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
-              />
-              <span className="text-xs font-semibold text-indigo-950 leading-tight">
-                Kèm thêm mục "Điều chỉnh KHDH cho HS khuyết tật hòa nhập" vào cuối giáo án đầy đủ
-              </span>
-            </label>
+          <div className="space-y-2.5">
+            {/* Optional Toggle: Tích hợp Năng lực an toàn mạng (NLS) — bên cạnh cấu trúc Công văn 5512 */}
+            <div
+              className={`p-3 rounded-xl border transition-all ${
+                integrateCyberSafetyNLS
+                  ? 'bg-teal-50/90 border-teal-400 shadow-2xs'
+                  : 'bg-slate-50 border-slate-200 hover:border-teal-300'
+              }`}
+            >
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div
+                    className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
+                      integrateCyberSafetyNLS
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-teal-100 text-teal-700'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-xs font-bold text-slate-900 leading-snug">
+                      Tích hợp Năng lực an toàn mạng (NLS)
+                    </span>
+                    <span className="block text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                      Tự động bổ sung tiểu mục <b>Năng lực số &amp; An toàn mạng</b> ở Mục tiêu và thiết kế tối thiểu 01 nhiệm vụ thực hành an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) ở phần Luyện tập hoặc Vận dụng.
+                    </span>
+                  </div>
+                </div>
+                <div className="relative inline-flex items-center shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={integrateCyberSafetyNLS}
+                    onChange={(e) => setIntegrateCyberSafetyNLS(e.target.checked)}
+                    className="sr-only peer"
+                    aria-label="Tích hợp Năng lực an toàn mạng (NLS)"
+                  />
+                  <div className="w-10 h-5.5 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-teal-500 rounded-full peer peer-checked:bg-teal-600 transition-colors after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-[18px]" />
+                </div>
+              </label>
+            </div>
+
+            <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input 
+                  type="checkbox" 
+                  checked={includeInclusiveEducation} 
+                  onChange={(e) => setIncludeInclusiveEducation(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span className="text-xs font-semibold text-indigo-950 leading-tight">
+                  Kèm thêm mục "Điều chỉnh KHDH cho HS khuyết tật hòa nhập" vào cuối giáo án đầy đủ
+                </span>
+              </label>
+            </div>
           </div>
         )}
 

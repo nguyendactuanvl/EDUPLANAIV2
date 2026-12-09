@@ -1509,7 +1509,7 @@ export function ExamGenerator() {
     }
     const enriched = sampleQuestions.map((q: any) => ({
       ...q,
-      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options),
+      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
       solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true),
       explanation: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
     }));
@@ -1539,7 +1539,7 @@ export function ExamGenerator() {
     applyPresetCompetency11();
     const enriched = (SAMPLE_COMPETENCY_EXAM_QUESTIONS_11 as Question[]).map((q: any) => ({
       ...q,
-      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options),
+      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
       solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true),
       explanation: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
     }));
@@ -1582,7 +1582,7 @@ export function ExamGenerator() {
             topic: q.topic || 'Chủ đề bóc tách',
             subtopic: q.subtopic || 'Nội dung kiến thức',
             level: q.level || 'Thông hiểu',
-            content: autoEnrichTextWithVisuals(q.content || (q as any).question || '', false, q.options),
+            content: autoEnrichTextWithVisuals(q.content || (q as any).question || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
             solution: autoEnrichTextWithVisuals((q.solution || q.explanation || "").trim(), true),
             explanation: autoEnrichTextWithVisuals((q.solution || q.explanation || "").trim(), true)
           }));
@@ -1609,7 +1609,7 @@ export function ExamGenerator() {
     const reindexed = parsed.map((q, idx) => ({
       ...q,
       id: currentMaxId + idx + 1,
-      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options),
+      content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
       solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true),
       explanation: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
     }));
@@ -1889,7 +1889,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
           topic: q.topic || 'Chủ đề trọng tâm',
           subtopic: q.subtopic || 'Nội dung kiến thức',
           level: q.level || 'Thông hiểu',
-          content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options),
+          content: autoEnrichTextWithVisuals(q.content || (q as any).question || (q as any).text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
           solution: autoEnrichTextWithVisuals((q.solution || q.explanation || "").trim(), true),
           explanation: autoEnrichTextWithVisuals((q.solution || q.explanation || "").trim(), true)
         })));
@@ -1956,7 +1956,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     if (questions.length === 0) return;
     let count = 0;
     const updated = questions.map((q: any) => {
-      const newContent = autoEnrichTextWithVisuals(q.content || q.question || '', false, q.options);
+      const newContent = autoEnrichTextWithVisuals(q.content || q.question || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation);
       const newSol = autoEnrichTextWithVisuals(q.solution || q.explanation || '', true);
       if (newContent !== (q.content || '') || newSol !== (q.solution || '')) count++;
       return {
@@ -1975,7 +1975,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     if (questions.length === 0) return;
     const processedQuestions = questions.map((q: any) => ({
       ...q,
-      content: autoEnrichTextWithVisuals(q.content || q.question || q.text || '', false, q.options),
+      content: autoEnrichTextWithVisuals(q.content || q.question || q.text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
       solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true),
       explanation: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
     }));
@@ -3756,10 +3756,10 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                      return "Vận dụng cao phương trình, bất phương trình mũ/logarit chứa tham số thực m, hệ phương trình phức tạp.";
                                    }
                                    if (s.includes('tích phân') || s.includes('nguyên hàm')) {
-                                     if (l === 'nb') return "Nhận biết khái niệm nguyên hàm, tính chất nguyên hàm, tích phân và bảng nguyên hàm cơ bản.";
-                                     if (l === 'th') return "Tính nguyên hàm, tích phân bằng phương pháp đổi biến số, từng phần hoặc áp dụng tính chất định nghĩa.";
-                                     if (l === 'vd') return "Vận dụng tích phân để tính diện tích hình phẳng, thể tích vật thể tròn xoay và bài toán chuyển động.";
-                                     return "Vận dụng cao nguyên hàm, tích phân liên quan đến hàm ẩn, bài toán tối ưu kinh tế phức tạp.";
+                                     if (l === 'nb') return "Nhận biết khái niệm nguyên hàm, tính chất nguyên hàm, tích phân và bảng nguyên hàm cơ bản (SGK GDPT 2018).";
+                                     if (l === 'th') return "Tính nguyên hàm, tích phân của các hàm số cơ bản trong chương trình GDPT 2018 ($x^\\alpha$, $\\frac{1}{x}$, $e^x$, $a^x$, $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$) bằng bảng nguyên hàm và tính chất tuyến tính.";
+                                     if (l === 'vd') return "Vận dụng tích phân để tính diện tích hình phẳng, thể tích vật thể tròn xoay và bài toán chuyển động, thực tiễn.";
+                                     return "Vận dụng cao nguyên hàm, tích phân gắn với bài toán mô hình hóa thực tiễn, đồ thị và tối ưu.";
                                    }
                                    if (s.includes('xác suất') || s.includes('tổ hợp') || s.includes('nhị thức')) {
                                      if (l === 'nb') return "Nhận biết hoán vị, chỉnh hợp, tổ hợp, quy tắc cộng, quy tắc nhân cơ bản.";
@@ -7241,13 +7241,31 @@ Lời giải: Tiệm cận ngang là $y = 1$ nên ý c sai.`);
         examTitle={examName || `ĐỀ KIỂM TRA MÔN TOÁN - KHỐI ${grade} NĂM HỌC 2025-2026`}
         onApplyToExam={(cfg) => {
           setExamName(cfg.examName);
+          if (cfg.schoolLevel) {
+            setSchoolLevel(cfg.schoolLevel);
+          }
           if (cfg.subject) {
             setSubject(cfg.subject);
           }
           setGrade(cfg.grade);
+          if (cfg.durationMinutes) {
+            setDuration(cfg.durationMinutes);
+          }
           setQCounts(cfg.qCounts);
+          setQEnabled({
+            mc: (cfg.qCounts?.mc || 0) > 0,
+            tf: (cfg.qCounts?.tf || 0) > 0,
+            sa: (cfg.qCounts?.sa || 0) > 0,
+            essay: (cfg.qCounts?.essay || 0) > 0
+          });
           if (cfg.topics && cfg.topics.length > 0) {
             setSelectedTopics(cfg.topics);
+          }
+          if (cfg.matrixRows && cfg.matrixRows.length > 0) {
+            setCompetencyMatrixRows(cfg.matrixRows);
+          }
+          if (cfg.specUnits && cfg.specUnits.length > 0) {
+            setCompetencySpecRows(cfg.specUnits);
           }
           setMatrixViewMode('competency');
           setShowCompetencyMatrixModal(false);

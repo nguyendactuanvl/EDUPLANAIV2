@@ -16,7 +16,9 @@ import {
   MatrixRowItem,
   SpecUnitItem,
   SAMPLE_COMPETENCY_MATRIX_11,
-  SAMPLE_SPEC_LIST_11
+  SAMPLE_SPEC_LIST_11,
+  MATRIX_SUBJECT_CATALOG,
+  getSchoolLevelForGrade
 } from '../data/matrixLibraryData';
 import { AiMatrixSuggestModal } from './AiMatrixSuggestModal';
 import { MatrixVisualCharts } from './matrix/MatrixVisualCharts';
@@ -159,6 +161,8 @@ interface CompetencyMatrixModalProps {
     examName: string;
     subject?: string;
     grade: string;
+    schoolLevel?: 'Tiểu học' | 'THCS' | 'THPT';
+    durationMinutes?: number;
     qCounts: { mc: number; tf: number; sa: number; essay: number };
     totalPoints: number;
     topics: string[];
@@ -212,10 +216,12 @@ export function CompetencyMatrixModal({
 
   // Filter & Search states in Library tab
   const [originFilter, setOriginFilter] = useState<'all' | 'system' | 'custom'>('all');
+  const [levelFilter, setLevelFilter] = useState<'all' | 'Tiểu học' | 'THCS' | 'THPT'>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [gradeFilter, setGradeFilter] = useState<string>('all');
   const [semesterFilter, setSemesterFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState<number>(24);
   
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [appliedNotification, setAppliedNotification] = useState<string | null>(null);
@@ -429,12 +435,38 @@ export function CompetencyMatrixModal({
     return [...customTemplates, ...ALL_MATRIX_TEMPLATES];
   }, [customTemplates]);
 
+  // Dynamic grade & subject filter lists based on selected school level / grade
+  const availableGradeOptions = useMemo(() => {
+    if (levelFilter === 'Tiểu học') return ['1', '2', '3', '4', '5'];
+    if (levelFilter === 'THCS') return ['6', '7', '8', '9'];
+    if (levelFilter === 'THPT') return ['10', '11', '12'];
+    return ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+  }, [levelFilter]);
+
+  const availableSubjectOptions = useMemo(() => {
+    return MATRIX_SUBJECT_CATALOG.filter(sub => {
+      if (gradeFilter !== 'all') {
+        return sub.grades.includes(gradeFilter as any);
+      }
+      if (levelFilter !== 'all') {
+        return sub.levels.includes(levelFilter);
+      }
+      return true;
+    });
+  }, [levelFilter, gradeFilter]);
+
+  // Reset pagination when filters change
+  useEffect(() => {
+    setVisibleCount(24);
+  }, [originFilter, levelFilter, subjectFilter, gradeFilter, semesterFilter, searchQuery]);
+
   // Filter templates list
   const filteredTemplates = useMemo(() => {
     return allAvailableTemplates.filter(tpl => {
       const isCustom = tpl.id.startsWith('custom_') || tpl.id.startsWith('imported_');
       if (originFilter === 'custom' && !isCustom) return false;
       if (originFilter === 'system' && isCustom) return false;
+      if (levelFilter !== 'all' && getSchoolLevelForGrade(tpl.grade) !== levelFilter) return false;
       if (subjectFilter !== 'all' && tpl.subjectId !== subjectFilter) return false;
       if (gradeFilter !== 'all' && tpl.grade !== gradeFilter) return false;
       if (semesterFilter !== 'all' && tpl.semester !== semesterFilter) return false;
@@ -442,13 +474,18 @@ export function CompetencyMatrixModal({
         const q = searchQuery.toLowerCase();
         const inTitle = tpl.title.toLowerCase().includes(q);
         const inSub = tpl.subjectName.toLowerCase().includes(q);
+        const inGrade = `lớp ${tpl.grade}`.includes(q) || `khối ${tpl.grade}`.includes(q);
         const inDesc = tpl.description.toLowerCase().includes(q);
         const inTopics = tpl.topicsList?.some(t => t.toLowerCase().includes(q));
-        if (!inTitle && !inSub && !inDesc && !inTopics) return false;
+        if (!inTitle && !inSub && !inGrade && !inDesc && !inTopics) return false;
       }
       return true;
     });
-  }, [allAvailableTemplates, originFilter, subjectFilter, gradeFilter, semesterFilter, searchQuery]);
+  }, [allAvailableTemplates, originFilter, levelFilter, subjectFilter, gradeFilter, semesterFilter, searchQuery]);
+
+  const displayedTemplates = useMemo(() => {
+    return filteredTemplates.slice(0, visibleCount);
+  }, [filteredTemplates, visibleCount]);
 
   const isVinhLoc = useMemo(() => {
     return matrixData.some(r => r && (r.nlc || r.ds || r.tln || r.tl)) ||
@@ -858,19 +895,28 @@ export function CompetencyMatrixModal({
   // Apply to Exam Generator
   const handleApplyConfig = (templateToApply?: ExamMatrixTemplate) => {
     const tpl = templateToApply || currentTemplate;
+    const isDirectFromLibrary = Boolean(templateToApply);
+    const resolvedRows = isDirectFromLibrary ? normalizeMatrixRows(tpl.matrixRows) : matrixData;
+    const resolvedSpecs = isDirectFromLibrary ? normalizeSpecUnits(tpl.specUnits) : specData;
+    const resolvedTopics = isDirectFromLibrary
+      ? (tpl.topicsList && tpl.topicsList.length > 0 ? tpl.topicsList : Array.from(new Set(resolvedRows.map(r => r.topic))))
+      : groupedTopics.map(g => g.topic);
+
     if (onApplyToExam) {
       onApplyToExam({
-        examName: title || tpl.title,
+        examName: isDirectFromLibrary ? tpl.title : (title || tpl.title),
         subject: tpl.subjectName,
         grade: tpl.grade,
+        schoolLevel: getSchoolLevelForGrade(tpl.grade),
+        durationMinutes: tpl.durationMinutes,
         qCounts: tpl.qCounts,
         totalPoints: tpl.totalPoints,
-        topics: groupedTopics.map(g => g.topic),
-        matrixRows: matrixData,
-        specUnits: specData
+        topics: resolvedTopics,
+        matrixRows: resolvedRows,
+        specUnits: resolvedSpecs
       });
     }
-    setAppliedNotification(`Đã đồng bộ ma trận môn ${tpl.subjectName} vào Đề thi thành công!`);
+    setAppliedNotification(`Đã đồng bộ ma trận môn ${tpl.subjectName} Lớp ${tpl.grade} (${tpl.semester}) vào Đề thi thành công!`);
     setTimeout(() => {
       setAppliedNotification(null);
       onClose();
@@ -1142,7 +1188,7 @@ export function CompetencyMatrixModal({
                     <span>Kho Mẫu Ma Trận & Bản Đặc Tả GDPT 2018 Đa Môn Học</span>
                   </h3>
                   <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
-                    Tuyển tập các mẫu ma trận năng lực và bảng đặc tả chuẩn của Bộ GD&ĐT dành cho các môn <strong>Toán học, Vật lí, Hóa học, Sinh học, Tiếng Anh, Ngữ văn</strong>. Thầy/cô có thể lưu các ma trận đã thiết kế thành file mẫu cá nhân, xuất/nhập file JSON để tái sử dụng tức thì cho các kỳ thi sau.
+                    Tuyển tập đầy đủ <strong>{ALL_MATRIX_TEMPLATES.length} mẫu ma trận & bảng đặc tả chuẩn GDPT 2018</strong> cho cả 3 cấp học <strong>Tiểu học (Lớp 1–5), THCS (Lớp 6–9), THPT (Lớp 10–12)</strong>, đầy đủ tất cả môn học và đủ 4 kì kiểm tra (<strong>Giữa kì I, Cuối kì I, Giữa kì II, Cuối kì II</strong>) theo Thông tư 27/2020, Thông tư 22/2021 và Công văn 7991/BGDĐT mới nhất.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -1194,121 +1240,209 @@ export function CompetencyMatrixModal({
                 </div>
               </div>
 
-              {/* Thanh lọc & Tìm kiếm */}
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
-                <div className="flex items-center gap-2 flex-wrap flex-1">
-                  
-                  {/* Lọc Nguồn mẫu */}
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <span className="text-[11px] font-bold text-slate-400 px-1.5">Nguồn:</span>
-                    {[
-                      { id: 'all', label: `Tất cả (${allAvailableTemplates.length})` },
-                      { id: 'custom', label: `⭐ Mẫu của tôi (${customTemplates.length})` },
-                      { id: 'system', label: `GDPT 2018 (${ALL_MATRIX_TEMPLATES.length})` }
-                    ].map(og => (
-                      <button
-                        key={og.id}
-                        type="button"
-                        onClick={() => setOriginFilter(og.id as any)}
-                        className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
-                          originFilter === og.id
-                            ? 'bg-amber-500 text-slate-950 shadow-2xs font-black'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                        }`}
-                      >
-                        {og.label}
-                      </button>
-                    ))}
+              {/* Thanh lọc & Tìm kiếm đa cấp học (Lớp 1 - 12) */}
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Lọc Nguồn mẫu */}
+                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                      <span className="text-[11px] font-bold text-slate-400 px-1.5">Nguồn:</span>
+                      {[
+                        { id: 'all', label: `Tất cả (${allAvailableTemplates.length})` },
+                        { id: 'custom', label: `⭐ Mẫu của tôi (${customTemplates.length})` },
+                        { id: 'system', label: `GDPT 2018 (${ALL_MATRIX_TEMPLATES.length})` }
+                      ].map(og => (
+                        <button
+                          key={og.id}
+                          type="button"
+                          onClick={() => setOriginFilter(og.id as any)}
+                          className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                            originFilter === og.id
+                              ? 'bg-amber-500 text-slate-950 shadow-2xs font-black'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          }`}
+                        >
+                          {og.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Lọc Cấp học */}
+                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                      <span className="text-[11px] font-bold text-slate-400 px-1.5">Cấp học:</span>
+                      {[
+                        { id: 'all', label: 'Tất cả (1–12)' },
+                        { id: 'Tiểu học', label: 'Tiểu học (1–5)' },
+                        { id: 'THCS', label: 'THCS (6–9)' },
+                        { id: 'THPT', label: 'THPT (10–12)' }
+                      ].map(lv => (
+                        <button
+                          key={lv.id}
+                          type="button"
+                          onClick={() => {
+                            const nextLevel = lv.id as 'all' | 'Tiểu học' | 'THCS' | 'THPT';
+                            setLevelFilter(nextLevel);
+                            if (nextLevel !== 'all' && gradeFilter !== 'all' && getSchoolLevelForGrade(gradeFilter) !== nextLevel) {
+                              setGradeFilter('all');
+                            }
+                            if (nextLevel !== 'all' && subjectFilter !== 'all') {
+                              const foundSub = MATRIX_SUBJECT_CATALOG.find(s => s.id === subjectFilter);
+                              if (foundSub && !foundSub.levels.includes(nextLevel)) {
+                                setSubjectFilter('all');
+                              }
+                            }
+                          }}
+                          className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                            levelFilter === lv.id
+                              ? 'bg-purple-600 text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          }`}
+                        >
+                          {lv.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Lọc Kì kiểm tra */}
+                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                      <span className="text-[11px] font-bold text-slate-400 px-1.5">Kì kiểm tra:</span>
+                      {[
+                        { id: 'all', label: 'Tất cả' },
+                        { id: 'Giữa kì I', label: 'Giữa kì I' },
+                        { id: 'Cuối kì I', label: 'Cuối kì I' },
+                        { id: 'Giữa kì II', label: 'Giữa kì II' },
+                        { id: 'Cuối kì II', label: 'Cuối kì II' }
+                      ].map(sem => (
+                        <button
+                          key={sem.id}
+                          type="button"
+                          onClick={() => setSemesterFilter(sem.id)}
+                          className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                            semesterFilter === sem.id
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          }`}
+                        >
+                          {sem.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  {/* Lọc Môn học */}
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <span className="text-[11px] font-bold text-slate-400 px-1.5">Môn:</span>
-                    {[
-                      { id: 'all', label: 'Tất cả' },
-                      { id: 'toan', label: 'Toán' },
-                      { id: 'vat_li', label: 'Vật lí' },
-                      { id: 'hoa_hoc', label: 'Hóa học' },
-                      { id: 'sinh_hoc', label: 'Sinh học' },
-                      { id: 'tieng_anh', label: 'Tiếng Anh' },
-                      { id: 'ngu_van', label: 'Ngữ văn' }
-                    ].map(sub => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        onClick={() => setSubjectFilter(sub.id)}
-                        className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
-                          subjectFilter === sub.id
-                            ? 'bg-indigo-600 text-white shadow-2xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Thanh lọc nhanh 2 tầng: Tầng 1 - Khối */}
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <span className="text-[11px] font-bold text-slate-400 px-1.5">Khối:</span>
-                    {['all', '10', '11', '12'].map(gr => (
-                      <button
-                        key={gr}
-                        type="button"
-                        onClick={() => setGradeFilter(gr)}
-                        className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
-                          gradeFilter === gr
-                            ? 'bg-blue-600 text-white shadow-2xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                        }`}
-                      >
-                        {gr === 'all' ? 'Tất cả' : `Khối ${gr}`}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Thanh lọc nhanh 2 tầng: Tầng 2 - Kì kiểm tra */}
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
-                    <span className="text-[11px] font-bold text-slate-400 px-1.5">Kì kiểm tra:</span>
-                    {[
-                      { id: 'all', label: 'Tất cả' },
-                      { id: 'Giữa kì I', label: 'Giữa kì I' },
-                      { id: 'Cuối kì I', label: 'Cuối kì I' },
-                      { id: 'Giữa kì II', label: 'Giữa kì II' },
-                      { id: 'Cuối kì II', label: 'Cuối kì II' }
-                    ].map(sem => (
-                      <button
-                        key={sem.id}
-                        type="button"
-                        onClick={() => setSemesterFilter(sem.id)}
-                        className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
-                          semesterFilter === sem.id
-                            ? 'bg-emerald-600 text-white shadow-2xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                        }`}
-                      >
-                        {sem.label}
-                      </button>
-                    ))}
+                  {/* Tìm kiếm */}
+                  <div className="relative w-full lg:w-64 shrink-0">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      placeholder="Tìm theo môn, lớp, chủ đề..."
+                      className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
+                    />
                   </div>
                 </div>
 
-                {/* Tìm kiếm */}
-                <div className="relative w-full lg:w-72">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="Tìm theo môn, chủ đề, bài..."
-                    className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500"
-                  />
+                {/* Lọc Khối (Lớp 1 - 12) */}
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-400 px-1.5">Khối:</span>
+                  {['all', ...availableGradeOptions].map(gr => (
+                    <button
+                      key={gr}
+                      type="button"
+                      onClick={() => {
+                        setGradeFilter(gr);
+                        if (gr !== 'all' && subjectFilter !== 'all') {
+                          const foundSub = MATRIX_SUBJECT_CATALOG.find(s => s.id === subjectFilter);
+                          if (foundSub && !foundSub.grades.includes(gr as any)) {
+                            setSubjectFilter('all');
+                          }
+                        }
+                      }}
+                      className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                        gradeFilter === gr
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      {gr === 'all' ? 'Tất cả' : `Lớp ${gr}`}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Lọc Môn học */}
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-400 px-1.5">Môn:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSubjectFilter('all')}
+                    className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                      subjectFilter === 'all'
+                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    Tất cả
+                  </button>
+                  {availableSubjectOptions.map(sub => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setSubjectFilter(sub.id)}
+                      className={`px-2 py-1 text-xs font-bold rounded cursor-pointer transition-all ${
+                        subjectFilter === sub.id
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      {sub.shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 px-1">
+                  <span>
+                    Hiển thị <strong className="text-indigo-700 dark:text-indigo-300">{displayedTemplates.length}</strong> / <strong>{filteredTemplates.length}</strong> mẫu ma trận phù hợp
+                  </span>
+                  {(levelFilter !== 'all' || gradeFilter !== 'all' || subjectFilter !== 'all' || semesterFilter !== 'all' || searchQuery.trim() !== '') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLevelFilter('all');
+                        setGradeFilter('all');
+                        setSubjectFilter('all');
+                        setSemesterFilter('all');
+                        setSearchQuery('');
+                      }}
+                      className="text-indigo-600 hover:text-indigo-800 font-bold underline cursor-pointer"
+                    >
+                      Đặt lại bộ lọc
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Lưới danh sách các Card Mẫu Ma Trận */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredTemplates.map(tpl => {
+              {filteredTemplates.length === 0 ? (
+                <div className="text-center py-12 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">Không tìm thấy mẫu ma trận nào phù hợp với bộ lọc hiện tại.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOriginFilter('all');
+                      setLevelFilter('all');
+                      setGradeFilter('all');
+                      setSubjectFilter('all');
+                      setSemesterFilter('all');
+                      setSearchQuery('');
+                    }}
+                    className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 cursor-pointer"
+                  >
+                    Xem toàn bộ {allAvailableTemplates.length} mẫu ma trận
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {displayedTemplates.map(tpl => {
                   const isCurrent = tpl.id === currentTemplate.id;
                   return (
                     <div
@@ -1437,6 +1571,27 @@ export function CompetencyMatrixModal({
                   );
                 })}
               </div>
+              )}
+
+              {/* Nút tải thêm để giữ tốc độ mượt mà khi xem tất cả 390+ mẫu */}
+              {filteredTemplates.length > displayedTemplates.length && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(prev => prev + 24)}
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-xs transition-all cursor-pointer"
+                  >
+                    Xem thêm (+{Math.min(24, filteredTemplates.length - displayedTemplates.length)} mẫu)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(filteredTemplates.length)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                  >
+                    Hiển thị tất cả ({filteredTemplates.length} mẫu)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

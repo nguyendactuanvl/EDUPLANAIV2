@@ -7,12 +7,132 @@
  */
 
 /**
+ * Làm sạch các chuỗi LaTeX trần trụi (vd: -\frac{1}{3}, \sqrt{2}, \pi, $...$) nằm bên trong thẻ <text> của SVG
+ * để không bao giờ hiển thị nguyên văn mã LaTeX trên đồ thị hoặc hình vẽ.
+ */
+export function sanitizeSvgLatexLabels(svg: string): string {
+  if (!svg || typeof svg !== 'string') return svg || '';
+  if (!svg.includes('<text') || (!svg.includes('\\') && !svg.includes('$'))) return svg;
+
+  const replaceBalancedFrac = (input: string): string => {
+    let out = input.replace(/\\(?:d|t)?frac\b/g, '\\frac');
+    let guard = 0;
+    while (out.includes('\\frac') && guard++ < 12) {
+      const idx = out.indexOf('\\frac');
+      let pos = idx + 5;
+      while (pos < out.length && /\s/.test(out[pos])) pos++;
+      if (out[pos] !== '{') break;
+      let depth = 0;
+      let numEnd = -1;
+      for (let i = pos; i < out.length; i++) {
+        if (out[i] === '{') depth++;
+        else if (out[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            numEnd = i;
+            break;
+          }
+        }
+      }
+      if (numEnd === -1) break;
+      const num = out.slice(pos + 1, numEnd).trim();
+      let denStart = numEnd + 1;
+      while (denStart < out.length && /\s/.test(out[denStart])) denStart++;
+      if (out[denStart] !== '{') break;
+      depth = 0;
+      let denEnd = -1;
+      for (let i = denStart; i < out.length; i++) {
+        if (out[i] === '{') depth++;
+        else if (out[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            denEnd = i;
+            break;
+          }
+        }
+      }
+      if (denEnd === -1) break;
+      const den = out.slice(denStart + 1, denEnd).trim();
+      const needsNumParens = /[+\-]/.test(num.replace(/^-/, ''));
+      const needsDenParens = /[+\-\s]/.test(den.replace(/^-/, ''));
+      const formatted = `${needsNumParens ? `(${num})` : num}/${needsDenParens ? `(${den})` : den}`;
+      out = out.slice(0, idx) + formatted + out.slice(denEnd + 1);
+    }
+    return out;
+  };
+
+  const toSuperscript = (exp: string): string => {
+    const map: Record<string, string> = {
+      '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+      '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+      '+': '⁺', '-': '⁻', 'n': 'ⁿ', 'x': 'ˣ'
+    };
+    const trimmed = exp.trim();
+    if (/^[0-9+\-nx]+$/.test(trimmed)) {
+      return trimmed.split('').map(c => map[c] || c).join('');
+    }
+    return `^(${trimmed})`;
+  };
+
+  const cleanLatexSnippet = (raw: string): string => {
+    if (!raw || (!raw.includes('\\') && !raw.includes('$') && !raw.includes('^'))) return raw;
+    let s = raw.replace(/\$\$/g, '').replace(/\$/g, '');
+    s = s.replace(/\\(?:left|right|displaystyle|textstyle|limits)\b/g, '');
+    s = s.replace(/\\text\s*\{([^{}]*)\}/g, '$1');
+    s = replaceBalancedFrac(s);
+    s = s.replace(/\\sqrt\s*\[([^\]]+)\]\s*\{([^{}]+)\}/g, 'ⁿ√($2)');
+    s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_m, inner) => (inner.length <= 2 ? `√${inner}` : `√(${inner})`));
+    s = s
+      .replace(/\\infty\b/g, '∞')
+      .replace(/\\pi\b/g, 'π')
+      .replace(/\\alpha\b/g, 'α')
+      .replace(/\\beta\b/g, 'β')
+      .replace(/\\gamma\b/g, 'γ')
+      .replace(/\\Delta\b/g, 'Δ')
+      .replace(/\\delta\b/g, 'δ')
+      .replace(/\\theta\b/g, 'θ')
+      .replace(/\\varphi\b|\\phi\b/g, 'φ')
+      .replace(/\\omega\b/g, 'ω')
+      .replace(/\\leq?\b/g, '≤')
+      .replace(/\\geq?\b/g, '≥')
+      .replace(/\\neq?\b/g, '≠')
+      .replace(/\\pm\b/g, '±')
+      .replace(/\\cdot\b/g, '·')
+      .replace(/\\times\b/g, '×')
+      .replace(/\\sin\b/g, 'sin')
+      .replace(/\\cos\b/g, 'cos')
+      .replace(/\\tan\b/g, 'tan')
+      .replace(/\\cot\b/g, 'cot')
+      .replace(/\\ln\b/g, 'ln')
+      .replace(/\\log\b/g, 'log')
+      .replace(/\\,|\\;|\\!|\\quad|\\qquad/g, ' ')
+      .replace(/\^\{([^{}]+)\}/g, (_m, exp) => toSuperscript(exp))
+      .replace(/\^(\d)/g, (_m, d) => toSuperscript(d))
+      .replace(/\{([^{}]+)\}/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return s;
+  };
+
+  return svg.replace(/(<text\b[^>]*>)([\s\S]*?)(<\/text>)/gi, (_full, openTag, inner, closeTag) => {
+    if (!inner || (!inner.includes('\\') && !inner.includes('$'))) return _full;
+    if (inner.includes('<tspan')) {
+      const cleanedInner = inner.replace(/(<tspan\b[^>]*>)([\s\S]*?)(<\/tspan>)/gi, (_tf: string, tOpen: string, tInner: string, tClose: string) => {
+        return `${tOpen}${cleanLatexSnippet(tInner)}${tClose}`;
+      });
+      return `${openTag}${cleanedInner}${closeTag}`;
+    }
+    return `${openTag}${cleanLatexSnippet(inner)}${closeTag}`;
+  });
+}
+
+/**
  * Loại bỏ hoàn toàn các thẻ <script>...</script> khỏi chuỗi HTML / SVG trước khi truyền vào dangerouslySetInnerHTML
  * Giúp ngăn chặn triệt để lỗi React: "Encountered a script tag while rendering React component"
  */
 export function sanitizeSvgOrHtmlForReact(html: string): string {
   if (!html || typeof html !== 'string') return '';
-  return html
+  const noScripts = html
     .replace(/<script[^>]*type=["']text\/tikz["'][^>]*>([\s\S]*?)<\/script>/gi, (_m, inner) => {
       const trimmed = (inner || '').trim();
       if (!trimmed) return '';
@@ -24,6 +144,10 @@ export function sanitizeSvgOrHtmlForReact(html: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<script[^>]*>/gi, '')
     .replace(/<\/script>/gi, '');
+  if (noScripts.includes('<svg') && noScripts.includes('<text')) {
+    return sanitizeSvgLatexLabels(noScripts);
+  }
+  return noScripts;
 }
 
 const HTML_MEDIA_TAG_RE = /<img\b[^>]*>|<svg-wrapper\b[\s\S]*?<\/svg-wrapper>|<tikz-diagram\b[\s\S]*?<\/tikz-diagram>/gi;
@@ -297,18 +421,46 @@ export function wrapFractionAndNegativePowers(text: string): string {
   if (!text) return '';
   let s = String(text);
 
-  // 1. {-2}^n, {-3}^{n+1}, {-a}^n -> \left(-2\right)^n
-  s = s.replace(/(?<!\\left\s*\(|\()\{\s*(-\s*(?:[0-9]+(?:\.[0-9]+)?|[a-zA-Z]))\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+  // -1. Chuẩn hóa ký hiệu lượng giác không có trong SGK GDPT 2018 Việt Nam (\sec^2 x -> \frac{1}{\cos^2 x}, \csc^2 x -> \frac{1}{\sin^2 x})
+  if (/\\(?:sec|csc)\b|\\operatorname\s*\{\s*(?:sec|csc|cosec)\s*\}/i.test(s)) {
+    const trigArg = `(\\([^()\\n$]+\\)|\\d*(?:\\\\theta|\\\\alpha|\\\\beta|\\\\varphi|[xtyu])(?=(?:d[xtyu]\\b|[^a-zA-Z]|$)))`;
+    s = s
+      .replace(new RegExp(`(?:\\\\sec|\\\\operatorname\\s*\\{\\s*sec\\s*\\})\\s*\\^\\s*\\{?\\s*2\\s*\\}?\\s*${trigArg}`, 'g'), '\\frac{1}{\\cos^2 $1}')
+      .replace(new RegExp(`(?:\\\\csc|\\\\operatorname\\s*\\{\\s*(?:csc|cosec)\\s*\\})\\s*\\^\\s*\\{?\\s*2\\s*\\}?\\s*${trigArg}`, 'g'), '\\frac{1}{\\sin^2 $1}')
+      .replace(new RegExp(`(?:\\\\sec|\\\\operatorname\\s*\\{\\s*sec\\s*\\})\\s*${trigArg}`, 'g'), '\\frac{1}{\\cos $1}')
+      .replace(new RegExp(`(?:\\\\csc|\\\\operatorname\\s*\\{\\s*(?:csc|cosec)\\s*\\})\\s*${trigArg}`, 'g'), '\\frac{1}{\\sin $1}');
+  }
 
-  // 2. {\frac{a}{b}}^n hoặc {-\frac{a}{b}}^n -> \left(\frac{a}{b}\right)^n
-  s = s.replace(/(?<!\\left\s*\(|\()\{\s*(-?\\frac\{[^{}]+\}\{[^{}]+\})\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+  // 0. Sửa cận tích phân/tổng bị thiếu ngoặc nhọn hoặc bị bọc ngoặc tròn sai (vd: \int_(-1)^1, \int_\left(-1\right)^1, \int_-1^1 -> \int_{-1}^1)
+  s = s.replace(
+    /(\\(?:i{1,3}nt|oint|sum|prod)(?:\s*\\limits)?|\\right\|)\s*_\s*(?:\\left)?\(\s*([^()\n$]{1,40}?)\s*(?:\\right)?\)/g,
+    '$1_{$2}'
+  );
+  s = s.replace(
+    /(\\(?:i{1,3}nt|oint|sum|prod)(?:\s*\\limits)?|\\right\|)\s*_\s*(-\s*(?:\d+(?:[.,]\d+)?|[a-zA-Z]|\\pi|\\infty))\s*\^/g,
+    '$1_{$2}^'
+  );
+  s = s.replace(
+    /(\\(?:i{1,3}nt|oint|sum|prod)(?:\s*\\limits)?|\\right\|)(?:\s*_(?:\{[^{}]+\}|[a-zA-Z0-9]))\s*\^\s*(?:\\left)?\(\s*([^()\n$]{1,40}?)\s*(?:\\right)?\)/g,
+    (m, op, upper) => m.replace(/\^\s*(?:\\left)?\(\s*[^()\n$]{1,40}?\s*(?:\\right)?\)/, `^{${upper}}`)
+  );
+  s = s.replace(
+    /(\\(?:i{1,3}nt|oint|sum|prod)(?:\s*\\limits)?|\\right\|)(\s*_(?:\{[^{}]+\}|[a-zA-Z0-9]))\s*\^\s*(-\s*(?:\d+(?:[.,]\d+)?|[a-zA-Z]|\\pi|\\infty))(?![0-9a-zA-Z])/g,
+    '$1$2^{$3}'
+  );
 
-  // 3. \frac{a}{b}^n hoặc -\frac{a}{b}^n -> \left(\frac{a}{b}\right)^n
-  s = s.replace(/(?<!\\left\s*\(|\()(?<![\w\\])(-?\\frac\{[^{}]+\}\{[^{}]+\})\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+  // 1. {-2}^n, {-3}^{n+1}, {-a}^n -> \left(-2\right)^n (TUYỆT ĐỐI KHÔNG động vào cận sau dấu _ hoặc ^ như \int_{-1}^{1})
+  s = s.replace(/(?<!\\left\s*\(|\(|_\s*|\^\s*)\{\s*(-\s*(?:[0-9]+(?:\.[0-9]+)?|[a-zA-Z]))\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
 
-  // 4. Phân số có biểu thức lồng dấu ngoặc nhọn: {\frac{\sqrt{2}}{3}}^n hoặc \frac{\sqrt{2}}{3}^n
-  s = s.replace(/(?<!\\left\s*\(|\()\{\s*(-?\\frac\{(?:[^{}]|\{[^{}]*\})+\}\{(?:[^{}]|\{[^{}]*\})+\})\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
-  s = s.replace(/(?<!\\left\s*\(|\()(?<![\w\\])(-?\\frac\{(?:[^{}]|\{[^{}]*\})+\}\{(?:[^{}]|\{[^{}]*\})+\})\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+  // 2. {\frac{a}{b}}^n hoặc {-\frac{a}{b}}^n -> \left(\frac{a}{b}\right)^n (bỏ qua cận sau dấu _ hoặc ^)
+  s = s.replace(/(?<!\\left\s*\(|\(|_\s*|\^\s*)\{\s*(-?\\frac\{[^{}]+\}\{[^{}]+\})\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+
+  // 3. \frac{a}{b}^n hoặc -\frac{a}{b}^n -> \left(\frac{a}{b}\right)^n (bỏ qua cận sau dấu _ hoặc ^)
+  s = s.replace(/(?<!\\left\s*\(|\(|_\s*|\^\s*)(?<![\w\\])(-?\\frac\{[^{}]+\}\{[^{}]+\})\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+
+  // 4. Phân số có biểu thức lồng dấu ngoặc nhọn: {\frac{\sqrt{2}}{3}}^n hoặc \frac{\sqrt{2}}{3}^n (bỏ qua cận sau dấu _ hoặc ^)
+  s = s.replace(/(?<!\\left\s*\(|\(|_\s*|\^\s*)\{\s*(-?\\frac\{(?:[^{}]|\{[^{}]*\})+\}\{(?:[^{}]|\{[^{}]*\})+\})\s*\}\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
+  s = s.replace(/(?<!\\left\s*\(|\(|_\s*|\^\s*)(?<![\w\\])(-?\\frac\{(?:[^{}]|\{[^{}]*\})+\}\{(?:[^{}]|\{[^{}]*\})+\})\^(\{?[^{}\s\$,]+\}?)/g, '\\left($1\\right)^$2');
 
   // 5. Trong dãy số / cấp số nhân / giới hạn dạng u_n = -2^n hoặc q = -2 => (-2)^n
   s = s.replace(/(\bu_n\s*=\s*)(-\s*[0-9]+)\^([a-zA-Z0-9]+|\{[^}]+\})/g, '$1\\left($2\\right)^$3');
@@ -1361,12 +1513,15 @@ export function sanitizeLatexMathAndDelimiters(raw: string): string {
         });
       }
 
-      // b. Bọc Tích phân, Đạo hàm, Giới hạn, Tổng, Tích
+      // b. Bọc Tích phân, Đạo hàm, Giới hạn, Tổng, Tích (gộp trọn vế trái S =, V = \pi nếu đi liền)
       if (p.includes('\\int')) {
-        p = p.replace(/(?<![\$\\\w])(\\int(?:_\{[^{}]*\}|\^\{[^{}]*\}|_[a-zA-Z0-9\-+\\infty]+|\^[a-zA-Z0-9\-+\\infty]+)*[^\n$]*?(?:d[xtus\theta]|\\mathrm\{d\}[xtus]))/g, (match) => {
-          if (match.includes('$')) return match;
-          return saveMath(`$${match.trim()}$`);
-        });
+        p = p.replace(
+          /(?<![\$\\\w])((?:(?:[A-Za-z](?:_(?:\{[^{}]+\}|[A-Za-z0-9]+)|\([a-zA-Z]\))?\s*=\s*)?(?:[+-]?\s*(?:\d+(?:\/\d+)?|\\frac\{[^{}]+\}\{[^{}]+\}|\d*\\pi)\s*(?:\\cdot\s*)?)?)?\\int(?:\s*\\limits)?(?:_\{[^{}]*\}|\^\{[^{}]*\}|_[a-zA-Z0-9\-+\\]+|\^[a-zA-Z0-9\-+\\]+)*[^\n$\u00C0-\u1EF9]*?(?:d[xtus\theta]|\\mathrm\{d\}[xtus]))/g,
+          (match) => {
+            if (match.includes('$')) return match;
+            return saveMath(`$${match.trim()}$`);
+          }
+        );
       }
       p = p.replace(/(?<![\$\\\w])(\\frac\{d[a-zA-Z]?\}\{d[a-zA-Z]\}|\\frac\{\\partial[^{}]*\}\{\\partial[^{}]*\}|[a-zA-Z]\s*'\s*\([a-zA-Z0-9]+\)|[a-zA-Z]\s*''\s*\([a-zA-Z0-9]+\)|[yfg]\s*''?)(?![a-zA-Z0-9\$\}])/g, (match) => {
         if (match.includes('$')) return match;
@@ -2186,6 +2341,11 @@ export function normalizeGeometricProgressionFormulas(text: string): string {
  */
 export function formatWorksheetQuestionsAndSections(markdown: string): string {
   if (!markdown) return "";
+  // Các bài giải đề thi trọn bộ / giải bài tập sử dụng cấu trúc tiêu đề H3 ("### Câu 1", "### Câu 2"...)
+  // tuyệt đối giữ nguyên số thứ tự câu gốc và cấu trúc lời giải, không bao giờ tự đánh số lại các dòng con!
+  if (/(?:^|\n)[ \t]*###\s+(?:Câu|Bài|Question)\s+\d+/i.test(markdown)) {
+    return markdown;
+  }
   let text = markdown;
 
   // 0. Tự động ngắt dòng cho các mục Tóm tắt kiến thức / Lý thuyết (- **...:**) khi bị dính trên cùng 1 dòng
@@ -2300,6 +2460,19 @@ export function formatWorksheetQuestionsAndSections(markdown: string): string {
         result.push(restored);
         continue;
       }
+      result.push(line);
+      continue;
+    }
+
+    // Các dòng tiêu đề phụ ngay dưới PHẦN I/II/III/IV (vd: "Câu trắc nghiệm trả lời ngắn", "Thí sinh trả lời từ câu...")
+    // và các dòng bullet cấu trúc lời giải ("- **Đề bài:**", "- **Lời giải:**", "- **Đáp án đúng:**", "- **Đáp số:**")
+    // TUYỆT ĐỐI KHÔNG bao giờ được đánh số lại thành "**Câu X:**"!
+    const isSectionSubtitleLine =
+      /^(?:\*{0,2})(?:Câu\s+trắc\s+nghiệm|Trắc\s+nghiệm|Tự\s+luận|Thí\s+sinh\s+trả\s+lời|Mỗi\s+câu\s+hỏi\s+thí\s+sinh|Trong\s+mỗi\s+ý\s+a\)|Phần\s+trắc\s+nghiệm|Phần\s+tự\s+luận)/i.test(trimmed);
+    const isSolutionMetaBullet =
+      /^[-*•]\s*(?:\*{0,2})(?:Đề\s*bài|Lời\s*giải|Đáp\s*án(?:\s*đúng)?|Đáp\s*số|Hướng\s*dẫn(?:\s*giải)?|Phương\s*pháp|Nhận\s*xét|Chú\s*ý|Lưu\s*ý|Giải\s*thích|Final\s*Answer|Answer|Solution|Explanation|Question\s*Statement)\s*:/i.test(trimmed);
+
+    if (isSectionSubtitleLine || isSolutionMetaBullet) {
       result.push(line);
       continue;
     }
@@ -2506,6 +2679,13 @@ export function formatWorksheetQuestionsAndSections(markdown: string): string {
 
     if (currentPart === 3 || currentPart === 4) {
       // PHẦN III & IV: Trắc nghiệm trả lời ngắn & Tự luận
+      // Nếu đã dùng tiêu đề ### Câu X thì đồng bộ qIndex theo số câu gốc, không tự đánh số lại các dòng con
+      const h3QMatch = trimmed.match(/^#{1,4}\s*(?:Câu|Bài)\s*(\d+)/i);
+      if (h3QMatch) {
+        qIndex = Number(h3QMatch[1]) + 1;
+        result.push(line);
+        continue;
+      }
       if (/^(?:[-*]\s+|\*{0,2}(?:Câu|Bài)\s*\d+[:\.]?\*{0,2}|\d+[\.\)](?:\s+|$))/i.test(trimmed)) {
         let stemLine = trimmed.replace(/^[-*]\s+/, "");
         if (/^(?:\*{0,2}(?:Câu|Bài)\s*\d+[:\.]?\*{0,2}|\d+[\.\)])\s*/i.test(stemLine)) {

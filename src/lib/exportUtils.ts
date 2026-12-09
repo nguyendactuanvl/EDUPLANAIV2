@@ -52,7 +52,7 @@ import {
 } from './utils';
 import { convertBbtTableToSvg, autoEnrichTextWithVisuals } from './bbtRenderer';
 import { getTikzSvg } from '../components/TikzRenderer';
-import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows } from './globalMath';
+import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels } from './globalMath';
 
 export interface ElectronMathTypeBridge {
   isSupported: boolean;
@@ -753,7 +753,7 @@ function mathmlToOmmlComponent(mathmlHtml: string): ParagraphChild | null {
       const cachedOmml = activeMathmlOmmlCache.get(match[0]);
       if (cachedOmml) {
         const comp = ImportedXmlComponent.fromXmlString(cachedOmml);
-        return comp && (comp as any).root && (comp as any).root[0] ? (comp as any).root[0] : comp;
+        return (comp && (comp as any).root && (comp as any).root[0] ? (comp as any).root[0] : comp) as unknown as ParagraphChild;
       }
     }
     const convertFn = typeof mml2omml === 'function' ? mml2omml : ((mml2omml as any)?.mml2omml || (mml2omml as any)?.default || mml2omml);
@@ -2422,12 +2422,12 @@ async function parseDomToDocxChildren(
                   new TableCell({
                     width: { size: 50, type: WidthType.PERCENTAGE },
                     margins: { top: 120, bottom: 120, left: 140, right: 140 },
-                    children: leftChildren.length > 0 ? leftChildren : [new Paragraph({ children: [] })],
+                    children: (leftChildren.length > 0 ? leftChildren : [new Paragraph({ children: [] })]) as (Paragraph | Table)[],
                   }),
                   new TableCell({
                     width: { size: 50, type: WidthType.PERCENTAGE },
                     margins: { top: 120, bottom: 120, left: 140, right: 140 },
-                    children: rightChildren.length > 0 ? rightChildren : [new Paragraph({ children: [] })],
+                    children: (rightChildren.length > 0 ? rightChildren : [new Paragraph({ children: [] })]) as (Paragraph | Table)[],
                   }),
                 ],
               }),
@@ -3858,7 +3858,7 @@ export async function exportHtmlToWord(
         }
         if (svgCode) {
           const tempDiv = document.createElement('div');
-          tempDiv.innerHTML = svgCode.trim();
+          tempDiv.innerHTML = sanitizeSvgLatexLabels(svgCode.trim());
           const svgEl = tempDiv.querySelector('svg') as SVGSVGElement | null;
           if (svgEl) {
             const { dataUrl, width: imgW, height: imgH } = await svgToPngDataUrl(svgEl);

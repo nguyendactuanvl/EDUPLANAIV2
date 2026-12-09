@@ -1,6 +1,95 @@
 import { KHGDRow } from "../types";
 
-export const fullPlan: KHGDRow[] = [
+export interface PeriodicReviewTemplate {
+  key: string;
+  lesson: string;
+  periods: number;
+  requirement: (subject: string, grade: number) => string;
+  digitalComp: string;
+  aiComp: string;
+  note: string;
+}
+
+export const PERIODIC_REVIEW_TEMPLATES: PeriodicReviewTemplate[] = [
+  {
+    key: "ot-gk1",
+    lesson: "Ôn tập giữa kỳ 1",
+    periods: 1,
+    requirement: (subject, grade) =>
+      `Hệ thống hóa kiến thức trọng tâm, kĩ năng cơ bản nửa đầu học kì I môn ${subject} lớp ${grade}; vận dụng giải quyết các dạng bài tập theo ma trận kiểm tra giữa kì I chuẩn GDPT 2018.`,
+    digitalComp: "2.1.NC1a: Sử dụng sơ đồ tư duy số và ngân hàng câu hỏi trực tuyến để hệ thống hóa kiến thức giữa kì I.",
+    aiComp: "Củng cố năng lực tự đánh giá qua bài luyện tập thích ứng và phản hồi gợi ý lỗi sai thường gặp.",
+    note: "Ôn tập định kỳ (1 tiết)"
+  },
+  {
+    key: "ot-ck1",
+    lesson: "Ôn tập cuối kỳ 1",
+    periods: 1,
+    requirement: (subject, grade) =>
+      `Tổng hợp toàn bộ mạch kiến thức và yêu cầu cần đạt học kì I môn ${subject} lớp ${grade}; rèn luyện kĩ năng tổng hợp, phân tích và trình bày bài kiểm tra cuối kì I.`,
+    digitalComp: "2.2.NC1b: Tương tác trên nền tảng học tập số để làm đề minh họa cuối kì I và tự kiểm tra tiến độ.",
+    aiComp: "Sử dụng công cụ học tập hỗ trợ phân tích lỗ hổng kiến thức trọng tâm học kì I.",
+    note: "Ôn tập định kỳ (1 tiết)"
+  },
+  {
+    key: "ot-gk2",
+    lesson: "Ôn tập giữa kỳ 2",
+    periods: 1,
+    requirement: (subject, grade) =>
+      `Hệ thống hóa kiến thức trọng tâm nửa đầu học kì II môn ${subject} lớp ${grade}; rèn luyện kĩ năng giải quyết vấn đề và vận dụng kiến thức chuẩn bị cho bài kiểm tra giữa kì II.`,
+    digitalComp: "2.1.NC1a: Khai thác học liệu số, phiếu học tập trực tuyến để củng cố kiến thức giữa kì II.",
+    aiComp: "Phân tích chiến lược làm bài theo các mức độ Nhận biết – Thông hiểu – Vận dụng.",
+    note: "Ôn tập định kỳ (1 tiết)"
+  },
+  {
+    key: "ot-ck2",
+    lesson: "Ôn tập cuối kỳ 2",
+    periods: 1,
+    requirement: (subject, grade) =>
+      `Tổng kết, kết nối các chủ đề kiến thức trọng tâm học kì II môn ${subject} lớp ${grade}; nâng cao năng lực vận dụng thực tiễn chuẩn bị cho kỳ kiểm tra cuối kì II.`,
+    digitalComp: "2.2.NC1b: Hoàn thành bộ đề ôn luyện trực tuyến và tổng hợp sổ tay công thức/kiến thức số.",
+    aiComp: "Tự phản biện lời giải, phát hiện lỗi sai phổ biến và tối ưu phương pháp làm bài cuối kì II.",
+    note: "Ôn tập định kỳ (1 tiết)"
+  },
+  {
+    key: "ot-cn",
+    lesson: "Ôn tập cuối năm",
+    periods: 1,
+    requirement: (subject, grade) =>
+      `Tổng ôn toàn diện kiến thức, kĩ năng và năng lực đặc thù cả năm học môn ${subject} lớp ${grade}; hệ thống hóa các chuyên đề liên thông và định hướng học tập cho lớp kế tiếp.`,
+    digitalComp: "3.1.NC1a: Xây dựng sản phẩm số tổng kết kiến thức cả năm (sơ đồ tư duy, infographic, bộ câu hỏi ôn tập).",
+    aiComp: "Đánh giá tổng thể năng lực học tập cuối năm và lập kế hoạch tự học cá nhân hóa.",
+    note: "Ôn tập định kỳ (1 tiết)"
+  }
+];
+
+export function createPeriodicReviewLessons(
+  grade: number,
+  subject: string,
+  startStt: number
+): KHGDRow[] {
+  const slug = subject
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return PERIODIC_REVIEW_TEMPLATES.map((tpl, idx) => ({
+    id: `${slug || "mon"}-${grade}-${tpl.key}`,
+    subject,
+    grade,
+    stt: startStt + idx,
+    lesson: tpl.lesson,
+    periods: tpl.periods,
+    requirement: tpl.requirement(subject, grade),
+    digitalComp: tpl.digitalComp,
+    aiComp: tpl.aiComp,
+    stem: "Không",
+    note: tpl.note
+  }));
+}
+
+const baseFullPlan: KHGDRow[] = [
   
   // NGỮ VĂN 10
   {
@@ -1149,4 +1238,35 @@ export const fullPlan: KHGDRow[] = [
     stem: "Không", note: "Giáo dục thể chất"
   }
 ];
+
+function buildFullPlanWithReviews(rows: KHGDRow[]): KHGDRow[] {
+  const result: KHGDRow[] = [...rows];
+  const groupMaxStt = new Map<string, { grade: number; subject: string; maxStt: number }>();
+
+  for (const row of rows) {
+    const subj = row.subject || "Toán";
+    const key = `${row.grade}::${subj}`;
+    const existing = groupMaxStt.get(key);
+    if (!existing || row.stt > existing.maxStt) {
+      groupMaxStt.set(key, { grade: row.grade, subject: subj, maxStt: row.stt });
+    }
+  }
+
+  for (const { grade, subject, maxStt } of groupMaxStt.values()) {
+    const existingNames = new Set(
+      rows
+        .filter(r => r.grade === grade && (r.subject || "Toán") === subject)
+        .map(r => r.lesson.trim().toLowerCase())
+    );
+    const reviews = createPeriodicReviewLessons(grade, subject, maxStt + 1).filter(
+      r => !existingNames.has(r.lesson.trim().toLowerCase())
+    );
+    result.push(...reviews);
+  }
+
+  return result;
+}
+
+export const fullPlan: KHGDRow[] = buildFullPlanWithReviews(baseFullPlan);
+
 

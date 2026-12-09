@@ -37,8 +37,9 @@ function fmtNum(n: number, maxDecimals = 2): string {
 }
 
 /**
- * Safe deterministic math expression evaluator for function_plot curves.
- * Supports: + - * / ^, parentheses, x/t variable, sin, cos, tan, sqrt, abs, ln, log, exp, pi, e
+ * Safe deterministic recursive-descent math expression evaluator for function_plot & TikZ curves.
+ * Supports: + - * / ^ (with proper math precedence so -x^2 = -(x^2), NEVER JS SyntaxError!),
+ * parentheses, |...|, x/t/\x variable, sin, cos, tan, cot, sqrt, cbrt, abs, ln, log, log2, log10, exp, pi, e, \frac, \sqrt.
  */
 export function evaluateMathExpression(rawExpr: string, xVal: number): number {
   if (!rawExpr || typeof rawExpr !== 'string') return NaN;
@@ -47,51 +48,323 @@ export function evaluateMathExpression(rawExpr: string, xVal: number): number {
     .replace(/\$+/g, '')
     .replace(/^[a-zA-Z]\s*\(\s*[xt]\s*\)\s*=\s*/i, '')
     .replace(/^y\s*=\s*/i, '')
-    .replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '(($1)/($2))')
-    .replace(/\\sqrt\s*\{([^{}]+)\}/g, 'sqrt($1)')
-    .replace(/\\(?:sin|cos|tan|ln|log|exp|abs)\b/g, (m) => m.slice(1))
-    .replace(/\\pi\b|π/g, 'pi')
+    .replace(/\\left|\\right/g, '')
     .replace(/\\cdot|\\times|×|·/g, '*')
+    .replace(/\\div|÷/g, '/')
     .replace(/−|–|—/g, '-')
-    .replace(/,/g, '.')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/⁴/g, '^4')
+    .replace(/\\pi\b|π/g, 'pi')
+    .replace(/\\x\b/g, 'x')
+    .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '(($1)/($2))')
+    .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '(($1)/($2))')
+    .replace(/\\(?:d|t)?frac\s*([0-9a-zA-Z]+)\s*\{([^{}]+)\}/g, '(($1)/($2))')
+    .replace(/\\sqrt\s*\[\s*3\s*\]\s*\{([^{}]+)\}/g, 'cbrt($1)')
+    .replace(/\\sqrt\s*\{([^{}]+)\}/g, 'sqrt($1)')
+    .replace(/\\log_\{?\s*([0-9.]+)\s*\}?\s*\(([^()]+)\)/g, '(ln($2)/ln($1))')
+    .replace(/\\log_\{?\s*([0-9.]+)\s*\}?\s*([a-zA-Z0-9]+)/g, '(ln($2)/ln($1))')
+    .replace(/\\(?:sin|cos|tan|cot|sqrt|cbrt|abs|ln|log|exp)\b/g, (m) => m.slice(1))
+    .replace(/\|([^|]+)\|/g, 'abs($1)')
+    .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/\bt\b/g, 'x')
+    // TikZ degree-to-radian helpers like sin(\x r) or deg(\x)
+    .replace(/\b(sin|cos|tan|cot)\s*\(([^()]*?)\s+r\s*\)/g, '$1($2)')
     .replace(/\s+/g, '');
 
-  // Security whitelist: only math characters and known function names
-  const stripped = expr.replace(/\b(?:sin|cos|tan|sqrt|abs|ln|log|exp|pi|e|x)\b/g, '');
-  if (/[^0-9.+\-*/^()]/.test(stripped)) {
+  if (!expr) return NaN;
+
+  // Tokenize into numbers, identifiers, operators, and parentheses
+  type Tok = { kind: 'num' | 'id' | 'op' | 'lp' | 'rp' | 'comma'; val: string };
+  const tokens: Tok[] = [];
+  let idx = 0;
+  while (idx < expr.length) {
+    const ch = expr[idx];
+    if (/[0-9.]/.test(ch)) {
+      let end = idx + 1;
+      while (end < expr.length && /[0-9.]/.test(expr[end])) end++;
+      tokens.push({ kind: 'num', val: expr.slice(idx, end) });
+      idx = end;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let end = idx + 1;
+      while (end < expr.length && /[a-zA-Z0-9_]/.test(expr[end])) end++;
+      const word = expr.slice(idx, end).toLowerCase();
+      // Split known function/constant prefixes if concatenated e.g. ex -> e * x, pix -> pi * x, xsin -> x * sin
+      const KNOWN_TOKENS = ['log10', 'log2', 'sqrt', 'cbrt', 'sin', 'cos', 'tan', 'cot', 'abs', 'exp', 'pow', 'deg', 'rad', 'log', 'ln', 'pi', 'x', 'e'];
+      if (KNOWN_TOKENS.includes(word)) {
+        tokens.push({ kind: 'id', val: word });
+      } else {
+        let rem = word;
+        let matchedAll = true;
+        const subTokens: string[] = [];
+        while (rem.length > 0) {
+          const hit = KNOWN_TOKENS.find((tk) => rem.startsWith(tk));
+          if (!hit) {
+            matchedAll = false;
+            break;
+          }
+          subTokens.push(hit);
+          rem = rem.slice(hit.length);
+        }
+        if (matchedAll && subTokens.length > 0) {
+          for (const tk of subTokens) tokens.push({ kind: 'id', val: tk });
+        } else {
+          tokens.push({ kind: 'id', val: word });
+        }
+      }
+      idx = end;
+      continue;
+    }
+    if ('+-*/^'.includes(ch)) {
+      tokens.push({ kind: 'op', val: ch });
+      idx++;
+      continue;
+    }
+    if (ch === '(' || ch === '{' || ch === '[') {
+      tokens.push({ kind: 'lp', val: '(' });
+      idx++;
+      continue;
+    }
+    if (ch === ')' || ch === '}' || ch === ']') {
+      tokens.push({ kind: 'rp', val: ')' });
+      idx++;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ kind: 'comma', val: ',' });
+      idx++;
+      continue;
+    }
     return NaN;
   }
 
-  // Insert implicit multiplication: 2x -> 2*x, 2( -> 2*(, )x -> )*x, )( -> )*(, x( -> x*(, 2sin -> 2*sin
-  expr = expr
-    .replace(/(\d)(?=[a-zA-Z(])/g, '$1*')
-    .replace(/(\))(?=[0-9a-zA-Z(])/g, '$1*')
-    .replace(/\b(x|pi|e)(?=\()/g, '$1*')
-    .replace(/\b(x|pi|e)(?=\d)/g, '$1*');
+  const FN_SET = new Set(['sin', 'cos', 'tan', 'cot', 'sqrt', 'cbrt', 'abs', 'ln', 'log', 'log2', 'log10', 'exp', 'pow', 'deg', 'rad']);
+  // Expand implicit multiplication tokens (e.g. 2 x -> 2 * x, ) ( -> ) * (, x ( -> x * ()
+  const expanded: Tok[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const cur = tokens[i];
+    if (expanded.length > 0) {
+      const prev = expanded[expanded.length - 1];
+      const prevIsVal = prev.kind === 'num' || prev.kind === 'rp' || (prev.kind === 'id' && !FN_SET.has(prev.val));
+      const curStartsVal = cur.kind === 'num' || cur.kind === 'lp' || cur.kind === 'id';
+      if (prevIsVal && curStartsVal) {
+        expanded.push({ kind: 'op', val: '*' });
+      }
+    }
+    expanded.push(cur);
+  }
 
-  // Replace math tokens with JS Math equivalents
-  const jsExpr = expr
-    .replace(/\^/g, '**')
-    .replace(/\bpi\b/g, 'Math.PI')
-    .replace(/\be\b/g, 'Math.E')
-    .replace(/\bsin\b/g, 'Math.sin')
-    .replace(/\bcos\b/g, 'Math.cos')
-    .replace(/\btan\b/g, 'Math.tan')
-    .replace(/\bsqrt\b/g, 'Math.sqrt')
-    .replace(/\babs\b/g, 'Math.abs')
-    .replace(/\bln\b/g, 'Math.log')
-    .replace(/\blog\b/g, 'Math.log10')
-    .replace(/\bexp\b/g, 'Math.exp')
-    .replace(/\bx\b/g, `(${xVal})`);
+  let pos = 0;
+  const peek = () => expanded[pos];
+  const consume = () => expanded[pos++];
+
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    while (peek()?.kind === 'op' && (peek()!.val === '+' || peek()!.val === '-')) {
+      const op = consume().val;
+      const right = parseTerm();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number => {
+    let left = parseUnary();
+    while (peek()?.kind === 'op' && (peek()!.val === '*' || peek()!.val === '/')) {
+      const op = consume().val;
+      const right = parseUnary();
+      if (op === '/') {
+        if (Math.abs(right) < 1e-12) return NaN;
+        left = left / right;
+      } else {
+        left = left * right;
+      }
+    }
+    return left;
+  };
+
+  // Standard mathematical precedence: -x^2 === -(x^2), NOT (-x)^2!
+  const parseUnary = (): number => {
+    if (peek()?.kind === 'op' && (peek()!.val === '+' || peek()!.val === '-')) {
+      const op = consume().val;
+      const val = parseUnary();
+      return op === '-' ? -val : val;
+    }
+    return parsePower();
+  };
+
+  const parsePower = (): number => {
+    const base = parsePrimary();
+    if (peek()?.kind === 'op' && peek()!.val === '^') {
+      consume();
+      const exp = parseUnary(); // Right-associative and allows 2^-3
+      if (base < 0 && !Number.isInteger(exp)) {
+        // Handle odd rational roots like (-8)^(1/3) cleanly
+        const inv = 1 / exp;
+        if (Math.abs(inv - Math.round(inv)) < 1e-6 && Math.round(inv) % 2 !== 0) {
+          return -Math.pow(-base, exp);
+        }
+        return NaN;
+      }
+      return Math.pow(base, exp);
+    }
+    return base;
+  };
+
+  const parsePrimary = (): number => {
+    const tok = peek();
+    if (!tok) return NaN;
+    if (tok.kind === 'num') {
+      consume();
+      return parseFloat(tok.val);
+    }
+    if (tok.kind === 'lp') {
+      consume();
+      const val = parseExpr();
+      if (peek()?.kind === 'rp') consume();
+      return val;
+    }
+    if (tok.kind === 'id') {
+      consume();
+      const name = tok.val;
+      if (name === 'x') return xVal;
+      if (name === 'pi') return Math.PI;
+      if (name === 'e') return Math.E;
+      if (FN_SET.has(name)) {
+        let arg1: number;
+        let arg2: number | undefined;
+        if (peek()?.kind === 'lp') {
+          consume();
+          arg1 = parseExpr();
+          if (peek()?.kind === 'comma') {
+            consume();
+            arg2 = parseExpr();
+          }
+          if (peek()?.kind === 'rp') consume();
+        } else {
+          arg1 = parseUnary();
+        }
+        switch (name) {
+          case 'sin': return Math.sin(arg1);
+          case 'cos': return Math.cos(arg1);
+          case 'tan': return Math.abs(Math.cos(arg1)) < 1e-6 ? NaN : Math.tan(arg1);
+          case 'cot': return Math.abs(Math.sin(arg1)) < 1e-6 ? NaN : Math.cos(arg1) / Math.sin(arg1);
+          case 'sqrt': return arg1 < 0 ? NaN : Math.sqrt(arg1);
+          case 'cbrt': return Math.cbrt(arg1);
+          case 'abs': return Math.abs(arg1);
+          case 'ln': return arg1 <= 0 ? NaN : Math.log(arg1);
+          case 'log': return arg1 <= 0 ? NaN : Math.log10(arg1);
+          case 'log2': return arg1 <= 0 ? NaN : Math.log2(arg1);
+          case 'log10': return arg1 <= 0 ? NaN : Math.log10(arg1);
+          case 'exp': return Math.exp(arg1);
+          case 'deg': return (arg1 * Math.PI) / 180;
+          case 'rad': return arg1;
+          case 'pow': return arg2 !== undefined ? Math.pow(arg1, arg2) : NaN;
+          default: return NaN;
+        }
+      }
+      return NaN;
+    }
+    return NaN;
+  };
 
   try {
-    // eslint-disable-next-line no-new-func
-    const val = Function(`"use strict"; return (${jsExpr});`)();
+    const val = parseExpr();
+    if (pos !== expanded.length) return NaN;
     return typeof val === 'number' && Number.isFinite(val) ? val : NaN;
   } catch {
     return NaN;
   }
+}
+
+/**
+ * Returns true if an SVG string appears to draw ONLY a coordinate plane (axes O, x, y)
+ * with NO visible function curve, geometric figure, or data shape inside it.
+ * Used across the entire app to guarantee ZERO empty coordinate axes ever reach the user.
+ */
+export function isEmptyCoordinateAxesSvg(svgCode: string): boolean {
+  if (!svgCode || !/<svg\b/i.test(svgCode)) return false;
+  const raw = String(svgCode);
+
+  const textLabels: string[] = [];
+  const textRe = /<text\b[^>]*>([\s\S]*?)<\/text>/gi;
+  let tm: RegExpExecArray | null;
+  while ((tm = textRe.exec(raw)) !== null) {
+    const cleaned = tm[1].replace(/<[^>]+>/g, '').trim();
+    if (cleaned) textLabels.push(cleaned);
+  }
+
+  const hasAxisLabels =
+    textLabels.some((t) => /^O$/i.test(t)) &&
+    textLabels.some((t) => /^x(\b|\s*\()/i.test(t)) &&
+    textLabels.some((t) => /^y(\b|\s*\()/i.test(t));
+
+  // Count solid horizontal/vertical arrowed axis lines
+  const axisLines = Array.from(raw.matchAll(/<line\b[^>]*marker-end[^>]*>/gi));
+  const looksLikeAxes = hasAxisLabels || axisLines.length >= 2;
+  if (!looksLikeAxes) return false;
+
+  // 1. Check for any non-dashed <path> with meaningful 2D span (actual function curve or arc)
+  const pathMatches = Array.from(raw.matchAll(/<path\b[^>]*\bd\s*=\s*["']([^"']+)["'][^>]*>/gi));
+  for (const pm of pathMatches) {
+    const tag = pm[0];
+    if (/stroke-dasharray/i.test(tag)) continue;
+    // Skip tiny arrowhead paths inside <defs><marker>
+    const beforeTag = raw.slice(Math.max(0, (pm.index || 0) - 240), pm.index || 0);
+    if (/<marker\b[^>]*>(?:(?!<\/marker>).)*$/is.test(beforeTag)) continue;
+    if (/<pattern\b[^>]*>(?:(?!<\/pattern>).)*$/is.test(beforeTag)) continue;
+
+    const coords = Array.from(pm[1].matchAll(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/g));
+    if (coords.length >= 3) {
+      const xs = coords.map((c) => Number(c[1])).filter(Number.isFinite);
+      const ys = coords.map((c) => Number(c[2])).filter(Number.isFinite);
+      if (xs.length >= 3 && ys.length >= 3) {
+        const xSpan = Math.max(...xs) - Math.min(...xs);
+        const ySpan = Math.max(...ys) - Math.min(...ys);
+        if ((xSpan >= 14 && ySpan >= 6) || xSpan >= 45 || ySpan >= 45) {
+          return false;
+        }
+      }
+    }
+  }
+
+  // 2. Check for large circles/ellipses (radius >= 12) or polygons/polylines (excluding tiny arrow triangles)
+  const hasLargeCircle = Array.from(raw.matchAll(/<(?:circle|ellipse)\b[^>]*>/gi)).some((m) => {
+    const rM = m[0].match(/\brx?\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
+    return Boolean(rM && Number(rM[1]) >= 12);
+  });
+  if (hasLargeCircle) return false;
+
+  const hasPolyShape = Array.from(raw.matchAll(/<(?:polygon|polyline)\b[^>]*points\s*=\s*["']([^"']+)["'][^>]*>/gi)).some((m) => {
+    const coords = Array.from(m[1].matchAll(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/g));
+    if (coords.length < 3) return false;
+    const xs = coords.map((c) => Number(c[1])).filter(Number.isFinite);
+    const ys = coords.map((c) => Number(c[2])).filter(Number.isFinite);
+    return (Math.max(...xs) - Math.min(...xs)) >= 18 && (Math.max(...ys) - Math.min(...ys)) >= 18;
+  });
+  if (hasPolyShape) return false;
+
+  // 3. Check for sloped non-dashed solid lines (linear function y = ax + b, vectors, triangles in Oxy)
+  const hasSlopedLine = Array.from(raw.matchAll(/<line\b[^>]*>/gi)).some((m) => {
+    if (/stroke-dasharray/i.test(m[0])) return false;
+    const x1 = Number(m[0].match(/\bx1\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+    const y1 = Number(m[0].match(/\by1\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+    const x2 = Number(m[0].match(/\bx2\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+    const y2 = Number(m[0].match(/\by2\s*=\s*["'](-?\d+(?:\.\d+)?)["']/i)?.[1]);
+    return (
+      Number.isFinite(x1) &&
+      Number.isFinite(y1) &&
+      Number.isFinite(x2) &&
+      Number.isFinite(y2) &&
+      Math.abs(x2 - x1) >= 22 &&
+      Math.abs(y2 - y1) >= 12
+    );
+  });
+  if (hasSlopedLine) return false;
+
+  return true;
 }
 
 function svgDefs(): string {
@@ -263,19 +536,77 @@ function drawAngleArc(
 // ============================================================================
 // 1. FUNCTION PLOT (Parabola Bridge/Gate, Projectile, Sine Wave, Economics, Integrals)
 // ============================================================================
-function renderFunctionPlot(spec: RealWorldFigureSpec): string {
+function renderFunctionPlot(spec: RealWorldFigureSpec): string | null {
   const p = { ...spec, ...(spec.params || {}) };
   const width = 560;
-  const height = 320;
+  const height = 330;
   const padL = 56;
-  const padR = 36;
+  const padR = 52;
   const padT = 44;
   const padB = 50;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
-  const fnExpr: string = String(p.fn || p.expression || '-0.1*x^2 + 4');
-  const fn2Expr: string = p.fn2 ? String(p.fn2) : '';
+  const normalizeTitleFormula = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/[−–—]/g, '-')
+      .replace(/²/g, '^2')
+      .replace(/³/g, '^3')
+      .replace(/⁴/g, '^4')
+      .replace(/\s+/g, ' ')
+      .replace(/[.,;:]+$/, '')
+      .trim();
+
+  // Support single fn or array of functions/curves
+  let fnExpr: string = String(p.fn || p.expression || '').trim();
+  let fn2Expr: string = String(p.fn2 || p.fn_2 || p.secondFn || p.g || p.fnB || '').trim();
+  let fnLabelText: string = p.fnLabel ? String(p.fnLabel).trim() : '';
+  let fn2LabelText: string = p.fn2Label ? String(p.fn2Label).trim() : '';
+
+  const listField = Array.isArray(p.functions) ? p.functions : Array.isArray(p.curves) ? p.curves : null;
+  if (listField && listField.length > 0) {
+    const firstItem = listField[0];
+    if (!fnExpr) {
+      fnExpr = typeof firstItem === 'string' ? firstItem.trim() : String(firstItem?.fn || firstItem?.expression || '').trim();
+      if (!fnLabelText && typeof firstItem === 'object' && firstItem?.label) fnLabelText = String(firstItem.label).trim();
+    }
+    if (!fn2Expr && listField.length > 1) {
+      const secondItem = listField[1];
+      fn2Expr = typeof secondItem === 'string' ? secondItem.trim() : String(secondItem?.fn || secondItem?.expression || '').trim();
+      if (!fn2LabelText && typeof secondItem === 'object' && secondItem?.label) fn2LabelText = String(secondItem.label).trim();
+    }
+  }
+
+  if (!fnExpr) return null;
+
+  // Auto-rescue missing 2nd curve if title/caption explicitly names TWO curves (e.g. "giới hạn bởi y = x² và y = 2x")
+  if (!fn2Expr) {
+    const metaText = `${spec.title || ''} ${spec.caption || ''}`;
+    const eqMatches = Array.from(
+      metaText.matchAll(/\by\s*=\s*([^,;.\n]+?)(?=\s+(?:và|với|trục|trên|đến|tại)(?:\s|[,;.\n]|$)|[,;.\n]|$)/gi)
+    );
+    if (eqMatches.length >= 2) {
+      const testXs = [-2, -0.5, 0.5, 1.5, 2.5];
+      const evalSig = (expr: string) => testXs.map((tx) => evaluateMathExpression(expr, tx));
+      const sig1 = evalSig(fnExpr);
+      for (const m of eqMatches) {
+        const rawCandidate = (m[1] || '').trim();
+        const candidate = normalizeTitleFormula(rawCandidate);
+        if (!candidate || /^0$/.test(candidate) || !/[xX]/.test(candidate)) continue;
+        const sigC = evalSig(candidate);
+        const validCount = sigC.filter((v) => Number.isFinite(v)).length;
+        if (validCount < 3) continue;
+        const differs = sigC.some((v, idx) => Number.isFinite(v) && Number.isFinite(sig1[idx]) && Math.abs(v - sig1[idx]) > 1e-3);
+        if (differs) {
+          fn2Expr = candidate;
+          if (!fn2LabelText) fn2LabelText = `y = ${rawCandidate}`;
+          break;
+        }
+      }
+    }
+  }
+
   let xMin = Number(p.xMin ?? -6);
   let xMax = Number(p.xMax ?? 6);
   if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) {
@@ -283,46 +614,78 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
     xMax = 6;
   }
 
-  const samples = 180;
+  const samples = 320;
   const pts1: Array<{ x: number; y: number }> = [];
   const pts2: Array<{ x: number; y: number }> = [];
-  let autoYMin = Infinity;
-  let autoYMax = -Infinity;
+  const finiteYs: number[] = [];
 
   for (let i = 0; i <= samples; i++) {
     const x = xMin + ((xMax - xMin) * i) / samples;
     const y1 = evaluateMathExpression(fnExpr, x);
-    if (Number.isFinite(y1) && Math.abs(y1) < 1e6) {
+    if (Number.isFinite(y1) && Math.abs(y1) < 1e5) {
       pts1.push({ x, y: y1 });
-      autoYMin = Math.min(autoYMin, y1);
-      autoYMax = Math.max(autoYMax, y1);
+      finiteYs.push(y1);
     } else {
       pts1.push({ x, y: NaN });
     }
     if (fn2Expr) {
       const y2 = evaluateMathExpression(fn2Expr, x);
-      if (Number.isFinite(y2) && Math.abs(y2) < 1e6) {
+      if (Number.isFinite(y2) && Math.abs(y2) < 1e5) {
         pts2.push({ x, y: y2 });
-        autoYMin = Math.min(autoYMin, y2);
-        autoYMax = Math.max(autoYMax, y2);
+        finiteYs.push(y2);
       } else {
         pts2.push({ x, y: NaN });
       }
     }
   }
 
-  let yMin = Number.isFinite(Number(p.yMin)) ? Number(p.yMin) : Math.min(0, autoYMin);
-  let yMax = Number.isFinite(Number(p.yMax)) ? Number(p.yMax) : Math.max(1, autoYMax);
-  if (!Number.isFinite(yMin) || !Number.isFinite(yMax) || yMax <= yMin) {
-    yMin = -1;
-    yMax = 10;
+  // NEVER draw an empty coordinate system when the expression cannot be evaluated!
+  if (finiteYs.length < 3) {
+    return null;
   }
+
+  // Robust Y-range using sorted percentiles (so poles/vertical asymptotes never squash the curve)
+  const sortedYs = [...finiteYs].sort((a, b) => a - b);
+  const p05 = sortedYs[Math.floor(sortedYs.length * 0.05)];
+  const p95 = sortedYs[Math.min(sortedYs.length - 1, Math.ceil(sortedYs.length * 0.95))];
+  let autoYMin = Math.min(0, p05);
+  let autoYMax = Math.max(0, p95);
+  if (autoYMax - autoYMin < 1e-4) {
+    autoYMin -= 2;
+    autoYMax += 2;
+  }
+
+  const hasExplicitYMin = p.yMin !== undefined && p.yMin !== null && p.yMin !== '' && Number.isFinite(Number(p.yMin));
+  const hasExplicitYMax = p.yMax !== undefined && p.yMax !== null && p.yMax !== '' && Number.isFinite(Number(p.yMax));
+  let yMin = hasExplicitYMin ? Number(p.yMin) : autoYMin;
+  let yMax = hasExplicitYMax ? Number(p.yMax) : autoYMax;
+  if (!Number.isFinite(yMin) || !Number.isFinite(yMax) || yMax <= yMin) {
+    yMin = autoYMin;
+    yMax = autoYMax;
+  }
+
+  // Guard: if explicit yMin/yMax leaves < 3 visible curve points (e.g. model picked wrong Y bounds), auto-fit!
+  const visibleCountCheck = pts1.filter((pt) => Number.isFinite(pt.y) && pt.y >= yMin && pt.y <= yMax).length;
+  if (visibleCountCheck < 3) {
+    yMin = Math.min(autoYMin, sortedYs[0]);
+    yMax = Math.max(autoYMax, sortedYs[sortedYs.length - 1]);
+    if (yMax - yMin > 120) {
+      yMin = p05;
+      yMax = p95;
+    }
+    if (yMax <= yMin) {
+      yMin -= 3;
+      yMax += 3;
+    }
+  }
+
   const yPad = (yMax - yMin) * 0.12;
-  const yMinDraw = p.yMin !== undefined ? yMin : yMin - (yMin < 0 ? yPad : yPad * 0.25);
-  const yMaxDraw = p.yMax !== undefined ? yMax : yMax + yPad;
+  const yMinDraw = hasExplicitYMin && visibleCountCheck >= 3 ? yMin : yMin - (yMin < 0 ? yPad : yPad * 0.25);
+  const yMaxDraw = hasExplicitYMax && visibleCountCheck >= 3 ? yMax : yMax + yPad;
+  const ySpanDraw = Math.max(yMaxDraw - yMinDraw, 1e-3);
 
   const toX = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
-  const toY = (y: number) => padT + ((yMaxDraw - y) / (yMaxDraw - yMinDraw)) * plotH;
+  const toY = (y: number) => padT + ((yMaxDraw - y) / ySpanDraw) * plotH;
 
   const parts: string[] = [];
 
@@ -335,25 +698,59 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
     parts.push(`<line x1="${fmtNum(px)}" y1="${padT}" x2="${fmtNum(px)}" y2="${padT + plotH}" stroke="#e2e8f0" stroke-width="0.9"/>`);
   }
   for (let i = 0; i <= yTicks; i++) {
-    const yv = yMinDraw + ((yMaxDraw - yMinDraw) * i) / yTicks;
+    const yv = yMinDraw + (ySpanDraw * i) / yTicks;
     const py = toY(yv);
     parts.push(`<line x1="${padL}" y1="${fmtNum(py)}" x2="${padL + plotW}" y2="${fmtNum(py)}" stroke="#e2e8f0" stroke-width="0.9"/>`);
   }
 
   // Shaded area (under curve or between fn1 and fn2)
-  const shadeFrom = Number(p.shadeFrom);
-  const shadeTo = Number(p.shadeTo);
+  let shadeFrom = Number(p.shadeFrom);
+  let shadeTo = Number(p.shadeTo);
+  // If 2 curves exist and explicit shade bounds were omitted, auto-detect intersection bounds!
+  if (fn2Expr && (!Number.isFinite(shadeFrom) || !Number.isFinite(shadeTo) || shadeTo <= shadeFrom)) {
+    const roots: number[] = [];
+    for (let i = 1; i < pts1.length; i++) {
+      const d0 = pts1[i - 1].y - pts2[i - 1].y;
+      const d1 = pts1[i].y - pts2[i].y;
+      if (!Number.isFinite(d0) || !Number.isFinite(d1)) continue;
+      if (Math.abs(d0) < 1e-6) {
+        roots.push(pts1[i - 1].x);
+      } else if (d0 * d1 < 0) {
+        const t = Math.abs(d0) / (Math.abs(d0) + Math.abs(d1));
+        roots.push(pts1[i - 1].x + t * (pts1[i].x - pts1[i - 1].x));
+      }
+    }
+    if (roots.length >= 2) {
+      shadeFrom = roots[0];
+      shadeTo = roots[roots.length - 1];
+    }
+  }
+
   if (Number.isFinite(shadeFrom) && Number.isFinite(shadeTo) && shadeTo > shadeFrom) {
-    const shadePts = pts1.filter((pt) => Number.isFinite(pt.y) && pt.x >= shadeFrom && pt.x <= shadeTo);
-    if (shadePts.length >= 2) {
-      const topPath = shadePts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${fmtNum(toX(pt.x))} ${fmtNum(toY(pt.y))}`).join(' ');
-      let bottomPath = '';
+    const shadeSteps = 120;
+    const topPts: Array<{ x: number; y: number }> = [];
+    const botPts: Array<{ x: number; y: number }> = [];
+    const clampY = (y: number) => Math.max(yMinDraw, Math.min(yMaxDraw, y));
+    for (let i = 0; i <= shadeSteps; i++) {
+      const sx = shadeFrom + ((shadeTo - shadeFrom) * i) / shadeSteps;
+      const sy1 = evaluateMathExpression(fnExpr, sx);
+      if (!Number.isFinite(sy1)) continue;
+      topPts.push({ x: sx, y: clampY(sy1) });
       if (fn2Expr) {
-        const bPts = pts2.filter((pt) => Number.isFinite(pt.y) && pt.x >= shadeFrom && pt.x <= shadeTo).reverse();
-        bottomPath = bPts.map((pt) => `L ${fmtNum(toX(pt.x))} ${fmtNum(toY(pt.y))}`).join(' ');
+        const sy2 = evaluateMathExpression(fn2Expr, sx);
+        if (Number.isFinite(sy2)) {
+          botPts.push({ x: sx, y: clampY(sy2) });
+        }
+      }
+    }
+    if (topPts.length >= 2) {
+      const topPath = topPts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${fmtNum(toX(pt.x))} ${fmtNum(toY(pt.y))}`).join(' ');
+      let bottomPath = '';
+      if (fn2Expr && botPts.length >= 2) {
+        bottomPath = botPts.reverse().map((pt) => `L ${fmtNum(toX(pt.x))} ${fmtNum(toY(pt.y))}`).join(' ');
       } else {
-        const baseY = toY(Math.max(yMinDraw, Math.min(yMaxDraw, 0)));
-        bottomPath = `L ${fmtNum(toX(shadePts[shadePts.length - 1].x))} ${fmtNum(baseY)} L ${fmtNum(toX(shadePts[0].x))} ${fmtNum(baseY)}`;
+        const baseY = toY(clampY(0));
+        bottomPath = `L ${fmtNum(toX(topPts[topPts.length - 1].x))} ${fmtNum(baseY)} L ${fmtNum(toX(topPts[0].x))} ${fmtNum(baseY)}`;
       }
       parts.push(`<path d="${topPath} ${bottomPath} Z" fill="url(#rw-fill-blue)" stroke="none"/>`);
     }
@@ -374,6 +771,45 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
     parts.push(`<rect x="${padL}" y="${fmtNum(zeroY)}" width="${plotW}" height="5" fill="#94a3b8" opacity="0.45"/>`);
   }
 
+  // Optional dashed asymptotes (vertical / horizontal / slant)
+  const vertAsyms: number[] = Array.isArray(p.asymptotes?.vertical)
+    ? p.asymptotes.vertical.map(Number).filter(Number.isFinite)
+    : Number.isFinite(Number(p.xAsymptote))
+      ? [Number(p.xAsymptote)]
+      : [];
+  const horizAsyms: number[] = Array.isArray(p.asymptotes?.horizontal)
+    ? p.asymptotes.horizontal.map(Number).filter(Number.isFinite)
+    : Number.isFinite(Number(p.yAsymptote))
+      ? [Number(p.yAsymptote)]
+      : [];
+  const slantAsyms: Array<{ m: number; n: number; label?: string }> = Array.isArray(p.asymptotes?.slant)
+    ? p.asymptotes.slant.filter((s: any) => Number.isFinite(Number(s?.m)) && Number.isFinite(Number(s?.n)))
+    : [];
+
+  for (const vx of vertAsyms) {
+    if (vx > xMin && vx < xMax) {
+      const px = toX(vx);
+      parts.push(`<line x1="${fmtNum(px)}" y1="${padT}" x2="${fmtNum(px)}" y2="${padT + plotH}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>`);
+      parts.push(`<text x="${fmtNum(px + 5)}" y="${padT + 14}" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="700" font-style="italic" fill="#dc2626">x = ${fmtNum(vx, 2)}</text>`);
+    }
+  }
+  for (const hy of horizAsyms) {
+    if (hy > yMinDraw && hy < yMaxDraw) {
+      const py = toY(hy);
+      parts.push(`<line x1="${padL}" y1="${fmtNum(py)}" x2="${padL + plotW}" y2="${fmtNum(py)}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>`);
+      parts.push(`<text x="${padL + plotW - 4}" y="${fmtNum(Math.max(padT + 14, py - 5))}" text-anchor="end" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="700" font-style="italic" fill="#dc2626">y = ${fmtNum(hy, 2)}</text>`);
+    }
+  }
+  for (const sl of slantAsyms) {
+    const m = Number(sl.m);
+    const n = Number(sl.n);
+    const x1 = xMin;
+    const y1 = m * x1 + n;
+    const x2 = xMax;
+    const y2 = m * x2 + n;
+    parts.push(`<line x1="${fmtNum(toX(x1))}" y1="${fmtNum(Math.max(padT - 8, Math.min(padT + plotH + 8, toY(y1))))}" x2="${fmtNum(toX(x2))}" y2="${fmtNum(Math.max(padT - 8, Math.min(padT + plotH + 8, toY(y2))))}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>`);
+  }
+
   // Axes (X & Y)
   const axisX_y = yMinDraw <= 0 && yMaxDraw >= 0 ? toY(0) : padT + plotH;
   const axisY_x = xMin <= 0 && xMax >= 0 ? toX(0) : padL;
@@ -381,10 +817,14 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
   parts.push(`<line x1="${padL - 6}" y1="${fmtNum(axisX_y)}" x2="${padL + plotW + 14}" y2="${fmtNum(axisX_y)}" stroke="#1e293b" stroke-width="1.6" marker-end="url(#rw-arrow)"/>`);
   parts.push(`<line x1="${fmtNum(axisY_x)}" y1="${padT + plotH + 6}" x2="${fmtNum(axisY_x)}" y2="${padT - 12}" stroke="#1e293b" stroke-width="1.6" marker-end="url(#rw-arrow)"/>`);
 
-  // Axis labels
+  // Axis labels (prevent clipping long labels like "x (m)" at the right edge)
   const xLabel = String(p.xLabel || 'x');
   const yLabel = String(p.yLabel || 'y');
-  parts.push(`<text x="${padL + plotW + 18}" y="${fmtNum(axisX_y + 4)}" font-family="'Segoe UI', Arial, sans-serif" font-size="12" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(xLabel)}</text>`);
+  if (xLabel.length > 2) {
+    parts.push(`<text x="${padL + plotW + 12}" y="${fmtNum(axisX_y - 8)}" text-anchor="end" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(xLabel)}</text>`);
+  } else {
+    parts.push(`<text x="${padL + plotW + 18}" y="${fmtNum(axisX_y + 4)}" font-family="'Segoe UI', Arial, sans-serif" font-size="12" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(xLabel)}</text>`);
+  }
   parts.push(`<text x="${fmtNum(axisY_x + 8)}" y="${padT - 10}" font-family="'Segoe UI', Arial, sans-serif" font-size="12" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(yLabel)}</text>`);
   if (xMin <= 0 && xMax >= 0 && yMinDraw <= 0 && yMaxDraw >= 0) {
     parts.push(`<text x="${fmtNum(axisY_x - 12)}" y="${fmtNum(axisX_y + 14)}" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="600" fill="#475569">O</text>`);
@@ -399,26 +839,93 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
     parts.push(`<text x="${fmtNum(px)}" y="${fmtNum(axisX_y + 16)}" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="10.5" fill="#475569">${fmtNum(xv, 1)}</text>`);
   }
   for (let i = 0; i <= yTicks; i++) {
-    const yv = yMinDraw + ((yMaxDraw - yMinDraw) * i) / yTicks;
+    const yv = yMinDraw + (ySpanDraw * i) / yTicks;
     if (Math.abs(yv) < 1e-6 && yMinDraw <= 0 && yMaxDraw >= 0) continue;
     const py = toY(yv);
     parts.push(`<line x1="${fmtNum(axisY_x - 3)}" y1="${fmtNum(py)}" x2="${fmtNum(axisY_x + 3)}" y2="${fmtNum(py)}" stroke="#334155" stroke-width="1.2"/>`);
     parts.push(`<text x="${fmtNum(axisY_x - 8)}" y="${fmtNum(py + 3.5)}" text-anchor="end" font-family="'Segoe UI', Arial, sans-serif" font-size="10.5" fill="#475569">${fmtNum(yv, 1)}</text>`);
   }
 
-  // Build curve path helper (clips safely to plot bounds)
+  // Build curve path helper with EXACT [yMinDraw, yMaxDraw] boundary intersection clipping
+  // (NEVER clamps out-of-range points to yMin/yMax, eliminating flat horizontal end-stubs completely!)
+  let drawnCurvePoints = 0;
+  const clipSegmentToYBounds = (
+    p0: { x: number; y: number },
+    p1: { x: number; y: number }
+  ): [{ x: number; y: number }, { x: number; y: number }] | null => {
+    let x0 = p0.x, y0 = p0.y, x1 = p1.x, y1 = p1.y;
+    // Completely below or completely above frame -> skip entirely
+    if ((y0 < yMinDraw && y1 < yMinDraw) || (y0 > yMaxDraw && y1 > yMaxDraw)) return null;
+    const dy = y1 - y0;
+    if (Math.abs(dy) < 1e-12) {
+      if (y0 < yMinDraw || y0 > yMaxDraw) return null;
+      return [{ x: x0, y: y0 }, { x: x1, y: y1 }];
+    }
+    if (y0 < yMinDraw) {
+      const t = (yMinDraw - y0) / dy;
+      x0 = x0 + t * (x1 - x0);
+      y0 = yMinDraw;
+    } else if (y0 > yMaxDraw) {
+      const t = (yMaxDraw - y0) / dy;
+      x0 = x0 + t * (x1 - x0);
+      y0 = yMaxDraw;
+    }
+    const dy2 = y1 - y0;
+    if (Math.abs(dy2) > 1e-12) {
+      if (y1 < yMinDraw) {
+        const t = (yMinDraw - y0) / dy2;
+        x1 = x0 + t * (x1 - x0);
+        y1 = yMinDraw;
+      } else if (y1 > yMaxDraw) {
+        const t = (yMaxDraw - y0) / dy2;
+        x1 = x0 + t * (x1 - x0);
+        y1 = yMaxDraw;
+      }
+    }
+    return [{ x: x0, y: y0 }, { x: x1, y: y1 }];
+  };
+
   const buildCurvePaths = (pts: Array<{ x: number; y: number }>, strokeColor: string, strokeWidth = 2.6, dashed = false) => {
     let d = '';
-    let drawing = false;
-    for (const pt of pts) {
-      if (!Number.isFinite(pt.y) || pt.y < yMinDraw - (yMaxDraw - yMinDraw) * 0.4 || pt.y > yMaxDraw + (yMaxDraw - yMinDraw) * 0.4) {
-        drawing = false;
+    let lastEnd: { x: number; y: number } | null = null;
+    for (let i = 1; i < pts.length; i++) {
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      if (!Number.isFinite(p0.y) || !Number.isFinite(p1.y)) {
+        lastEnd = null;
         continue;
       }
-      const px = toX(pt.x);
-      const py = Math.max(padT - 4, Math.min(padT + plotH + 4, toY(pt.y)));
-      d += `${drawing ? 'L' : 'M'} ${fmtNum(px)} ${fmtNum(py)} `;
-      drawing = true;
+      const nearVertAsym = vertAsyms.some(
+        (vx) => (p0.x <= vx && p1.x >= vx) || Math.abs(p1.x - vx) < (xMax - xMin) / (samples * 0.9)
+      );
+      const bigJump =
+        Math.abs(p1.y - p0.y) > ySpanDraw * 0.85 &&
+        ((p1.y > 0 && p0.y < 0) || (p1.y < 0 && p0.y > 0) || Math.abs(p1.y - p0.y) > ySpanDraw * 1.4);
+      if (nearVertAsym || bigJump) {
+        lastEnd = null;
+        continue;
+      }
+
+      const clipped = clipSegmentToYBounds(p0, p1);
+      if (!clipped) {
+        lastEnd = null;
+        continue;
+      }
+      const [c0, c1] = clipped;
+      const sx0 = toX(c0.x);
+      const sy0 = toY(c0.y);
+      const sx1 = toX(c1.x);
+      const sy1 = toY(c1.y);
+      const contiguous =
+        lastEnd !== null && Math.abs(lastEnd.x - sx0) < 0.8 && Math.abs(lastEnd.y - sy0) < 0.8;
+      if (!contiguous) {
+        d += `M ${fmtNum(sx0)} ${fmtNum(sy0)} L ${fmtNum(sx1)} ${fmtNum(sy1)} `;
+        drawnCurvePoints += 2;
+      } else {
+        d += `L ${fmtNum(sx1)} ${fmtNum(sy1)} `;
+        drawnCurvePoints += 1;
+      }
+      lastEnd = { x: sx1, y: sy1 };
     }
     if (d) {
       parts.push(`<path d="${d.trim()}" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="6,4"' : ''}/>`);
@@ -426,20 +933,42 @@ function renderFunctionPlot(spec: RealWorldFigureSpec): string {
   };
 
   buildCurvePaths(pts1, '#1d4ed8', 2.7, false);
-  if (fn2Expr) buildCurvePaths(pts2, '#059669', 2.2, true);
+  if (fn2Expr) buildCurvePaths(pts2, '#059669', 2.4, false);
 
-  // Curve equation badge
-  if (p.fnLabel) {
-    parts.push(`<rect x="${padL + 8}" y="${padT + 4}" width="${Math.min(220, String(p.fnLabel).length * 7 + 18)}" height="21" rx="5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>`);
-    parts.push(`<text x="${padL + 16}" y="${padT + 18}" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1e40af">${escapeXml(String(p.fnLabel))}</text>`);
+  // Absolute guarantee: NEVER output an empty coordinate system!
+  if (drawnCurvePoints < 3) {
+    return null;
   }
 
-  // Highlighted key points with dashed projections
-  const keyPoints: Array<{ x: number; y?: number; label?: string }> = Array.isArray(p.points) ? p.points : [];
+  // Curve equation badge(s)
+  let badgeY = padT + 4;
+  if (fnLabelText) {
+    parts.push(`<rect x="${padL + 8}" y="${badgeY}" width="${Math.min(230, fnLabelText.length * 7 + 22)}" height="21" rx="5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>`);
+    parts.push(`<line x1="${padL + 14}" y1="${badgeY + 10.5}" x2="${padL + 24}" y2="${badgeY + 10.5}" stroke="#1d4ed8" stroke-width="2.4"/>`);
+    parts.push(`<text x="${padL + 28}" y="${badgeY + 14.5}" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1e40af">${escapeXml(fnLabelText)}</text>`);
+    badgeY += 25;
+  }
+  if (fn2Expr && (fn2LabelText || fn2Expr)) {
+    const label2 = fn2LabelText || `y = ${fn2Expr.replace(/\*/g, '')}`;
+    parts.push(`<rect x="${padL + 8}" y="${badgeY}" width="${Math.min(230, label2.length * 7 + 22)}" height="21" rx="5" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1"/>`);
+    parts.push(`<line x1="${padL + 14}" y1="${badgeY + 10.5}" x2="${padL + 24}" y2="${badgeY + 10.5}" stroke="#059669" stroke-width="2.4"/>`);
+    parts.push(`<text x="${padL + 28}" y="${badgeY + 14.5}" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#047857">${escapeXml(label2)}</text>`);
+  }
+
+  // Highlighted key points with dashed projections (verified mathematically against fnExpr!)
+  const keyPoints: Array<{ x: number | string; y?: number | string; label?: string; free?: boolean }> = Array.isArray(p.points) ? p.points : [];
   for (const kp of keyPoints) {
     const kx = Number(kp.x);
     if (!Number.isFinite(kx)) continue;
-    const ky = Number.isFinite(Number(kp.y)) ? Number(kp.y) : evaluateMathExpression(fnExpr, kx);
+    const evalKy = evaluateMathExpression(fnExpr, kx);
+    const rawKy = kp.y !== undefined && kp.y !== null && String(kp.y).trim() !== '' ? Number(kp.y) : NaN;
+    // If point is meant to lie on the curve and raw y is missing or drifted due to rounding, snap to exact f(x)
+    const ky =
+      !kp.free && Number.isFinite(evalKy) && (!Number.isFinite(rawKy) || Math.abs(rawKy - evalKy) <= Math.max(0.35, ySpanDraw * 0.04))
+        ? evalKy
+        : Number.isFinite(rawKy)
+          ? rawKy
+          : evalKy;
     if (!Number.isFinite(ky)) continue;
     const px = toX(kx);
     const py = toY(ky);
@@ -961,108 +1490,546 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
     return wrapSvgContainer(width, height, parts.join('\n'), spec.title, spec.caption);
   }
 
-  if (shape === 'box' || shape === 'prism') {
-    const a = Math.max(1, Number(p.a ?? p.length ?? 12));
-    const b = Math.max(1, Number(p.b ?? p.width ?? 8));
-    const h = Math.max(1, Number(p.h ?? p.height ?? 7));
-    const scale = Math.min(200 / a, 120 / h, 140 / b);
-    const wPx = Math.max(90, Math.min(210, a * scale));
-    const hPx = Math.max(70, Math.min(130, h * scale));
-    const dPx = Math.max(36, Math.min(80, b * scale * 0.55));
-    const dx = dPx * 0.78;
-    const dy = -dPx * 0.52;
+  // =========================================================================
+  // TRUE 3D OBLIQUE PROJECTION + MATHEMATICAL BACK-FACE VISIBILITY ENGINE
+  // Guarantees 100% exact solid (visible) vs. dashed (hidden) edge rendering
+  // for every convex 3D polyhedron (pyramids, tetrahedra, prisms, boxes, cubes, Oxyz).
+  // =========================================================================
+  const renderConvexPolyhedron3D = (cfg: {
+    vertices: Record<string, [number, number, number]>;
+    faces: string[][];
+    extraDashed?: Array<{ from: string; to: string; color?: string; label?: string }>;
+    extraSolid?: Array<{ from: string; to: string; color?: string; label?: string }>;
+    rightAngles?: Array<[string, string, string]>;
+    dims?: Array<{ from: string; to: string; label: string; offset?: number; color?: string }>;
+    edgeLabels?: Array<{ from: string; to: string; label: string; color?: string }>;
+    alpha?: number;
+    beta?: number;
+    showOxyz?: boolean;
+    hiddenLabelOverrides?: Record<string, { dx: number; dy: number }>;
+  }): string => {
+    const alpha = cfg.alpha ?? 0.55;
+    const beta = cfg.beta ?? 0.36;
+    // Camera look vector pointing FROM object TOWARD viewer in (+x right, +y back-into-page, +z up)
+    const camV: [number, number, number] = [alpha, -1, beta];
 
-    const x0 = (width - (wPx + dx)) / 2;
-    const y0 = height - 62;
+    const vEntries = Object.entries(cfg.vertices);
+    // Compute 3D centroid of all face vertices so face normals are 100% guaranteed outward
+    const faceVertexSet = new Set<string>();
+    for (const f of cfg.faces) f.forEach((v) => faceVertexSet.add(v));
+    const coreVerts = Array.from(faceVertexSet)
+      .map((name) => cfg.vertices[name])
+      .filter(Boolean);
+    const centroid: [number, number, number] = coreVerts.length > 0
+      ? [
+          coreVerts.reduce((s, v) => s + v[0], 0) / coreVerts.length,
+          coreVerts.reduce((s, v) => s + v[1], 0) / coreVerts.length,
+          coreVerts.reduce((s, v) => s + v[2], 0) / coreVerts.length,
+        ]
+      : [0, 0, 0];
 
-    // Front face A(x0,y0), B(x0+wPx,y0), B'(x0+wPx,y0-hPx), A'(x0,y0-hPx)
-    const A = [x0, y0];
-    const B = [x0 + wPx, y0];
-    const C = [x0 + wPx + dx, y0 + dy];
-    const D = [x0 + dx, y0 + dy];
-    const A1 = [x0, y0 - hPx];
-    const B1 = [x0 + wPx, y0 - hPx];
-    const C1 = [x0 + wPx + dx, y0 - hPx + dy];
-    const D1 = [x0 + dx, y0 - hPx + dy];
-
-    // Shaded faces
-    parts.push(`<polygon points="${A1} ${B1} ${C1} ${D1}" fill="#dbeafe" fill-opacity="0.55"/>`);
-    parts.push(`<polygon points="${A} ${B} ${B1} ${A1}" fill="#eff6ff" fill-opacity="0.7"/>`);
-    parts.push(`<polygon points="${B} ${C} ${C1} ${B1}" fill="#bfdbfe" fill-opacity="0.45"/>`);
-
-    // Hidden edges (dashed)
-    parts.push(`<line x1="${A[0]}" y1="${A[1]}" x2="${D[0]}" y2="${D[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-    parts.push(`<line x1="${D[0]}" y1="${D[1]}" x2="${C[0]}" y2="${C[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-    parts.push(`<line x1="${D[0]}" y1="${D[1]}" x2="${D1[0]}" y2="${D1[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-
-    // Solid visible edges
-    const solidEdges = [
-      [A, B], [B, C], [A, A1], [B, B1], [C, C1],
-      [A1, B1], [B1, C1], [C1, D1], [D1, A1]
+    const projRaw = ([x, y, z]: [number, number, number]): [number, number] => [
+      x + alpha * y,
+      z + beta * y,
     ];
-    for (const [u, v] of solidEdges) {
-      parts.push(`<line x1="${fmtNum(u[0])}" y1="${fmtNum(u[1])}" x2="${fmtNum(v[0])}" y2="${fmtNum(v[1])}" stroke="#0f172a" stroke-width="2"/>`);
+
+    const rawPts: Record<string, [number, number]> = {};
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (const [name, p3] of vEntries) {
+      const [u, v] = projRaw(p3);
+      rawPts[name] = [u, v];
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
     }
 
-    const unit = p.unit ? ` ${p.unit}` : '';
-    parts.push(drawDimensionLine(A[0], A[1], B[0], B[1], String(p.aLabel || `${fmtNum(a)}${unit}`), 22, '#0f172a'));
-    parts.push(drawDimensionLine(B[0], B[1], C[0], C[1], String(p.bLabel || `${fmtNum(b)}${unit}`), 20, '#1d4ed8'));
-    parts.push(drawDimensionLine(A1[0], A1[1], A[0], A[1], String(p.hLabel || `${fmtNum(h)}${unit}`), 24, '#dc2626'));
+    const padX = 76;
+    const padTop = 52;
+    const padBot = 58;
+    const spanU = Math.max(maxU - minU, 1e-3);
+    const spanV = Math.max(maxV - minV, 1e-3);
+    const sc = Math.min((width - 2 * padX) / spanU, (height - padTop - padBot) / spanV);
+    const drawW = spanU * sc;
+    const drawH = spanV * sc;
+    const offX = (width - drawW) / 2 - minU * sc;
+    const offY = padTop + (height - padTop - padBot - drawH) / 2 + maxV * sc;
+
+    const pt2D: Record<string, [number, number]> = {};
+    for (const [name, [u, v]] of Object.entries(rawPts)) {
+      pt2D[name] = [offX + u * sc, offY - v * sc];
+    }
+
+    // Determine exact front/back visibility of every face via outward normal dot camV
+    const edgeVis = new Map<string, { u: string; v: string; visible: boolean }>();
+    const visibleFaces: Array<{ face: string[]; depth: number }> = [];
+
+    for (const face of cfg.faces) {
+      if (face.length < 3) continue;
+      const p0 = cfg.vertices[face[0]];
+      const p1 = cfg.vertices[face[1]];
+      const p2 = cfg.vertices[face[2]];
+      if (!p0 || !p1 || !p2) continue;
+
+      const e1: [number, number, number] = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+      const e2: [number, number, number] = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+      let nx = e1[1] * e2[2] - e1[2] * e2[1];
+      let ny = e1[2] * e2[0] - e1[0] * e2[2];
+      let nz = e1[0] * e2[1] - e1[1] * e2[0];
+
+      // Ensure normal points strictly OUTWARD from solid centroid
+      const outDot = nx * (p0[0] - centroid[0]) + ny * (p0[1] - centroid[1]) + nz * (p0[2] - centroid[2]);
+      if (outDot < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+
+      const isFront = nx * camV[0] + ny * camV[1] + nz * camV[2] > 1e-6;
+      if (isFront) {
+        const avgY = face.reduce((s, nm) => s + (cfg.vertices[nm]?.[1] ?? 0), 0) / face.length;
+        visibleFaces.push({ face, depth: avgY });
+      }
+
+      // An edge is VISIBLE if at least one adjacent face is front-facing; HIDDEN (dashed) iff BOTH adjacent faces are back-facing!
+      for (let k = 0; k < face.length; k++) {
+        const a = face[k];
+        const b = face[(k + 1) % face.length];
+        const key = a < b ? `${a}__${b}` : `${b}__${a}`;
+        const prev = edgeVis.get(key);
+        if (prev) {
+          prev.visible = prev.visible || isFront;
+        } else {
+          edgeVis.set(key, { u: a, v: b, visible: isFront });
+        }
+      }
+    }
+
+    // Subtle shading on visible faces (painter's order: deepest first)
+    visibleFaces.sort((a, b) => b.depth - a.depth);
+    const faceFills = ['#eff6ff', '#dbeafe', '#bfdbfe'];
+    visibleFaces.forEach((vf, idx) => {
+      const polyPts = vf.face.map((nm) => pt2D[nm]).filter(Boolean).map(([x, y]) => `${fmtNum(x)},${fmtNum(y)}`).join(' ');
+      if (polyPts) {
+        parts.push(`<polygon points="${polyPts}" fill="${faceFills[idx % faceFills.length]}" fill-opacity="0.48" stroke="none"/>`);
+      }
+    });
+
+    // Optional Oxyz axes if requested
+    if (cfg.showOxyz && pt2D['O']) {
+      const [ox, oy] = pt2D['O'];
+      const axLen = Math.min(width, height) * 0.34;
+      parts.push(`<line x1="${fmtNum(ox)}" y1="${fmtNum(oy)}" x2="${fmtNum(ox + axLen)}" y2="${fmtNum(oy)}" stroke="#475569" stroke-width="1.4" marker-end="url(#rw-arrow)"/>`);
+      parts.push(`<line x1="${fmtNum(ox)}" y1="${fmtNum(oy)}" x2="${fmtNum(ox - axLen * 0.45)}" y2="${fmtNum(oy + axLen * 0.32)}" stroke="#475569" stroke-width="1.4" marker-end="url(#rw-arrow)"/>`);
+      parts.push(`<line x1="${fmtNum(ox)}" y1="${fmtNum(oy)}" x2="${fmtNum(ox)}" y2="${fmtNum(oy - axLen)}" stroke="#475569" stroke-width="1.4" marker-end="url(#rw-arrow)"/>`);
+      parts.push(`<text x="${fmtNum(ox + axLen + 10)}" y="${fmtNum(oy + 4)}" font-size="12" font-weight="700" font-style="italic" fill="#334155">y</text>`);
+      parts.push(`<text x="${fmtNum(ox - axLen * 0.45 - 12)}" y="${fmtNum(oy + axLen * 0.32 + 10)}" font-size="12" font-weight="700" font-style="italic" fill="#334155">x</text>`);
+      parts.push(`<text x="${fmtNum(ox + 8)}" y="${fmtNum(oy - axLen - 6)}" font-size="12" font-weight="700" font-style="italic" fill="#334155">z</text>`);
+    }
+
+    // 1) Draw HIDDEN polyhedron edges (100% dashed!)
+    for (const e of edgeVis.values()) {
+      if (e.visible) continue;
+      const pA = pt2D[e.u];
+      const pB = pt2D[e.v];
+      if (!pA || !pB) continue;
+      parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="#475569" stroke-width="1.55" stroke-dasharray="6,4"/>`);
+    }
+
+    // 2) Draw extra internal dashed lines (altitudes, base diagonals, projections)
+    for (const seg of cfg.extraDashed || []) {
+      const pA = pt2D[seg.from];
+      const pB = pt2D[seg.to];
+      if (!pA || !pB) continue;
+      const col = seg.color || '#64748b';
+      parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="${escapeXml(col)}" stroke-width="1.5" stroke-dasharray="5,3"/>`);
+      if (seg.label) {
+        const mx = (pA[0] + pB[0]) / 2 + 10;
+        const my = (pA[1] + pB[1]) / 2;
+        parts.push(`<text x="${fmtNum(mx)}" y="${fmtNum(my)}" font-size="12" font-weight="700" fill="${escapeXml(col)}">${escapeXml(seg.label)}</text>`);
+      }
+    }
+
+    // 3) Draw right-angle marks in projected 2D oblique coordinates (parallelogram corner!)
+    for (const [aName, bName, cName] of cfg.rightAngles || []) {
+      const A = pt2D[aName];
+      const B = pt2D[bName];
+      const C = pt2D[cName];
+      if (A && B && C) {
+        parts.push(drawRightAngleMark(A[0], A[1], B[0], B[1], C[0], C[1], 10));
+      }
+    }
+
+    // 4) Draw VISIBLE polyhedron edges (100% solid!)
+    for (const e of edgeVis.values()) {
+      if (!e.visible) continue;
+      const pA = pt2D[e.u];
+      const pB = pt2D[e.v];
+      if (!pA || !pB) continue;
+      parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="#0f172a" stroke-width="2.1" stroke-linecap="round"/>`);
+    }
+
+    // 5) Draw extra solid lines (visible cross-sections, highlighted segments)
+    for (const seg of cfg.extraSolid || []) {
+      const pA = pt2D[seg.from];
+      const pB = pt2D[seg.to];
+      if (!pA || !pB) continue;
+      const col = seg.color || '#1d4ed8';
+      parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="${escapeXml(col)}" stroke-width="2" stroke-linecap="round"/>`);
+      if (seg.label) {
+        const mx = (pA[0] + pB[0]) / 2;
+        const my = (pA[1] + pB[1]) / 2 - 7;
+        parts.push(`<text x="${fmtNum(mx)}" y="${fmtNum(my)}" text-anchor="middle" font-size="12" font-weight="700" fill="${escapeXml(col)}">${escapeXml(seg.label)}</text>`);
+      }
+    }
+
+    // 6) Edge / dimension labels
+    for (const dim of cfg.dims || []) {
+      const A = pt2D[dim.from];
+      const B = pt2D[dim.to];
+      if (A && B && dim.label) {
+        parts.push(drawDimensionLine(A[0], A[1], B[0], B[1], dim.label, dim.offset ?? 22, dim.color || '#0f172a'));
+      }
+    }
+    for (const el of cfg.edgeLabels || []) {
+      const A = pt2D[el.from];
+      const B = pt2D[el.to];
+      if (A && B && el.label) {
+        const mx = (A[0] + B[0]) / 2;
+        const my = (A[1] + B[1]) / 2 - 7;
+        parts.push(`<text x="${fmtNum(mx)}" y="${fmtNum(my)}" text-anchor="middle" font-size="12" font-weight="700" fill="${escapeXml(el.color || '#1e293b')}">${escapeXml(el.label)}</text>`);
+      }
+    }
+
+    // 7) Vertex dots & smart outward labels
+    const c2d = Object.values(pt2D);
+    const meanX = c2d.reduce((s, q) => s + q[0], 0) / Math.max(1, c2d.length);
+    const meanY = c2d.reduce((s, q) => s + q[1], 0) / Math.max(1, c2d.length);
+
+    for (const [name, [sx, sy]] of Object.entries(pt2D)) {
+      parts.push(`<circle cx="${fmtNum(sx)}" cy="${fmtNum(sy)}" r="2.8" fill="#0f172a"/>`);
+      const ov = cfg.hiddenLabelOverrides?.[name];
+      let dx: number;
+      let dy: number;
+      if (ov) {
+        dx = ov.dx;
+        dy = ov.dy;
+      } else {
+        const vx = sx - meanX;
+        const vy = sy - meanY;
+        const len = Math.hypot(vx, vy) || 1;
+        dx = (vx / len) * 15;
+        dy = (vy / len) * 15 + 4;
+      }
+      parts.push(`<text x="${fmtNum(sx + dx)}" y="${fmtNum(sy + dy)}" text-anchor="middle" font-family="'Times New Roman', serif" font-size="14" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(name)}</text>`);
+    }
 
     return wrapSvgContainer(width, height, parts.join('\n'), spec.title, spec.caption);
+  };
+
+  // Custom general 3D polyhedron / Oxyz solid (AI specifies vertices & faces, engine computes 100% exact dashed hidden edges!)
+  if (shape === 'custom_3d' && p.vertices && Array.isArray(p.faces) && p.faces.length >= 4) {
+    const verts: Record<string, [number, number, number]> = {};
+    if (Array.isArray(p.vertices)) {
+      for (const v of p.vertices) {
+        if (v?.name && Number.isFinite(Number(v.x)) && Number.isFinite(Number(v.y)) && Number.isFinite(Number(v.z))) {
+          verts[String(v.name)] = [Number(v.x), Number(v.y), Number(v.z)];
+        }
+      }
+    } else if (typeof p.vertices === 'object') {
+      for (const [k, arr] of Object.entries(p.vertices as Record<string, any>)) {
+        if (Array.isArray(arr) && arr.length >= 3 && arr.every((n) => Number.isFinite(Number(n)))) {
+          verts[k] = [Number(arr[0]), Number(arr[1]), Number(arr[2])];
+        }
+      }
+    }
+    if (Object.keys(verts).length >= 4) {
+      return renderConvexPolyhedron3D({
+        vertices: verts,
+        faces: p.faces,
+        extraDashed: Array.isArray(p.extraDashed) ? p.extraDashed : [],
+        extraSolid: Array.isArray(p.extraSolid) ? p.extraSolid : [],
+        rightAngles: Array.isArray(p.rightAngles) ? p.rightAngles : [],
+        dims: Array.isArray(p.dims) ? p.dims : [],
+        edgeLabels: Array.isArray(p.edgeLabels) ? p.edgeLabels : [],
+        showOxyz: Boolean(p.showOxyz),
+      });
+    }
   }
 
+  // Rectangular Box / Cube / Rectangular Prism ABCD.A'B'C'D' (with exact 3 hidden dashed edges AD, CD, DD')
+  if (shape === 'box' || shape === 'prism' || shape === 'cube') {
+    const isCube = shape === 'cube';
+    const a = Math.max(1, Number(p.a ?? p.length ?? (isCube ? 8 : 12)));
+    const b = Math.max(1, Number(p.b ?? p.width ?? (isCube ? a : 8)));
+    const h = Math.max(1, Number(p.h ?? p.height ?? (isCube ? a : 7)));
+    const unit = p.unit ? ` ${p.unit}` : '';
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 8
+      ? p.labels.map(String)
+      : ['A', 'B', 'C', 'D', "A'", "B'", "C'", "D'"];
+    const [nA, nB, nC, nD, nA1, nB1, nC1, nD1] = vNames;
+    // Place A front-left, B front-right, C back-right, D back-left (so AD, CD, DD' are the 3 hidden dashed edges!)
+    return renderConvexPolyhedron3D({
+      vertices: {
+        [nA]: [0, 0, 0],
+        [nB]: [a, 0, 0],
+        [nC]: [a, b, 0],
+        [nD]: [0, b, 0],
+        [nA1]: [0, 0, h],
+        [nB1]: [a, 0, h],
+        [nC1]: [a, b, h],
+        [nD1]: [0, b, h],
+      },
+      faces: [
+        [nA, nB, nC, nD],       // bottom (hidden)
+        [nA1, nB1, nC1, nD1],   // top (visible)
+        [nA, nB, nB1, nA1],     // front (visible)
+        [nB, nC, nC1, nB1],     // right (visible)
+        [nC, nD, nD1, nC1],     // back (hidden)
+        [nD, nA, nA1, nD1],     // left (hidden)
+      ],
+      dims: [
+        { from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
+        ...(isCube ? [] : [
+          { from: nB, to: nC, label: String(p.bLabel || `${fmtNum(b)}${unit}`), offset: 20, color: '#1d4ed8' },
+          { from: nA1, to: nA, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: 24, color: '#dc2626' },
+        ]),
+      ],
+      hiddenLabelOverrides: {
+        [nA]: { dx: -14, dy: 14 },
+        [nB]: { dx: 12, dy: 15 },
+        [nC]: { dx: 16, dy: 4 },
+        [nD]: { dx: -14, dy: -4 },
+        [nA1]: { dx: -15, dy: -4 },
+        [nB1]: { dx: 14, dy: -4 },
+        [nC1]: { dx: 15, dy: -8 },
+        [nD1]: { dx: -10, dy: -12 },
+      },
+    });
+  }
+
+  // Triangular Prism ABC.A'B'C' (bottom back edge AC is 100% dashed!)
+  if (shape === 'prism_tri' || shape === 'triangular_prism') {
+    const a = Math.max(1, Number(p.a ?? p.baseSide ?? 8));
+    const h = Math.max(1, Number(p.h ?? p.height ?? 10));
+    const unit = p.unit ? ` ${p.unit}` : '';
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 6
+      ? p.labels.map(String)
+      : ['A', 'B', 'C', "A'", "B'", "C'"];
+    const [nA, nB, nC, nA1, nB1, nC1] = vNames;
+    // A back-left (0, a*0.7, 0), B front-center (a*0.38, 0, 0), C back-right (a, a*0.7, 0)
+    // Back face (A,C,C',A') & bottom face (A,B,C) are hidden -> AC is 100% DASHED, all other 8 edges SOLID!
+    return renderConvexPolyhedron3D({
+      vertices: {
+        [nA]: [0, a * 0.72, 0],
+        [nB]: [a * 0.36, 0, 0],
+        [nC]: [a, a * 0.72, 0],
+        [nA1]: [0, a * 0.72, h],
+        [nB1]: [a * 0.36, 0, h],
+        [nC1]: [a, a * 0.72, h],
+      },
+      faces: [
+        [nA, nB, nC],
+        [nA1, nB1, nC1],
+        [nA, nB, nB1, nA1],
+        [nB, nC, nC1, nB1],
+        [nC, nA, nA1, nC1],
+      ],
+      alpha: 0.42,
+      beta: 0.34,
+      dims: [
+        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
+        { from: nC1, to: nC, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: -26, color: '#dc2626' },
+      ],
+      hiddenLabelOverrides: {
+        [nA]: { dx: -15, dy: 4 },
+        [nB]: { dx: -4, dy: 18 },
+        [nC]: { dx: 15, dy: 4 },
+        [nA1]: { dx: -15, dy: -6 },
+        [nB1]: { dx: -6, dy: -10 },
+        [nC1]: { dx: 15, dy: -6 },
+      },
+    });
+  }
+
+  // Right Square/Rectangular Pyramid S.ABCD with SA perpendicular to base (ABCD)
+  if (shape === 'pyramid_sa' || shape === 'right_pyramid_sa') {
+    const a = Math.max(1, Number(p.a ?? p.baseSide ?? 8));
+    const b = Math.max(1, Number(p.b ?? a));
+    const h = Math.max(1, Number(p.h ?? p.height ?? 10));
+    const unit = p.unit ? ` ${p.unit}` : '';
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 5
+      ? p.labels.map(String)
+      : ['S', 'A', 'B', 'C', 'D'];
+    const [nS, nA, nB, nC, nD] = vNames;
+    // Standard VN SGK layout for SA ⊥ (ABCD):
+    // A at back-left (0, b, 0), B at front-left (0, 0, 0), C at front-right (a, 0, 0), D at back-right (a, b, 0), S directly above A (0, b, h).
+    // With alpha = 0.55, beta = 0.36: back faces (S,A,D) & (S,C,D) & base (A,B,C,D) + left face (S,A,B) check:
+    // Let's use alpha = -0.38, beta = 0.36 OR place A at back-left-interior so SA, AB, AD are cleanly dashed OR place A on left silhouette so AD, CD are dashed.
+    // Standard SGK: A(0, b, 0) back-left, D(a, b, 0) back-right, C(a, 0, 0) front-right, B(0, 0, 0) front-left with alpha = 0.45, beta = 0.32 ->
+    // Wait: let's check face (S,A,B): p0=S(0,b,h), p1=A(0,b,0), p2=B(0,0,0) -> normal = (-1, 0, 0), dot camV(0.45, -1, 0.32) = -0.45 < 0 (HIDDEN!)
+    // Face (S,A,D): normal = (0, +1, 0), dot camV = -1 < 0 (HIDDEN!)
+    // Base (A,B,C,D): normal = (0, 0, -1), dot camV = -0.32 < 0 (HIDDEN!)
+    // Face (S,B,C): front-facing (VISIBLE!) and Face (S,C,D): right-facing (VISIBLE!)
+    // Result: SA, AB, AD are 100% HIDDEN (DASHED!), and SB, SC, SD, BC, CD are 100% VISIBLE (SOLID!) — exact classic VN SGK textbook drawing!
+    return renderConvexPolyhedron3D({
+      vertices: {
+        [nS]: [0, b, h],
+        [nA]: [0, b, 0],
+        [nB]: [0, 0, 0],
+        [nC]: [a, 0, 0],
+        [nD]: [a, b, 0],
+      },
+      faces: [
+        [nA, nB, nC, nD],
+        [nS, nA, nB],
+        [nS, nB, nC],
+        [nS, nC, nD],
+        [nS, nD, nA],
+      ],
+      alpha: 0.48,
+      beta: 0.34,
+      rightAngles: [
+        [nS, nA, nD],
+        [nS, nA, nB],
+      ],
+      edgeLabels: [
+        { from: nS, to: nA, label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`), color: '#dc2626' },
+      ],
+      dims: [
+        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
+      ],
+      hiddenLabelOverrides: {
+        [nS]: { dx: 0, dy: -12 },
+        [nA]: { dx: -15, dy: -2 },
+        [nB]: { dx: -14, dy: 14 },
+        [nC]: { dx: 12, dy: 15 },
+        [nD]: { dx: 16, dy: 2 },
+      },
+    });
+  }
+
+  // Triangular Pyramid / Tetrahedron S.ABC (either regular SO ⊥ (ABC) or SA ⊥ (ABC))
+  if (shape === 'tetrahedron' || shape === 'pyramid_tri' || shape === 'pyramid_tri_sa') {
+    const a = Math.max(1, Number(p.a ?? p.baseSide ?? 8));
+    const h = Math.max(1, Number(p.h ?? p.height ?? 10));
+    const unit = p.unit ? ` ${p.unit}` : '';
+    const isSaPerp = shape === 'pyramid_tri_sa' || Boolean(p.saPerp);
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 4
+      ? p.labels.map(String)
+      : ['S', 'A', 'B', 'C'];
+    const [nS, nA, nB, nC] = vNames;
+
+    // Base triangle: A left-back (0, a*0.7, 0), B front-bottom (a*0.36, 0, 0), C right-back (a, a*0.7, 0)
+    // Back face (S,A,C) & base (A,B,C) are hidden -> AC is 100% DASHED!
+    const pA: [number, number, number] = [0, a * 0.7, 0];
+    const pB: [number, number, number] = [a * 0.36, 0, 0];
+    const pC: [number, number, number] = [a, a * 0.7, 0];
+    const pG: [number, number, number] = [
+      (pA[0] + pB[0] + pC[0]) / 3,
+      (pA[1] + pB[1] + pC[1]) / 3,
+      0,
+    ];
+    const pS: [number, number, number] = isSaPerp ? [pA[0], pA[1], h] : [pG[0], pG[1], h];
+
+    const verts: Record<string, [number, number, number]> = {
+      [nS]: pS,
+      [nA]: pA,
+      [nB]: pB,
+      [nC]: pC,
+    };
+    const extraDashed: Array<{ from: string; to: string; color?: string; label?: string }> = [];
+    const rightAngles: Array<[string, string, string]> = [];
+
+    if (isSaPerp) {
+      rightAngles.push([nS, nA, nC], [nS, nA, nB]);
+    } else if (p.showAltitude !== false) {
+      const footName = String(p.footLabel || 'H');
+      verts[footName] = pG;
+      extraDashed.push({
+        from: nS,
+        to: footName,
+        color: '#dc2626',
+        label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`),
+      });
+      rightAngles.push([nS, footName, nB]);
+    }
+
+    return renderConvexPolyhedron3D({
+      vertices: verts,
+      faces: [
+        [nA, nB, nC],
+        [nS, nA, nB],
+        [nS, nB, nC],
+        [nS, nC, nA],
+      ],
+      alpha: 0.42,
+      beta: 0.34,
+      extraDashed,
+      rightAngles,
+      dims: [
+        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
+      ],
+      edgeLabels: isSaPerp
+        ? [{ from: nS, to: nA, label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`), color: '#dc2626' }]
+        : [],
+      hiddenLabelOverrides: {
+        [nS]: { dx: 0, dy: -12 },
+        [nA]: { dx: -15, dy: 2 },
+        [nB]: { dx: -4, dy: 18 },
+        [nC]: { dx: 15, dy: 2 },
+        [String(p.footLabel || 'H')]: { dx: -12, dy: 12 },
+      },
+    });
+  }
+
+  // Regular Square Pyramid S.ABCD with SO ⊥ (ABCD) (AD, CD, SD, AC, BD, SO are 100% dashed!)
   if (shape === 'pyramid') {
     const a = Math.max(1, Number(p.a ?? p.baseSide ?? 10));
     const h = Math.max(1, Number(p.h ?? p.height ?? 12));
-    const wPx = 175;
-    const dx = 54;
-    const dy = -34;
-    const hPx = Math.max(105, Math.min(160, (h / a) * 120));
-
-    const x0 = (width - (wPx + dx)) / 2;
-    const y0 = height - 60;
-    const A = [x0, y0];
-    const B = [x0 + wPx, y0];
-    const C = [x0 + wPx + dx, y0 + dy];
-    const D = [x0 + dx, y0 + dy];
-    const O = [(A[0] + C[0]) / 2, (A[1] + C[1]) / 2];
-    const S = [O[0], O[1] - hPx];
-
-    parts.push(`<polygon points="${A} ${B} ${C} ${D}" fill="#eff6ff" fill-opacity="0.7"/>`);
-    parts.push(`<polygon points="${S} ${A} ${B}" fill="url(#rw-fill-blue)"/>`);
-    parts.push(`<polygon points="${S} ${B} ${C}" fill="#bfdbfe" fill-opacity="0.35"/>`);
-
-    // Hidden edges
-    parts.push(`<line x1="${A[0]}" y1="${A[1]}" x2="${D[0]}" y2="${D[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-    parts.push(`<line x1="${D[0]}" y1="${D[1]}" x2="${C[0]}" y2="${C[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-    parts.push(`<line x1="${S[0]}" y1="${S[1]}" x2="${D[0]}" y2="${D[1]}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>`);
-    parts.push(`<line x1="${A[0]}" y1="${A[1]}" x2="${C[0]}" y2="${C[1]}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3,3"/>`);
-    parts.push(`<line x1="${B[0]}" y1="${B[1]}" x2="${D[0]}" y2="${D[1]}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3,3"/>`);
-    parts.push(`<line x1="${S[0]}" y1="${S[1]}" x2="${O[0]}" y2="${O[1]}" stroke="#dc2626" stroke-width="1.7" stroke-dasharray="5,3"/>`);
-    parts.push(drawRightAngleMark(S[0], S[1], O[0], O[1], B[0], B[1], 10));
-
-    // Visible edges
-    for (const [u, v] of [[A, B], [B, C], [S, A], [S, B], [S, C]]) {
-      parts.push(`<line x1="${fmtNum(u[0])}" y1="${fmtNum(u[1])}" x2="${fmtNum(v[0])}" y2="${fmtNum(v[1])}" stroke="#0f172a" stroke-width="2.1"/>`);
-    }
-
-    const vLabels = [
-      { pt: S, name: 'S', dx: 0, dy: -10 },
-      { pt: A, name: 'A', dx: -14, dy: 14 },
-      { pt: B, name: 'B', dx: 12, dy: 16 },
-      { pt: C, name: 'C', dx: 14, dy: 2 },
-      { pt: D, name: 'D', dx: -14, dy: -4 },
-      { pt: O, name: 'O', dx: -12, dy: 14 }
-    ];
-    for (const v of vLabels) {
-      parts.push(`<text x="${fmtNum(v.pt[0] + v.dx)}" y="${fmtNum(v.pt[1] + v.dy)}" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">${v.name}</text>`);
-    }
     const unit = p.unit ? ` ${p.unit}` : '';
-    parts.push(drawDimensionLine(A[0], A[1], B[0], B[1], String(p.aLabel || `${fmtNum(a)}${unit}`), 22, '#0f172a'));
-    parts.push(`<text x="${fmtNum(O[0] + 10)}" y="${fmtNum((S[1] + O[1]) / 2)}" font-size="12" font-weight="700" fill="#dc2626">${escapeXml(String(p.hLabel || `h = ${fmtNum(h)}${unit}`))}</text>`);
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 5
+      ? p.labels.map(String)
+      : ['S', 'A', 'B', 'C', 'D'];
+    const [nS, nA, nB, nC, nD] = vNames;
+    const nO = String(p.centerLabel || 'O');
 
-    return wrapSvgContainer(width, height, parts.join('\n'), spec.title, spec.caption);
+    return renderConvexPolyhedron3D({
+      vertices: {
+        [nA]: [0, 0, 0],
+        [nB]: [a, 0, 0],
+        [nC]: [a, a, 0],
+        [nD]: [0, a, 0],
+        [nO]: [a / 2, a / 2, 0],
+        [nS]: [a / 2, a / 2, h],
+      },
+      faces: [
+        [nA, nB, nC, nD],
+        [nS, nA, nB],
+        [nS, nB, nC],
+        [nS, nC, nD],
+        [nS, nD, nA],
+      ],
+      alpha: 0.52,
+      beta: 0.34,
+      extraDashed: [
+        { from: nA, to: nC, color: '#94a3b8' },
+        { from: nB, to: nD, color: '#94a3b8' },
+        { from: nS, to: nO, color: '#dc2626', label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`) },
+      ],
+      rightAngles: [[nS, nO, nB]],
+      dims: [
+        { from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
+      ],
+      hiddenLabelOverrides: {
+        [nS]: { dx: 0, dy: -12 },
+        [nA]: { dx: -14, dy: 14 },
+        [nB]: { dx: 12, dy: 16 },
+        [nC]: { dx: 16, dy: 2 },
+        [nD]: { dx: -14, dy: -4 },
+        [nO]: { dx: -12, dy: 14 },
+      },
+    });
   }
 
   if (shape === 'sphere') {
@@ -1567,8 +2534,11 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
   if (!input) return input;
   let text = input;
 
-  // 1. Unwrap fenced ```svg ... ``` or ```xml ... ``` containing <svg>...</svg>
+  // 1. Unwrap fenced ```svg ... ``` or ```xml ... ``` containing <svg>...</svg> (rejecting empty coordinate axes!)
   text = text.replace(/```(?:svg|xml|html)?\s*(<svg[\s\S]*?<\/svg>)\s*```/gi, (_m, svgBody) => {
+    if (isEmptyCoordinateAxesSvg(svgBody)) {
+      return '';
+    }
     const tagged = /data-realworld-figure/i.test(svgBody)
       ? svgBody
       : svgBody.replace(/<svg\b/i, '<svg data-realworld-figure="true"');
@@ -1651,7 +2621,7 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
 
     const spec = tryParseSpecJson(rawJson);
     const svg = spec ? renderRealWorldMathFigureSvg(spec) : null;
-    if (svg) {
+    if (svg && !isEmptyCoordinateAxesSvg(svg)) {
       out += encodeSvgToWrapper(svg);
     }
     cursor = afterEnd;
@@ -1659,3 +2629,44 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
 
   return out;
 }
+
+/**
+ * Shared non-negotiable prompt contract for 100% mathematically & real-world accurate figures,
+ * 100% exact 3D hidden dashed lines, strict per-question placement, and ZERO empty coordinate axes.
+ * Imported by both server (/api/index.ts) and client AI engine (/src/services/clientAiEngine.ts).
+ */
+export const EXACT_MATH_VISUAL_DIRECTIVE = `=== QUY CHUẨN VẼ HÌNH, ĐỒ THỊ & HÌNH KHÔNG GIAN CHÍNH XÁC TUYỆT ĐỐI 100% (BẮT BUỘC) ===
+Mọi câu hỏi, bài tập, ví dụ hoặc hoạt động dạy học có liên quan đến đồ thị hàm số, hình học phẳng, hình học không gian 3D, bài toán thực tế, xác suất hoặc thống kê PHẢI tuân thủ 5 nguyên tắc tuyệt đối sau:
+
+1. **ƯU TIÊN SỐ 1 — DÙNG THẺ THAM SỐ \`[REALWORLD_FIG:{...}]\`** (Hệ thống tự dựng SVG vector chính xác 100% theo công thức toán học và phép chiếu 3D chuẩn nét đứt — KHÔNG BAO GIỜ lệch tọa độ, KHÔNG BAO GIỜ mất đường cong hay sai nét khuất):
+   - **Đồ thị hàm số (bậc 2, bậc 3, bậc 4, phân thức, mũ/logarit, lượng giác, thực tế cổng parabol/cầu vòm, tích phân diện tích)**:
+     \`[REALWORLD_FIG:{"type":"function_plot","title":"Đồ thị hàm số","fn":"-x^3 + 3*x","xMin":-3,"xMax":3,"yMin":-4,"yMax":4,"points":[{"x":-1,"y":-2,"label":"(-1;-2)"},{"x":1,"y":2,"label":"(1;2)"}]}]\`
+     + Hàm phân thức BẮT BUỘC khai báo thêm \`"asymptotes":{"x":[1],"y":[2]}\` (hoặc \`"slant":{"m":1,"n":1}\` cho tiệm cận xiên).
+     + Bài toán diện tích hình phẳng/tích phân khai báo thêm \`"shadeFrom":0,"shadeTo":2\`; nếu hình phẳng giới hạn bởi **HAI ĐƯỜNG** $y = f(x)$ và $y = g(x)$ (ví dụ $y = x^2$ và $y = 2x$) thì BẮT BUỘC khai báo đầy đủ CẢ HAI đường \`"fn":"x^2","fnLabel":"y = x²","fn2":"2*x","fn2Label":"y = 2x","shadeFrom":0,"shadeTo":2\` để hệ thống vẽ cả 2 đường và tô đậm đúng phần giao nhau!
+     + Bài toán thực tế (cổng chào parabol, cầu vòm, quỹ đạo bóng) khai báo \`"theme":"gate"\` hoặc \`"theme":"bridge"\`, \`"xLabel":"x (m)"\`, \`"yLabel":"h (m)"\`.
+     + BẮT BUỘC: Biểu thức \`"fn"\` phải là công thức tường minh hợp lệ (dùng \`*\`, \`^\`, \`/\`, \`sin(x)\`, \`cos(x)\`, \`ln(x)\`, \`exp(x)\`, \`sqrt(x)\`), KHÔNG dùng chữ tham số chưa gán giá trị (như \`m\`, \`a\`), mọi điểm trong \`"points"\` PHẢI thỏa đúng $y = f(x)$ của đúng câu hỏi đó!
+   - **Hình học không gian 3D (TỰ ĐỘNG TÍNH CHÍNH XÁC 100% NÉT ĐỨT CHO MỌI CẠNH KHUẤT, ĐƯỜNG CHÉO ĐÁY VÀ ĐƯỜNG CAO BÊN TRONG)**:
+     + Chóp tứ giác đều $S.ABCD$ ($SO \\perp (ABCD)$): \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid","a":6,"h":8,"unit":"cm","labels":["S","A","B","C","D"]}]\`
+     + Chóp $S.ABCD$ có $SA \\perp (ABCD)$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid_sa","a":6,"b":4,"h":8,"unit":"cm","labels":["S","A","B","C","D"]}]\`
+     + Chóp tam giác / Tứ diện $S.ABC$ ($SH \\perp (ABC)$ hoặc $SA \\perp (ABC)$): \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid_tri","a":6,"h":8,"unit":"cm","labels":["S","A","B","C"]}]\` (dùng \`"shape":"pyramid_tri_sa"\` khi $SA \\perp (ABC)$)
+     + Lăng trụ tam giác $ABC.A'B'C'$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"prism_tri","a":6,"h":9,"unit":"cm","labels":["A","B","C","A'","B'","C'"]}]\`
+     + Hình hộp chữ nhật / Hình lập phương $ABCD.A'B'C'D'$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"box","a":6,"b":4,"h":5,"unit":"cm","labels":["A","B","C","D","A'","B'","C'","D'"]}]\` (dùng \`"shape":"cube"\` cho hình lập phương)
+     + Hình nón / Hình trụ / Hình nón cụt / Mặt cầu / Hộp cắt 4 góc: dùng \`"shape":"cone"\`, \`"cylinder"\`, \`"frustum"\`, \`"sphere"\`, \`"open_box_cut"\` kèm đúng số đo $r, R, h, a, b, x$ của bài toán.
+     + Hình 3D / Oxyz tùy biến: dùng \`"shape":"custom_3d"\` kèm \`"vertices":{"O":[0,0,0],...}\`, \`"faces":[...]\`, \`"showOxyz":true\`.
+   - **Hình học phẳng / Đo đạc thực tế / Vật lý vectơ / Thống kê / Dãy số / Cây xác suất**:
+     + Dùng \`"type":"triangle_survey"\`, \`"geometry_2d"\`, \`"vector_physics"\`, \`"statistics_chart"\`, \`"sequence_chart"\`, \`"probability_tree"\` với ĐÚNG 100% số đo, góc, nhãn đỉnh và bối cảnh thực tế của câu hỏi.
+
+2. **KHỚP 100% NỘI DUNG & ĐÁP ÁN CỦA ĐÚNG CÂU HỎI ĐÓ**:
+   - Mọi số đo, tên đỉnh ($S, A, B, C, D, M, N...$), tọa độ cực trị, phương trình tiệm cận, giao điểm trục tung/trục hoành, góc và bối cảnh thực tế trên hình PHẢI khớp tuyệt đối 100% với đề bài và lời giải của chính câu đó.
+   - Với câu trắc nghiệm *"Đồ thị hình bên là của hàm số nào?"*: hình vẽ PHẢI vẽ ĐÚNG hàm số của **đáp án đúng** (KHÔNG vẽ nhầm sang đáp án nhiễu).
+
+3. **ĐẶT ĐÚNG VỊ TRÍ CÂU HỎI (TUYỆT ĐỐI KHÔNG NHẦM SANG CÂU KHÁC)**:
+   - Đặt thẻ \`[REALWORLD_FIG:{...}]\` (hoặc \`<svg>...</svg>\`) trên một dòng riêng NGAY BÊN TRONG thân của ĐÚNG câu hỏi đó, phía dưới câu dẫn đề và phía trên các phương án \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`.
+   - KHÔNG đặt dồn hình ở cuối đề, KHÔNG ghép hình của câu trước/sau vào câu này.
+
+4. **HÌNH KHÔNG GIAN 3D — 100% NÉT ĐỨT CHO CẠNH KHUẤT**:
+   - Nếu có vẽ \`<svg>\` thủ công cho hình không gian 3D: MỌI cạnh nằm ở mặt sau bị che khuất, đường chéo đáy khuất, nửa sau đáy tròn hình nón/trụ/cầu và đường cao bên trong BẮT BUỘC dùng nét đứt \`stroke-dasharray="6,4"\`; MỌI cạnh nhìn thấy ở mặt trước dùng nét liền \`stroke="#0f172a"\`. Ưu tiên dùng \`[REALWORLD_FIG:{"type":"solid_3d",...}]\` để đảm bảo đúng 100%.
+
+5. **TUYỆT ĐỐI CẤM HỆ TRỤC TỌA ĐỘ TRỐNG**:
+   - KHÔNG BAO GIỜ xuất hệ trục $Oxy$ / $Oxyz$ chỉ có 2 trục $Ox, Oy$ trống trơn mà không có đường cong đồ thị hoặc hình vẽ thực tế đi kèm! Nếu không vẽ được đường cong đúng công thức thì KHÔNG vẽ hệ trục trống.`;
+

@@ -14,6 +14,11 @@ import {
   TEMPLATE_TOAN_12_GK2,
   TEMPLATE_TOAN_12_CK2
 } from './mathMatrixTemplatesGDPT2018';
+import {
+  buildAllGradesMissingMatrixTemplates,
+  MATRIX_SUBJECT_CATALOG,
+  getSchoolLevelForGrade
+} from './allGradesMatrixLibrary';
 
 export {
   TEMPLATE_TOAN_10_CK1,
@@ -24,7 +29,9 @@ export {
   TEMPLATE_TOAN_11_CK2,
   TEMPLATE_TOAN_12_CK1,
   TEMPLATE_TOAN_12_GK2,
-  TEMPLATE_TOAN_12_CK2
+  TEMPLATE_TOAN_12_CK2,
+  MATRIX_SUBJECT_CATALOG,
+  getSchoolLevelForGrade
 };
 
 export interface MatrixRowItem {
@@ -569,12 +576,44 @@ export const VINHLOC_SPEC_12: SpecUnitItem[] = [
 export const SAMPLE_COMPETENCY_MATRIX_11: MatrixRowItem[] = VINHLOC_MATRIX_11;
 export const SAMPLE_SPEC_LIST_11: SpecUnitItem[] = VINHLOC_SPEC_11;
 
+export type MatrixSubjectId =
+  | 'toan'
+  | 'tieng_viet'
+  | 'ngu_van'
+  | 'tieng_anh'
+  | 'tn_xh'
+  | 'khoa_hoc'
+  | 'khtn'
+  | 'vat_li'
+  | 'hoa_hoc'
+  | 'sinh_hoc'
+  | 'lich_su_dia_li'
+  | 'lich_su'
+  | 'dia_li'
+  | 'dao_duc'
+  | 'gdcd'
+  | 'gdktpl'
+  | 'tin_hoc'
+  | 'cong_nghe';
+
+export type MatrixGrade =
+  | '1' | '2' | '3' | '4' | '5'
+  | '6' | '7' | '8' | '9'
+  | '10' | '11' | '12';
+
+export type MatrixSemester =
+  | 'Giữa kì I'
+  | 'Cuối kì I'
+  | 'Giữa kì II'
+  | 'Cuối kì II'
+  | 'Tốt nghiệp THPT / ĐGNL';
+
 export interface ExamMatrixTemplate {
   id: string;
-  subjectId: 'toan' | 'vat_li' | 'hoa_hoc' | 'sinh_hoc' | 'tin_hoc' | 'tieng_anh' | 'ngu_van' | 'lich_su' | 'dia_li';
+  subjectId: MatrixSubjectId;
   subjectName: string;
-  grade: '10' | '11' | '12';
-  semester: 'Giữa kì I' | 'Cuối kì I' | 'Giữa kì II' | 'Cuối kì II' | 'Tốt nghiệp THPT / ĐGNL';
+  grade: MatrixGrade;
+  semester: MatrixSemester;
   title: string;
   badge: string;
   description: string;
@@ -1086,8 +1125,8 @@ export const TEMPLATE_NGU_VAN_11_GK1: ExamMatrixTemplate = {
   ]
 };
 
-// DANH MỤC TẤT CẢ MẪU MA TRẬN TRONG THƯ VIỆN
-export const ALL_MATRIX_TEMPLATES: ExamMatrixTemplate[] = [
+// CÁC MẪU MA TRẬN GỐC ĐÃ THIẾT KẾ THỦ CÔNG (GIỮ NGUYÊN 100%)
+const BASE_CURATED_MATRIX_TEMPLATES: ExamMatrixTemplate[] = [
   // Bộ đầy đủ 12 mẫu Môn Toán GDPT 2018 (Khối 10, 11, 12 × GK1, CK1, GK2, CK2)
   TEMPLATE_TOAN_10_GK1,
   TEMPLATE_TOAN_10_CK1,
@@ -1101,10 +1140,16 @@ export const ALL_MATRIX_TEMPLATES: ExamMatrixTemplate[] = [
   TEMPLATE_TOAN_12_CK1,
   TEMPLATE_TOAN_12_GK2,
   TEMPLATE_TOAN_12_CK2,
-  // Các môn học khác
+  // Các môn học khác đã có sẵn
   TEMPLATE_VAT_LI_11_GK1,
   TEMPLATE_HOA_HOC_11_GK1,
   TEMPLATE_SINH_HOC_11_GK1,
   TEMPLATE_TIENG_ANH_11_GK1,
   TEMPLATE_NGU_VAN_11_GK1
+];
+
+// DANH MỤC TẤT CẢ MẪU MA TRẬN TRONG THƯ VIỆN (ĐỦ LỚP 1-12 × ĐỦ MÔN × 4 KÌ GK1, CK1, GK2, CK2)
+export const ALL_MATRIX_TEMPLATES: ExamMatrixTemplate[] = [
+  ...BASE_CURATED_MATRIX_TEMPLATES,
+  ...buildAllGradesMissingMatrixTemplates(BASE_CURATED_MATRIX_TEMPLATES)
 ];

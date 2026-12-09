@@ -25,6 +25,7 @@ import {
   reconcileQuestionsWithBlueprint,
   ExtractedMatrixBlueprint
 } from "../lib/matrixBlueprint";
+import { EXACT_MATH_VISUAL_DIRECTIVE } from "../lib/realWorldMathVisuals";
 
 let mammothPromise: Promise<any> | null = null;
 async function getMammoth() {
@@ -392,7 +393,12 @@ const MATH_FORMATTING_RULES = `QUY TẮC ĐỊNH DẠNG TOÁN HỌC VÀ VĂN B�
    - BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`).
 
 9. KHÓA CHẶN SUY LUẬN NHÁP / BÌNH LUẬN NGOÀI LỀ (BẮT BUỘC):
-   - TUYỆT ĐỐI KHÔNG xuất các đoạn suy luận nháp, tự kiểm tra đề bài, hay các câu bình luận ngoài lề (như 'Kiểm tra lại', 'Chỉnh số liệu', 'Xem lại tính chất', 'vô lý nếu...', 'đề gốc phương án...', 'Đính chính:'). Chỉ xuất thuần túy nội dung câu hỏi và lời giải.`;
+   - TUYỆT ĐỐI KHÔNG xuất các đoạn suy luận nháp, tự kiểm tra đề bài, hay các câu bình luận ngoài lề (như 'Kiểm tra lại', 'Chỉnh số liệu', 'Xem lại tính chất', 'vô lý nếu...', 'đề gốc phương án...', 'Đính chính:'). Chỉ xuất thuần túy nội dung câu hỏi và lời giải.
+
+10. PHẠM VI HÀM SỐ NGUYÊN HÀM & TÍCH PHÂN CHUẨN CHƯƠNG TRÌNH GDPT 2018 (TOÁN 12 - BẮT BUỘC):
+   - CHỈ sử dụng các hàm số nằm trong bảng nguyên hàm cơ bản và phạm vi Chương trình GDPT 2018 Việt Nam: hàm lũy thừa/đa thức $x^\\alpha$ ($\\alpha \\ne -1$), $\\frac{1}{x}$, hàm mũ $e^x$, $a^x$ ($a > 0, a \\ne 1$), hàm lượng giác $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$, tổ hợp tuyến tính, hàm phân thức hữu tỉ đơn giản biến đổi được về dạng cơ bản, hàm chứa trị tuyệt đối $|f(x)|$ (ứng dụng tính diện tích) và hàm cho bởi nhiều công thức.
+   - TUYỆT ĐỐI CẤM dùng các hàm và ký hiệu KHÔNG có trong chương trình Toán phổ thông Việt Nam: CẤM $\\sec x$, $\\sec^2 x$, $\\csc x$, $\\csc^2 x$, $\\operatorname{cosec} x$ (BẮT BUỘC viết $\\frac{1}{\\cos^2 x}$ thay cho $\\sec^2 x$ và $\\frac{1}{\\sin^2 x}$ thay cho $\\csc^2 x$); CẤM hàm lượng giác ngược ($\\arcsin x$, $\\arccos x$, $\\arctan x$, $\\operatorname{arccot} x$); CẤM hàm hypebolic ($\\sinh x$, $\\cosh x$, $\\tanh x$).
+   - Với đề kiểm tra/phiếu học tập chuẩn GDPT 2018 (trừ đề thi HSG/chuyên): KHÔNG ra các bài đòi hỏi đổi biến lượng giác phức tạp hay tích phân từng phần (đã giảm tải khỏi GDPT 2018); ưu tiên dùng bảng nguyên hàm cơ bản, tính chất tuyến tính, tách phân thức/biến đổi sơ cấp và ứng dụng hình học – thực tiễn.`;
 
 
 app.post("/api/test-gemini-key", async (req, res) => {
@@ -1332,7 +1338,8 @@ async function generateWithFallback(req: any, payloadOptions: any, _res?: any) {
 - TẤT CẢ các biến số, tham số đơn lẻ (như x, y, m, a, b, c, d, S...) BẮT BUỘC phải đặt trong cặp dấu đô la: $x$, $y$, $m$, $a$, $b$, $c$, $d$, $S$.
 - LUÔN LUÔN sử dụng \\frac thay thế cho \\dfrac.
 - Số mũ BẮT BUỘC dùng dấu mũ: $x^2$, $a^3$.
-- Phân số BẮT BUỘC dùng \\frac{tử}{mẫu}.`;
+- Phân số BẮT BUỘC dùng \\frac{tử}{mẫu}.
+- PHẠM VI NGUYÊN HÀM & TÍCH PHÂN GDPT 2018: Chỉ dùng các hàm trong SGK Toán 12 GDPT 2018 ($x^\\alpha$, $\\frac{1}{x}$, $e^x$, $a^x$, $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$ và tổ hợp/biến đổi sơ cấp). TUYỆT ĐỐI CẤM dùng $\\sec$, $\\csc$, $\\arcsin$, $\\arccos$, $\\arctan$, $\\sinh$, $\\cosh$ (luôn viết $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$).`;
 
   const extractTextFromResponse = (response: any): string => {
     let text = response?.text ? response.text.normalize("NFC").trim() : "";
@@ -1788,6 +1795,7 @@ async function generateWithFallbackStream(req: any, res: any, payloadOptions: an
   const defaultSystemInstruction = `Bạn là chuyên gia Toán học và Khảo thí GDPT 2018. BẮT BUỘC dùng cú pháp LaTeX chuẩn kẹp trong cặp dấu $...$ (nội dòng) hoặc $$...$$ (khối dòng) cho TẤT CẢ các thành phần toán.
 - LUÔN LUÔN sử dụng \\frac thay thế cho \\dfrac.
 - TẤT CẢ các biến số, tham số đơn lẻ (như x, y, m, a, b, c...) BẮT BUỘC bọc trong cặp dấu $...$.
+- PHẠM VI NGUYÊN HÀM & TÍCH PHÂN GDPT 2018: Chỉ dùng các hàm trong SGK Toán 12 GDPT 2018 ($x^\\alpha$, $\\frac{1}{x}$, $e^x$, $a^x$, $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$). TUYỆT ĐỐI CẤM $\\sec$, $\\csc$, $\\arcsin$, $\\arccos$, $\\arctan$, $\\sinh$, $\\cosh$.
 - Tuyệt đối KHÔNG chào hỏi hay giải thích ngoài lề, xuất trực tiếp văn bản Markdown của phiếu học tập.`;
 
   const extractNonStreamText = (response: any): string => {
@@ -2513,7 +2521,9 @@ QUY TẮC BẮT BUỘC VỀ TOÁN HỌC VÀ KỸ THUẬT (CHUẨN LATEX - MATHTY
   | $y'$ | | $+$ | $0$ | $-$ | |
   | $y$ | $-\\infty$ | $\\nearrow$ | $y_{CĐ}$ | $\\searrow$ | $-\\infty$ |
   Nếu có tiệm cận đứng: dùng vạch đôi $\\|$ ở hàng $y'$ và phân tách giới hạn ở hàng $y$ bằng $\\|$. CẤM để khung rỗng hoặc viết BBT trên 1 dòng.
-- HÌNH VẼ ĐỒ THỊ: Nếu đề nhắc đồ thị mà không có URL ảnh, BẮT BUỘC mô tả rõ đặc điểm đồ thị (điểm đi qua, đỉnh, tiệm cận, cực trị) trong đề; KHÔNG để khung/thẻ img trống.
+- HÌNH VẼ ĐỒ THỊ & HÌNH HỌC CHÍNH XÁC 100%:
+${EXACT_MATH_VISUAL_DIRECTIVE}
+  + LƯU Ý JSON: Khi chèn thẻ \`[REALWORLD_FIG:{...}]\` vào trong chuỗi \`"content"\` của JSON, BẮT BUỘC escape dấu ngoặc kép bên trong bằng \`\\"\` để JSON đầu ra hợp lệ 100%.
 - LỜI GIẢI CHI TIẾT ('solution'): Súc tích 2-3 dòng trọng tâm (công thức then chốt và lý do chọn đáp án), KHÔNG lặp lại BBT/đồ thị, KHÔNG xuất nháp hay bình luận ngoài lề.
 - CẤM HTML inline (<mark>, <span>, <div>), CẤM \\underline, CẤM \\begin{tabular}. Chỉ dùng Markdown chuẩn (**in đậm**, *in nghiêng*).
 - TUYỆT ĐỐI KHÔNG lặp lại các chữ A, B, C, D vào nội dung phương án trong mảng "options" (hệ thống tự gán nhãn).
@@ -3114,8 +3124,14 @@ app.all("/api/upgrade-lesson-plan", async (req, res) => {
   }
   
   try {
-    const { lesson, subject, templateMode = 'uploaded', customTemplateInstructions = '', includeInclusiveEducation = false } = req.body || {};
+    const { lesson, subject, grade = "10", templateMode = 'uploaded', customTemplateInstructions = '', includeInclusiveEducation = false, integrateCyberSafetyNLS = false } = req.body || {};
     const files = resolveFiles(req.body);
+
+    const cyberSafetyNlsBlock = integrateCyberSafetyNLS === true ? `
+TÍCH HỢP BẮT BUỘC NĂNG LỰC AN TOÀN MẠNG (KHUNG NĂNG LỰC SỐ - THÔNG TƯ 02/2025/TT-BGDĐT & CV 3456):
+- Trong phần **I. MỤC TIÊU** (mục Năng lực): BẮT BUỘC bổ sung tiểu mục riêng mang tên **Năng lực số & An toàn mạng**, nêu cụ thể năng lực bảo mật dữ liệu cá nhân/học tập, nhận diện rủi ro số (liên kết độc hại, dữ liệu sai lệch/ảo giác AI, lừa đảo trực tuyến), và tuân thủ bản quyền/đạo đức số phù hợp đặc thù môn ${subject || "học"} (Lớp ${grade}, lứa tuổi THPT).
+- Trong phần **Tiến trình dạy học** (tại **Hoạt động Luyện tập** hoặc **Hoạt động Vận dụng**): BẮT BUỘC thiết kế **ít nhất 01 nhiệm vụ học tập thực hành cụ thể** (có đủ Mục tiêu, Nội dung, Sản phẩm/đáp án chi tiết và 4 bước Tổ chức thực hiện) yêu cầu học sinh trực tiếp thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, kiểm chứng nguồn tin/AI, hoặc bản quyền và đạo đức số) gắn tự nhiên, logic với nội dung chuyên môn của bài học "${lesson}".
+` : '';
 
     const inclusiveEducationBlock = includeInclusiveEducation === true ? `
 ĐIỀU CHỈNH KẾ HOẠCH DẠY HỌC CHO HỌC SINH KHUYẾT TẬT HÒA NHẬP (BẮT BUỘC BỔ SUNG THÀNH MỤC IV HOẶC MỤC RIÊNG CUỐI GIÁO ÁN CHO MỌI MÔN HỌC/HOẠT ĐỘNG):
@@ -3170,8 +3186,10 @@ HƯỚNG DẪN CHI TIẾT:
        * Bước 4: Kết luận, nhận định (GV chốt kiến thức, ghi rõ bảng tổng kết kiến thức hoặc nội dung cần ghi chép vào vở).
 4. **Nổi bật Năng lực số và Năng lực AI**: Khi nhắc đến bất kỳ phần mềm, công cụ thiết bị số, Năng lực số hoặc công cụ AI nào (đặc biệt là những cái bạn vừa bổ sung), BẮT BUỘC định dạng bằng Markdown in đậm chuẩn: **[Tên công cụ / NLS / AI]** (TUYỆT ĐỐI CẤM dùng mã HTML inline như <mark style="..."> hay <span>).
 ${templateDirective}
+${cyberSafetyNlsBlock}
 ${inclusiveEducationBlock}
 ${MATH_FORMATTING_RULES}
+${EXACT_MATH_VISUAL_DIRECTIVE}
 6. TUYỆT ĐỐI KHÔNG sử dụng thẻ HTML \`<br>\` hoặc \`<br/>\`. Sử dụng dấu xuống dòng chuẩn Markdown.
 7. Soạn chi tiết đầy đủ 100%, không tóm tắt, không dùng dấu ba chấm (...).`;
 
@@ -3316,7 +3334,9 @@ BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT 4 QUY TẮC CỐT LÕI SAU:
 - TẤT CẢ công thức, ký hiệu toán học, biến số đơn lẻ ($x$, $y$, $z$, $m$, $a$, $b$, $f'(x)$, $\\Delta$, $\\mathbb{R}$...) BẮT BUỘC bọc trong cặp dấu \`$ ... $\` (nội dòng) hoặc \`$$ ... $$\` (khối riêng). Luôn dùng \`\\frac\` thay vì \`\\dfrac\`.
 - TUYỆT ĐỐI KHÔNG chèn các từ tiếng Việt có dấu (như "Lưu ý", "với", "hoặc", "và", "trên khoảng", "thỏa mãn", "loại") hoặc thẻ \`<br/>\` vào bên trong cặp dấu \`$ ... $\` hay \`$$ ... $$\`!
   + Ví dụ ĐÚNG: \`$f'(x) \\ge 0$ (hoặc $f'(x) \\le 0$) trên khoảng $(a; b)$\`, \`$\\Delta' \\le 0$ (với $a \\ne 0$)\`, \`$x = 1$ (thỏa mãn)\`.
-  + Ví dụ SAI (CẤM VIẾT): \`$f'(x) \\ge 0 (hoặc \\le 0) trên khoảng (a; b)$\`, \`$\\Delta' \\le 0 (với a \\ne 0)$\`, \`$a > 0 <br/> Lưu ý: ...$\`.`;
+  + Ví dụ SAI (CẤM VIẾT): \`$f'(x) \\ge 0 (hoặc \\le 0) trên khoảng (a; b)$\`, \`$\\Delta' \\le 0 (với a \\ne 0)$\`, \`$a > 0 <br/> Lưu ý: ...$\`.
+
+5. ${EXACT_MATH_VISUAL_DIRECTIVE}`;
 
     const requestedClean = String(model || "gemini-4-hydrogen").replace(/^models\//, "").trim();
     const preferredModels = Array.from(new Set([
@@ -3546,6 +3566,7 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
     const stem = req.body.stem || "";
     const textbook = req.body.textbook || "Kết nối tri thức với cuộc sống";
     const includeInclusiveEducation = req.body.includeInclusiveEducation === true;
+    const integrateCyberSafetyNLS = req.body.integrateCyberSafetyNLS === true;
     const templateName = typeof req.body.templateName === "string" ? req.body.templateName.trim() : "";
     const templateStandardRef = typeof req.body.templateStandardRef === "string" ? req.body.templateStandardRef.trim() : "";
     const templatePromptDirective = typeof req.body.templatePromptDirective === "string" ? req.body.templatePromptDirective.trim() : "";
@@ -3554,6 +3575,13 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
 
     const templateDirectiveBlock = templatePromptDirective
       ? `\n\nYÊU CẦU ĐẶC THÙ CỦA KHUNG MẪU GIÁO ÁN ĐÃ CHỌN (${templateName || "Khung mẫu GDPT 2018"}${templateStandardRef ? ` — ${templateStandardRef}` : ""}):\n${templatePromptDirective}\n(Lưu ý ưu tiên cao nhất: Tuân thủ chính xác cấu trúc hoạt động, bảng biểu, mã chỉ báo Năng lực số, yếu tố STEM/STEAM và Phụ lục Rubric/Bảng kiểm của khung mẫu này, đồng thời vẫn phân bổ đầy đủ từ Tiết 1 đến Tiết ${periods} và đảm bảo mọi hoạt động đều có đầy đủ 4 mục a, b, c, d chuẩn CV 5512.)`
+      : "";
+
+    const cyberSafetyNlsSystemBlock = integrateCyberSafetyNLS
+      ? `\n\n6. TÍCH HỢP BẮT BUỘC NĂNG LỰC AN TOÀN MẠNG (KHUNG NĂNG LỰC SỐ - NLS):
+- **Trong phần "I. MỤC TIÊU" -> mục "2. Năng lực"**: BẮT BUỘC bổ sung rõ ràng tiểu mục **Năng lực số & An toàn mạng** (bám sát Miền năng lực An toàn của Khung năng lực số theo Thông tư 02/2025/TT-BGDĐT & Công văn 3456), xác định cụ thể các chỉ báo về bảo mật dữ liệu/tài khoản, nhận diện rủi ro số (link lừa đảo, tin giả, thông tin sai lệch/ảo giác AI), và bản quyền/đạo đức số phù hợp đặc thù môn ${subject} và tâm lý lứa tuổi THPT (Lớp ${grade}).
+- **Trong phần "III. TIẾN TRÌNH DẠY HỌC" (tại Hoạt động 3: Luyện tập hoặc Hoạt động 4: Vận dụng)**: BẮT BUỘC thiết kế **ít nhất 01 nhiệm vụ học tập thực hành cụ thể** (trình bày đầy đủ 4 mục a, b, c có đáp án/tiêu chí cụ thể, d đủ 4 bước Tổ chức thực hiện) yêu cầu học sinh trực tiếp thực hành kỹ năng an toàn thông tin (ví dụ: ẩn danh/bảo mật dữ liệu cá nhân khi xử lý số liệu hay chia sẻ sản phẩm số, nhận diện rủi ro lừa đảo/dữ liệu sai lệch hoặc ảo giác AI, tuân thủ bản quyền, trích dẫn nguồn và ứng xử có đạo đức trên không gian mạng).
+- **Tính tự nhiên & sư phạm**: Nhiệm vụ an toàn mạng PHẢI lồng ghép tự nhiên, gắn liền chặt chẽ với kiến thức chuyên môn bài "${lesson}" môn ${subject} (Lớp ${grade}), tuyệt đối không viết gượng ép hoặc tách rời mục tiêu bài học.`
       : "";
 
     const inclusiveEducationBlock = includeInclusiveEducation ? `
@@ -3626,7 +3654,7 @@ CÁC NGUYÊN TẮC CỐT LÕI BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT:
 - Soạn đầy đủ, chi tiết từ đầu đến cuối cho tất cả các tiết (từ Tiết 1 đến Tiết ${periods}).
 - Tuyệt đối KHÔNG viết tóm tắt, KHÔNG để dấu ba chấm (...), KHÔNG ghi "(tương tự tiết 1)".
 - Đảm bảo công thức toán học dùng chuẩn LaTeX kẹp trong $...$ hoặc $$...$$.
-- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}`;
+- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}${cyberSafetyNlsSystemBlock}`;
 
     const prompt = `Hãy biên soạn toàn diện KẾ HOẠCH BÀI DẠY chuẩn Công văn 5512/BGDĐT-GDTrH${templateName ? ` theo khung mẫu "${templateName}"` : ''} và bộ sách "${textbook}" cho bài học sau:
 
@@ -3641,6 +3669,7 @@ ${requirement ? `- Yêu cầu cần đạt: ${requirement}` : ''}
 ${digitalComp ? `- Năng lực số (NLS) cần lồng ghép: ${digitalComp}` : ''}
 ${aiComp ? `- Năng lực Trí tuệ nhân tạo (AI) cần lồng ghép: ${aiComp}` : ''}
 ${stem ? `- Định hướng STEM/STEAM: ${stem}` : ''}
+${integrateCyberSafetyNLS ? `- Tích hợp Năng lực an toàn mạng (NLS): BẬT — BẮT BUỘC có tiểu mục **Năng lực số & An toàn mạng** trong phần I. Mục tiêu và thiết kế ít nhất 01 nhiệm vụ thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) ở Hoạt động Luyện tập hoặc Vận dụng phù hợp đặc thù môn ${subject} (Lớp ${grade}).` : ''}
 ${templateDirectiveBlock}
 
 CẤU TRÚC KẾ HOẠCH BÀI DẠY BẮT BUỘC (VIẾT CHI TIẾT TOÀN DIỆN TỪ TIẾT 1 ĐẾN TIẾT ${periods}):
@@ -3657,7 +3686,7 @@ ${templateName ? `**Khung mẫu:** ${templateName}${templateStandardRef ? ` (${t
    - **Năng lực chung:** Tự chủ và tự học; Giao tiếp và hợp tác; Giải quyết vấn đề và sáng tạo.
    - **Năng lực đặc thù (${subject}):** Nêu rõ các năng lực thành phần chuyên môn môn học.
    - **Năng lực số (NLS):** Chỉ báo và thao tác số học sinh vận dụng.
-   - **Năng lực AI:** Năng lực xây dựng câu lệnh prompt, kiểm chứng, phản biện kết quả của AI.
+${integrateCyberSafetyNLS ? `   - **Năng lực số & An toàn mạng:** Chỉ báo cụ thể về bảo mật dữ liệu, nhận diện rủi ro số, kiểm chứng thông tin và tuân thủ bản quyền/đạo đức số gắn với môn ${subject} (Lớp ${grade}).\n` : ''}   - **Năng lực AI:** Năng lực xây dựng câu lệnh prompt, kiểm chứng, phản biện kết quả của AI.
 3. **Phẩm chất:** Chăm chỉ, trung thực, trách nhiệm, nhân ái.
 
 ## II. THIẾT BỊ DẠY HỌC VÀ HỌC LIỆU
@@ -3695,8 +3724,9 @@ LƯU Ý ĐẶC BIỆT:
 - Nổi bật mọi công cụ số, NLS, AI bằng Markdown in đậm chuẩn: **[Tên công cụ / NLS / AI]** (TUYỆT ĐỐI CẤM dùng mã HTML inline như <mark style="..."> hay <span>).
 - Viết chi tiết đầy đủ 100% từ Tiết 1 đến Tiết ${periods}, không tóm tắt, không dùng dấu ba chấm (...).
 - ĐỐI VỚI MÔN TOÁN (Đặc biệt các bài học về Hàm số, Đạo hàm, Khảo sát hàm số, Tính đơn điệu, Cực trị, Bất phương trình, Hình học):
-  + Ở Hoạt động 2 (Hình thành kiến thức mới) và Hoạt động 3 (Luyện tập), BẮT BUỘC chèn BẢNG BIẾN THIÊN dạng Markdown Table chuẩn hoặc khối TikZ/SVG đồ thị hàm số chuẩn SGK vào phần Sản phẩm của học sinh và phần Chuyển giao nhiệm vụ.
-  + Tuyệt đối không để trống bảng biến thiên hoặc hình vẽ đồ thị.
+  + Ở Hoạt động 2 (Hình thành kiến thức mới) và Hoạt động 3 (Luyện tập), BẮT BUỘC chèn BẢNG BIẾN THIÊN dạng Markdown Table chuẩn hoặc thẻ hình vẽ toán học chuẩn xác \`[REALWORLD_FIG:{...}]\` khớp 100% hàm số/hình khối của bài học vào phần Sản phẩm của học sinh và phần Chuyển giao nhiệm vụ.
+  + Tuyệt đối không để trống bảng biến thiên hoặc hệ trục tọa độ không có đồ thị.
+${EXACT_MATH_VISUAL_DIRECTIVE}
 ${inclusiveEducationBlock}
 ${MATH_FORMATTING_RULES}`;
 
@@ -3827,7 +3857,7 @@ app.all("/api/continue-lesson-plan", async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   return keepAliveExecute(req, res, async () => {
-    const { existingContent = "", lesson = "Bài học", periods = 4, subject = "Toán", grade = "10" } = req.body || {};
+    const { existingContent = "", lesson = "Bài học", periods = 4, subject = "Toán", grade = "10", integrateCyberSafetyNLS = false } = req.body || {};
 
     if (!existingContent) {
       return res.status(400).json({ error: "Thiếu nội dung giáo án dở dang để viết tiếp." });
@@ -3846,7 +3876,7 @@ NHIỆM VỤ CỦA BẠN:
 1. Đọc và nhận biết chính xác vị trí/tiết học đang viết dở dang ở trên.
 2. TIẾP TỤC VIẾT TIẾP ĐẦY ĐỦ CÁC TIẾT CÒN LẠI (từ vị trí dở dang cho đến hết TIẾT ${periods} và Mục IV/Phụ lục).
 3. KHÔNG LẶP LẠI phần tiêu đề đầu bài hay các mục I, II đã viết. Chỉ nối tiếp tự nhiên từ câu/hoạt động/tiết đang dở dang.
-4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.
+4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.${integrateCyberSafetyNLS ? `\n5. **Tích hợp Năng lực an toàn mạng (NLS):** Đảm bảo trong các hoạt động Luyện tập hoặc Vận dụng còn lại có ít nhất 01 nhiệm vụ học tập thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) phù hợp tự nhiên với đặc thù môn ${subject} Lớp ${grade} nếu các tiết trước chưa có.` : ''}
 
 ${MATH_FORMATTING_RULES}`;
 
@@ -4096,6 +4126,7 @@ YÊU CẦU BẮT BUỘC:
 3. ${withSolution ? `CUNG CẤP LỜI GIẢI CHI TIẾT TỪNG BƯỚC cho ĐẦY ĐỦ CẢ ${parsedCount} BÀI (từ Bài 1 đến Bài ${parsedCount}).` : `CUNG CẤP BẢNG ĐÁP ÁN CHÍNH XÁC KÈM HƯỚNG DẪN NGẮN cho ĐẦY ĐỦ CẢ ${parsedCount} BÀI (từ Bài 1 đến Bài ${parsedCount}).`}
 4. [BẢNG BIẾN THIÊN (BBT) & HÌNH VẼ]:
    - Nếu bài gốc có bảng biến thiên (BBT), vẽ BBT chuẩn bằng Markdown Table rõ ràng trong phần đề bài tương ứng.
+   - ${EXACT_MATH_VISUAL_DIRECTIVE}
    - Ở phần lời giải chi tiết, tập trung trình bày lập luận và phép biến đổi toán học chuẩn xác 100%.
 
 Định dạng đầu ra chuẩn Markdown:
@@ -4119,7 +4150,8 @@ REQUIREMENTS:
 2. CREATE A SIMILAR PROBLEM (OR SET OF SIMILAR PROBLEMS) with the same structure, rigor, and difficulty, changing numerical values, functions, or context while remaining mathematically well-posed.
 3. PROVIDE A COMPLETE, STEP-BY-STEP DETAILED SOLUTION in clear academic English for the newly created similar problem(s).
 4. [VARIATION TABLES & DIAGRAMS]:
-   - If the original problem involves a table of variation or graph, include a clean Markdown Table variation table or TikZ diagram where appropriate.
+   - If the original problem involves a table of variation, function graph, 2D/3D geometry, or real-world diagram, include a clean Markdown Table variation table or a parametric \`[REALWORLD_FIG:{...}]\` figure (using \`function_plot\`, \`solid_3d\`, \`geometry_2d\`, \`triangle_survey\`, \`vector_physics\`, \`statistics_chart\`, \`probability_tree\`) directly inside that exact problem before options/parts.
+   - NEVER output empty coordinate axes without the plotted curve; ensure 100% mathematical accuracy matching the exact equation, key points, asymptotes, and correct answer; for 3D solids use exact hidden dashed lines (\`stroke-dasharray\`) for occluded edges and solid lines for visible edges.
    - In the Detailed Solution section, focus on rigorous algebraic steps, theorems, and clear final answers.
 5. LANGUAGE & LATEX RULES (MANDATORY):
    - Write 100% in natural, accurate academic English (NO Vietnamese text).
@@ -4138,7 +4170,8 @@ YÊU CẦU:
 2. TẠO RA MỘT ĐỀ BÀI HOẶC BỘ BÀI TẬP TƯƠNG TỰ (cùng cấu trúc, độ khó, và dạng bài nhưng thay đổi số liệu, ngữ cảnh hoặc cách hỏi).
 3. CUNG CẤP LỜI GIẢI CHI TIẾT cho ĐỀ TƯƠNG TỰ vừa tạo.
 4. [BẢNG BIẾN THIÊN (BBT) & HÌNH VẼ]:
-- 100% ĐỀ BÀI TƯƠNG TỰ BẮT BUỘC có BẢNG BIẾN THIÊN (bằng Markdown Table chuẩn) hoặc HÌNH VẼ ĐỒ THỊ khi câu hỏi liên quan đến BBT / đồ thị hàm số.
+- 100% ĐỀ BÀI TƯƠNG TỰ BẮT BUỘC có BẢNG BIẾN THIÊN (bằng Markdown Table chuẩn) hoặc HÌNH VẼ ĐỒ THỊ / HÌNH KHÔNG GIAN khi câu hỏi liên quan đến BBT, đồ thị hàm số hoặc hình học.
+- ${EXACT_MATH_VISUAL_DIRECTIVE}
 - LỜI GIẢI CHI TIẾT: KHÔNG CẦN lặp lại BẢNG BIẾN THIÊN hay HÌNH VẼ ĐỒ THỊ (chỉ cần tập trung giải thích các bước tính toán, suy luận toán học chuẩn xác 100%).
 
 Định dạng đầu ra rõ ràng:
@@ -4259,28 +4292,28 @@ function buildRealWorldWorksheetDirective(opts: {
   + Đối với MỖI câu hỏi có nội dung thực tế (VD thực tế và VDC thực tế), BẮT BUỘC bổ sung trường "figureSpec" trong object câu hỏi đó (không dùng mô tả chữ rỗng "[Hình vẽ minh họa]"). Hệ thống sẽ dùng công thức toán học để vẽ hình vector chính xác 100% từ "figureSpec"!
   + MỌI số liệu, hàm số, kích thước, góc, đơn vị, tên điểm trong "figureSpec" PHẢI KHỚP CHÍNH XÁC 100% với đề bài và thỏa mãn đúng quan hệ hình học/đại số (ví dụ: điểm nằm đúng trên đồ thị $y = f(x)$, $\\beta > \\alpha$ trong đo đạc 2 vị trí, tổng xác suất các nhánh con bằng $1$).
   + Các loại "type" hợp lệ cho "figureSpec":
-    1) "function_plot": {"type":"function_plot","title":"...","params":{"fn":"-0.25*x^2+4","fnLabel":"y = -0.25x² + 4","xMin":-5,"xMax":5,"yMin":0,"yMax":5,"xLabel":"x (m)","yLabel":"y (m)","theme":"gate|bridge|projectile|economic|wave","shadeFrom":-4,"shadeTo":4,"points":[{"x":0,"y":4,"label":"I(0; 4)"}]}}
+    1) "function_plot": {"type":"function_plot","title":"...","params":{"fn":"-0.25*x^2+4","fnLabel":"y = -0.25x² + 4","xMin":-5,"xMax":5,"yMin":0,"yMax":5,"xLabel":"x (m)","yLabel":"y (m)","theme":"gate|bridge|projectile|economic|wave|plain","asymptotes":{"x":[],"y":[],"slant":[]},"shadeFrom":-4,"shadeTo":4,"points":[{"x":0,"y":4,"label":"I(0; 4)"}]}} (BẮT BUỘC fn hợp lệ để vẽ đúng đường cong, TUYỆT ĐỐI không để hệ trục trống!)
     2) "triangle_survey": {"type":"triangle_survey","title":"...","params":{"mode":"right|two_stations|general","base":40,"height":30,"angleDeg":35,"alphaDeg":30,"betaDeg":45,"distanceAB":50,"b":12,"c":15,"angleADeg":60,"unit":"m","baseLabel":"40 m","heightLabel":"h = ?","dLabel":"AB = 50 m","hLabel":"h = ?","labelA":"A","labelB":"B","labelC":"C","labelH":"H","labelS":"S"}}
     3) "geometry_2d": {"type":"geometry_2d","title":"...","params":{"points":[{"name":"A","x":0,"y":0},{"name":"B","x":12,"y":0},{"name":"C","x":12,"y":8},{"name":"D","x":0,"y":8}],"polygons":[{"vertices":["A","B","C","D"]}],"rightAngles":[["B","A","D"]],"dims":[{"from":"A","to":"B","label":"12 m"},{"from":"B","to":"C","label":"8 m"}]}}
-    4) "solid_3d": {"type":"solid_3d","title":"...","params":{"shape":"cylinder|cone|frustum|box|open_box_cut|pyramid|sphere","r":4,"R":6,"h":10,"a":30,"b":20,"x":4,"unit":"cm","rLabel":"r = 4 cm","hLabel":"h = 10 cm","aLabel":"30 cm","bLabel":"20 cm","xLabel":"x"}}
+    4) "solid_3d": {"type":"solid_3d","title":"...","params":{"shape":"cylinder|cone|frustum|box|cube|open_box_cut|pyramid|pyramid_sa|pyramid_tri|pyramid_tri_sa|prism_tri|sphere|custom_3d","r":4,"R":6,"h":10,"a":30,"b":20,"x":4,"unit":"cm","rLabel":"r = 4 cm","hLabel":"h = 10 cm","aLabel":"30 cm","bLabel":"20 cm","xLabel":"x"}} (hệ thống tự chiếu 3D và kẻ nét đứt chuẩn 100% cho mọi cạnh khuất!)
     5) "sequence_chart": {"type":"sequence_chart","title":"...","params":{"subtype":"bars|seats|bouncing_ball","labels":["T1","T2","T3","T4"],"values":[10,14,18,22],"u1":20,"d":4,"n":15,"h0":16,"q":0.75,"bounces":5,"unit":"m","yLabel":"Giá trị"}}
     6) "vector_physics": {"type":"vector_physics","title":"...","params":{"vectors":[{"label":"F₁ = 40 N","magnitude":40,"angleDeg":0},{"label":"F₂ = 30 N","magnitude":30,"angleDeg":60}],"showResultant":true,"resultantLabel":"F"}}
     7) "statistics_chart": {"type":"statistics_chart","title":"...","params":{"xLabel":"Nhóm","yLabel":"Tần số","bins":[{"label":"[10;20)","value":6},{"label":"[20;30)","value":14}]}}
     8) "probability_tree": {"type":"probability_tree","title":"...","params":{"branches":[{"label":"A","prob":"0,6","children":[{"label":"B","prob":"0,8"},{"label":"B̄","prob":"0,2"}]},{"label":"Ā","prob":"0,4","children":[{"label":"B","prob":"0,3"},{"label":"B̄","prob":"0,7"}]}]}}`);
     } else {
-      lines.push(`- HÌNH ẢNH MINH HỌA SÁT ĐỀ & CHÍNH XÁC TOÁN HỌC 100% CHO MỌI BÀI TẬP THỰC TẾ (BẮT BUỘC):
-  + Đối với MỖI bài tập có nội dung thực tế (cả Vận dụng thực tế và Vận dụng cao thực tế), BẮT BUỘC chèn ngay 1 thẻ đồ họa tham số \`[REALWORLD_FIG:{...}]\` nằm trên 1 dòng riêng ngay sau phần đề dẫn của câu đó (trước các phương án A., B., C., D. hoặc a), b), c), d)).
+      lines.push(`- HÌNH ẢNH MINH HỌA SÁT ĐỀ & CHÍNH XÁC TOÁN HỌC 100% CHO MỌI BÀI TẬP THỰC TẾ, ĐỒ THỊ & HÌNH HỌC (BẮT BUỘC):
+  + Đối với MỖI bài tập có nội dung thực tế (VD/VDC thực tế) HOẶC bất kỳ bài toán nào có đồ thị hàm số / hình học phẳng / hình không gian 3D, BẮT BUỘC chèn ngay 1 thẻ đồ họa tham số \`[REALWORLD_FIG:{...}]\` nằm trên 1 dòng riêng ngay sau phần đề dẫn của CHÍNH câu đó (trước các phương án A., B., C., D. hoặc a), b), c), d)) — TUYỆT ĐỐI KHÔNG đặt nhầm sang câu khác và TUYỆT ĐỐI KHÔNG để hệ trục tọa độ trống!
   + TUYỆT ĐỐI KHÔNG viết placeholder rỗng như "[Hình vẽ minh họa]" hay bọc thẻ trong dấu \`\`\`json \`\`\`. Xuất trực tiếp thẻ \`[REALWORLD_FIG:{...}]\` với JSON hợp lệ trên 1 dòng duy nhất (dùng dấu nháy kép ", số thập phân dùng dấu chấm . trong trường số).
   + ĐẢM BẢO CHÍNH XÁC TOÁN HỌC 100%: Mọi biểu thức hàm số, kích thước, số đo góc, tọa độ điểm, đơn vị, giá trị dãy số, nhánh xác suất bên trong \`[REALWORLD_FIG:{...}]\` PHẢI KHỚP TUYỆT ĐỐI với đề bài vừa soạn (ví dụ: điểm trên đồ thị phải thỏa $y = f(x)$, góc nâng trạm gần lớn hơn trạm xa $\\beta > \\alpha$, tổng xác suất các nhánh con tại mỗi nút bằng $1$).
   + Chọn đúng 1 trong 8 loại hình chuẩn của hệ thống sát nhất với bối cảnh bài toán:
-    1) Đồ thị / Parabol / Cổng vòm / Cầu / Quỹ đạo / Kinh tế / Sóng / Tích phân:
-       [REALWORLD_FIG:{"type":"function_plot","title":"Cổng vòm Parabol","params":{"fn":"-0.25*x^2+4","fnLabel":"y = -0.25x² + 4","xMin":-5,"xMax":5,"yMin":0,"yMax":5,"xLabel":"x (m)","yLabel":"y (m)","theme":"gate","shadeFrom":-4,"shadeTo":4,"points":[{"x":0,"y":4,"label":"I(0; 4)"},{"x":4,"y":0,"label":"B(4; 0)"}]}}]
+    1) Đồ thị hàm số (bậc 2, bậc 3, bậc 4, phân thức có tiệm cận, mũ/logarit, lượng giác, Cổng vòm, Cầu, Quỹ đạo, Kinh tế, Tích phân):
+       [REALWORLD_FIG:{"type":"function_plot","title":"Cổng vòm Parabol","params":{"fn":"-0.25*x^2+4","fnLabel":"y = -0.25x² + 4","xMin":-5,"xMax":5,"yMin":0,"yMax":5,"xLabel":"x (m)","yLabel":"y (m)","theme":"gate","asymptotes":{"x":[],"y":[]},"shadeFrom":-4,"shadeTo":4,"points":[{"x":0,"y":4,"label":"I(0; 4)"},{"x":4,"y":0,"label":"B(4; 0)"}]}}]
     2) Đo đạc chiều cao / Khoảng cách / Góc nâng / Tam giác ("mode": "right" | "two_stations" | "general"):
        [REALWORLD_FIG:{"type":"triangle_survey","title":"Đo chiều cao tháp từ hai vị trí A, B","params":{"mode":"two_stations","alphaDeg":30,"betaDeg":45,"distanceAB":50,"unit":"m","dLabel":"AB = 50 m","hLabel":"h = ?","labelA":"A","labelB":"B","labelH":"H","labelS":"S"}}]
     3) Hình phẳng tọa độ thực tế (mảnh đất, hàng rào, đường tròn, miền nghiệm quy hoạch):
        [REALWORLD_FIG:{"type":"geometry_2d","title":"Sơ đồ khu vườn hình chữ nhật","params":{"points":[{"name":"A","x":0,"y":0},{"name":"B","x":12,"y":0},{"name":"C","x":12,"y":8},{"name":"D","x":0,"y":8}],"polygons":[{"vertices":["A","B","C","D"]}],"rightAngles":[["B","A","D"]],"dims":[{"from":"A","to":"B","label":"12 m"},{"from":"B","to":"C","label":"8 m"}]}}]
-    4) Khối 3D thực tế ("shape": "cylinder" | "cone" | "frustum" | "box" | "open_box_cut" | "pyramid" | "sphere"):
-       [REALWORLD_FIG:{"type":"solid_3d","title":"Cắt 4 góc tấm bìa tạo hộp không nắp","params":{"shape":"open_box_cut","a":30,"b":20,"x":4,"unit":"cm","aLabel":"30 cm","bLabel":"20 cm","xLabel":"x"}}]
+    4) Khối 3D & Hình không gian chuẩn nét đứt ("shape": "cylinder" | "cone" | "frustum" | "box" | "cube" | "open_box_cut" | "pyramid" | "pyramid_sa" | "pyramid_tri" | "pyramid_tri_sa" | "prism_tri" | "sphere" | "custom_3d"):
+       [REALWORLD_FIG:{"type":"solid_3d","title":"Hình chóp S.ABCD có SA ⊥ (ABCD)","params":{"shape":"pyramid_sa","a":6,"b":4,"h":7,"unit":"cm","aLabel":"AB = 6","hLabel":"SA = 7"}}]
     5) Cấp số cộng / Cấp số nhân / Quả bóng nảy / Khán đài / Biểu đồ tăng trưởng ("subtype": "bars" | "seats" | "bouncing_ball"):
        [REALWORLD_FIG:{"type":"sequence_chart","title":"Sơ đồ hàng ghế khán đài","params":{"subtype":"seats","u1":20,"d":4,"n":15}}]
     6) Lực vật lý / Thuyền qua sông / Máy bay gặp gió / Hợp lực vectơ:
@@ -4451,6 +4484,8 @@ app.all("/api/generate-interactive-worksheet", async (req, res) => {
     ${additionalNotes ? `- Ghi chú riêng từ giáo viên: ${additionalNotes}` : ''}
 
     ${MATH_FORMATTING_RULES}
+    ${EXACT_MATH_VISUAL_DIRECTIVE}
+    (LƯU Ý JSON: Khi câu hỏi có hình vẽ/đồ thị, ưu tiên dùng trường "figureSpec" dạng object JSON; nếu nhúng thẻ [REALWORLD_FIG:{...}] trong "content", BẮT BUỘC escape dấu ngoặc kép bằng \\".)
     5. BẮT BUỘC KÈM TRƯỜNG "solution": Với các câu trắc nghiệm nhận biết/thông hiểu cơ bản (như tính $u_n$, công thức cơ bản), yêu cầu trình bày lời giải ngắn gọn súc tích trong 2-3 dòng, tập trung vào công thức then chốt và bước biến đổi chính, không viết dông dài để tối ưu tốc độ sinh đề.
     6. BẮT BUỘC SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn thận.
     7. BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON VỚI CẤU TRÚC SAU (MẢNG "questions" PHẢI CÓ ĐỦ CHÍNH XÁC ${totalCount} PHẦN TỬ CÂU HỎI, ${countIV === 0 ? 'TUYỆT ĐỐI KHÔNG CÓ CÂU LOẠI "essay"' : ''}):
@@ -4752,6 +4787,7 @@ ${numPartIV > 0 ? `- **PHẦN IV: BÀI TẬP TỰ LUẬN RÈN LUYỆN** (Đúng 
 ${MATH_FORMATTING_RULES}
 - Với các tên điểm, tập hợp, đoạn thẳng, danh sách số có nhiều ký tự hoặc dấu phẩy, bọc trong ngoặc nhọn: \{A, B, C\}, \{1, 2, 3\}, \{M, N\}.
 - Với hàm số bậc nhất tuyến tính, ghi chuẩn: $y = ax + b$ (không dùng ngoặc nhọn quanh biểu thức tuyến tính).
+${EXACT_MATH_VISUAL_DIRECTIVE}
 
 ---
 ### 5. KHU VỰC HƯỚNG DẪN GIẢI CHI TIẾT (ẨN / HIỆN KHOA HỌC)
@@ -4910,6 +4946,7 @@ ${numPartIV > 0 ? `     + PHẦN IV: **Câu 1:** [Đề bài] \\n\\n **Câu 2:**
    - Với phân số phức hợp (phân số có chứa phân số ở tử hoặc mẫu), BẮT BUỘC đóng đủ ngoặc nhọn \`}\` của tử số trước khi mở \`{\` của mẫu số (ví dụ viết chuẩn: \`$u_n = \\frac{3 - \\frac{2}{n}}{4 + \\frac{5}{n}}$\`, tuyệt đối KHÔNG viết thiếu dấu \`}\` thành \`\\frac{3 - \\frac{2}{n}{4 + \\frac{5}{n}}\`).
 7. ${exercisePrompt}
 8. ${answerPrompt}
+8b. ${EXACT_MATH_VISUAL_DIRECTIVE}
 9. KHÓA CHẶN SUY LUẬN NHÁP / TỰ ĐÍNH CHÍNH / BÌNH LUẬN NGOÀI LỀ:
    - TUYỆT ĐỐI KHÔNG xuất các đoạn suy luận nháp, tự kiểm tra đề bài, hay tự đính chính giữa chừng kiểu "(..., xin lỗi, đáp án đúng là 45, ý d sai)". Trước khi ghi chữ Đúng hoặc Sai ở đầu mỗi ý a), b), c), d), hãy tính nhẩm kết quả trước rồi mới ghi chính xác Đúng hoặc Sai khớp 100% với phép tính giải thích!`;
 
@@ -5079,8 +5116,9 @@ xuất hiện trên trang — KỂ CẢ KHI NẰM BÊN PHẢI/TRÁI CHỮ ĐỀ 
 QUY TẮC BẮT BUỘC:
 1. PHẢI khoanh vùng ĐẦY ĐỦ cả **BẢNG BIẾN THIÊN (BBT)**, **BẢNG XÉT DẤU**, **ĐỒ THỊ HÀM SỐ**, **HÌNH VẼ**, **SƠ ĐỒ**, **BIỂU ĐỒ**. TUYỆT ĐỐI KHÔNG khoanh vùng tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA / ĐÁP ÁN), KHÔNG khoanh vùng đoạn văn bản hay khối công thức/phương án A, B, C, D thuần túy, KHÔNG khoanh vùng bảng số liệu thống kê/bảng tần số ghép nhóm/bảng đáp án thông thường và KHÔNG khoanh cả trang.
 2. Mỗi box_2d là mảng đúng 4 số nguyên [ymin, xmin, ymax, xmax] theo hệ tọa độ chuẩn hóa 0..1000 (0 = mép trên/trái, 1000 = mép dưới/phải).
-   - Với **Bảng biến thiên / Bảng xét dấu**: khung bao phải ôm SÁT 100% khung viền bảng, cột trái x, y', y, các vạch kẻ, dấu +, -, 0, mũi tên và giá trị cực trị, -vô cùng, +vô cùng; KHÔNG dính dòng đề bài phía trên hay đáp án A, B, C, D phía dưới.
-   - Với **Đồ thị / Hình vẽ**: khung bao phải ôm SÁT toàn bộ mũi tên trục, nhãn O, x, y, các số trên trục, tên đỉnh A, B, C, S và phần gạch chéo; KHÔNG dính dòng chữ đề bài ở trên, chân trang "Trang X/Y" ở dưới hay đáp án A, B, C, D.
+   - **ƯU TIÊN ĐỦ 100% HÌNH (CÓ THỂ DƯ NHẸ VIỀN 10–20 ĐƠN VỊ CÒN HƠN CẮT THIẾU BẤT KỲ CHI TIẾT NÀO)**:
+   - Với **Bảng biến thiên / Bảng xét dấu**: khung bao BẮT BUỘC bao TRỌN 100% CẢ 3 HÀNG (x, y'/f'(x) VÀ TOÀN BỘ HÀNG CUỐI y/f(x) cùng tất cả mũi tên tăng/giảm, giá trị cực đại/cực tiểu, -∞, +∞ ở cả mép trái lẫn mép phải); cộng dư thêm 12–20 đơn vị cho ymax, xmin, xmax để KHÔNG BAO GIỜ bị cắt mất hàng y/f(x) hay +∞.
+   - Với **Đồ thị / Hình vẽ**: khung bao phải bao TRỌN 100% mũi tên trục, nhãn O, x, y, toàn bộ các số trên trục, tên đỉnh A, B, C, S, chú thích kích thước và phần gạch chéo (cộng dư nhẹ 10–18 đơn vị xung quanh viền hình); tránh ôm sang câu khác hoặc chân trang "Trang X/Y".
 3. Ghi rõ "questionLabel" của câu hỏi chứa BBT/đồ thị/hình vẽ đó đúng như trên trang (ví dụ: "Câu 3", "Câu 4", "Bài 2", hoặc "" nếu hình nằm đầu trang thuộc câu hỏi của trang trước). Nếu 1 câu có 4 đồ thị/BBT nhỏ tương ứng 4 phương án A, B, C, D thì trả về 4 phần tử riêng với questionLabel là "Câu X - A", "Câu X - B", "Câu X - C", "Câu X - D" hoặc 1 khung chung bao 4 hình nếu chúng nằm liền khối.
 4. Trong trường "description" ghi rõ loại hình bằng chữ tiếng Việt bình thường (ví dụ: "Bảng biến thiên", "Bảng xét dấu", "Đồ thị hàm số", "Hình chóp S.ABCD" — KHÔNG dùng ký tự backslash LaTeX hay dấu ngoặc kép).
 5. Nếu trang hoàn toàn KHÔNG có BBT/bảng xét dấu/đồ thị/hình vẽ/sơ đồ nào thì trả về {"figures": []}.
@@ -5325,6 +5363,180 @@ ${croppedImage
     });
 });
 
+app.all("/api/solve-full-exam", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  return keepAliveExecute(req, res, async () => {
+    const files = resolveFiles(req.body);
+    const {
+      examText = '',
+      language = 'vi',
+      detailLevel = 'detailed',
+      includeAnswerTable = true,
+      batchIndex = 1,
+      totalBatches = 1,
+      pageRangeLabel = '',
+      pageNumbers = [],
+      continueMode = false,
+      alreadySolvedSummary = '',
+      previousTail = '',
+    } = req.body || {};
+
+    const isEnglish = language === 'en';
+    const isConcise = detailLevel === 'concise';
+    const fileList = [...(files || []).filter(f => f && f.data && f.data.length > 0)];
+    const cleanExamText = typeof examText === 'string' ? examText.trim() : '';
+
+    if (fileList.length === 0 && !cleanExamText) {
+      throw new Error(
+        isEnglish
+          ? 'Please upload an exam file/images or paste the exam content.'
+          : 'Vui lòng tải lên tệp đề thi (PDF, Word, ảnh) hoặc dán nội dung đề.'
+      );
+    }
+
+    const batchContextVi =
+      totalBatches > 1
+        ? `\n[NGỮ CẢNH LÔ XỬ LÝ]: Đây là phần ${batchIndex}/${totalBatches}${pageRangeLabel ? ` (${pageRangeLabel})` : ''} của cả đề thi. Hãy giải ĐẦY ĐỦ 100% TẤT CẢ các câu hỏi xuất hiện trong phần này (giữ nguyên số thứ tự câu gốc như Câu 1, Câu 2... trên đề; không bỏ sót bất kỳ câu nào).${
+            Array.isArray(pageNumbers) && pageNumbers.length > 0
+              ? ` Các ảnh đính kèm tương ứng với số trang gốc: ${pageNumbers.join(', ')} (dùng đúng số trang gốc này trong thẻ [CROP_FIG page=...]).`
+              : ''
+          }`
+        : '';
+
+    const batchContextEn =
+      totalBatches > 1
+        ? `\n[BATCH CONTEXT]: This is batch ${batchIndex}/${totalBatches}${pageRangeLabel ? ` (${pageRangeLabel})` : ''} of a full exam. Solve 100% of EVERY question appearing in this batch, keeping exact original question numbers (never skip any question).${
+            Array.isArray(pageNumbers) && pageNumbers.length > 0
+              ? ` Attached page images correspond to original 1-based page numbers: ${pageNumbers.join(', ')} (use those exact page numbers inside [CROP_FIG page=...]).`
+              : ''
+          }`
+        : '';
+
+    const continueContextVi = continueMode
+      ? `\n[CHẾ ĐỘ GIẢI TIẾP ĐỀ — RẤT QUAN TRỌNG]:
+- Các câu đã giải trước đó: ${alreadySolvedSummary || '(đang tiếp nối từ đoạn cuối)'}.
+- Đoạn cuối lời giải trước bị dừng/cắt tại:
+"""
+${String(previousTail || '').slice(-1400)}
+"""
+- NHIỆM VỤ: CHỈ giải tiếp phần còn thiếu / câu bị cắt dở và TẤT CẢ các câu còn lại chưa xuất hiện trong danh sách đã giải trên. TUYỆT ĐỐI KHÔNG lặp lại các câu đã giải trọn vẹn ở trên.
+- Nếu câu cuối cùng trước đó bị giải dở, hãy hoàn thiện nốt câu đó rồi giải tiếp toàn bộ các câu còn lại cho đến hết đề/phần này.
+- Nếu thực sự đã giải đủ 100% không còn câu nào sót, chỉ cần trả về ngắn gọn dòng "[DA_GIAI_DU_100] [HOAN_TAT_PHAN_GIAI]".`
+      : '';
+
+    const continueContextEn = continueMode
+      ? `\n[CONTINUE SOLVING MODE — CRITICAL]:
+- Questions already solved previously: ${alreadySolvedSummary || '(continuing from previous ending)'}.
+- The previous response ended at:
+"""
+${String(previousTail || '').slice(-1400)}
+"""
+- TASK: Continue solving ONLY the unfinished/truncated question (if any) and EVERY remaining unsolved question. Do NOT repeat questions that were already completely solved.
+- If 100% of questions are truly already solved with nothing missing, respond with "[DA_GIAI_DU_100] [HOAN_TAT_PHAN_GIAI]".`
+      : '';
+
+    const prompt = isEnglish
+      ? `You are a senior Mathematics & STEM exam solver. The teacher has uploaded a FULL EXAM PAPER${batchContextEn}${continueContextEn}
+
+CRITICAL REQUIREMENTS — 100% COMPLETE COVERAGE:
+1. Extract and solve EVERY SINGLE QUESTION in the uploaded exam/batch without skipping, truncating, or writing "similarly for remaining questions".
+2. Preserve original exam structure (Part I Multiple Choice, Part II True/False, Part III Short Answer, Part IV Essay/Free Response) and EXACT original question numbering (e.g., if Part III only has Question 1 and Question 2, output ONLY ### Question 1 and ### Question 2 — never number sub-bullets like Problem/Solution/Answer as separate questions!).
+${includeAnswerTable && !continueMode ? `3. Start with a concise section:\n## Quick Answer Key${totalBatches > 1 ? ` (${pageRangeLabel || `Batch ${batchIndex}`})` : ''}\nusing a clean Markdown table listing Question | Final Answer.` : '3. Proceed directly to the solutions without repeating an earlier answer table.'}
+4. Then write a section:
+${continueMode ? '## Continued Solutions' : `## Detailed Solutions${totalBatches > 1 ? ` (${pageRangeLabel || `Batch ${batchIndex}`})` : ''}`}
+For EACH question, format with an H3 heading:
+### Question X
+- Restate the question cleanly and accurately.
+- FIGURE CROPPING RULES (CRITICAL — 100% ORIGINAL FIGURES ONLY):
+  * ABSOLUTELY NEVER redraw a Variation Table (Bảng biến thiên), Sign Table, Function Graph, or Geometry Figure using a Markdown table (\`| x | ... |\`), TikZ (\`\\begin{tikzpicture}\`), or \`<svg>\`! Always preserve 100% of the original image from the exam using \`[CROP_FIG ...]\`.
+  * If and ONLY IF this specific question (or a specific True/False statement \`a)\`, \`b)\`, \`c)\`, \`d)\`) has a printed figure, graph, diagram, or variation table in the PDF/image, emit \`[CROP_FIG page=P box_2d=[ymin,xmin,ymax,xmax] desc="Short description"]\` ONCE ONLY right after the question stem (or right below that specific \`c)\`/\`d)\` statement if a True/False question has multiple separate figures).
+  * NEVER emit \`[CROP_FIG ...]\` a second time for the same figure or inside an unrelated question that has no figure!
+  * \`box_2d=[ymin,xmin,ymax,xmax]\` uses normalized 0..1000 coordinates (0 = top/left edge, 1000 = bottom/right edge). ALWAYS include 100% of the entire figure with a slight safety margin (+15 to +25 units around borders, especially bottom row \`y\`/\`f(x)\` of variation tables, left/right \`-∞\`/\`+∞\`, and graph axis labels) — slightly generous margin is much better than clipping any part!
+  * Keep any \`[DOCX_IMG_N]\` tokens verbatim ONCE ONLY where they belong.
+- State **Final Answer:** clearly.
+- Provide ${isConcise ? 'a clear, concise solution highlighting the key formula and final calculation steps' : 'a rigorous, easy-to-follow step-by-step solution explaining every theorem and algebraic step'}.
+5. STRICT LATEX & LANGUAGE RULES:
+- Write 100% in natural academic English.
+- Enclose ALL mathematical formulas and single variables ($x$, $y$, $m$, $a$, $b$, $n$) inside \`$...$\` or \`$$...$$\`.
+- Always use \`\\frac{a}{b}\` (never \`\\dfrac\`).
+6. COMPLETION MARKER: After finishing the VERY LAST question of this exam/batch, append on its own final line: \`[HOAN_TAT_PHAN_GIAI]\`.
+
+${cleanExamText ? `--- EXAM TEXT CONTENT ---\n${cleanExamText}` : ''}`
+      : `Bạn là giáo viên giỏi chuyên giải đề thi chuẩn GDPT 2018. Giáo viên vừa tải lên TOÀN BỘ ĐỀ THI để hệ thống giải trọn gói 1 lần.${batchContextVi}${continueContextVi}
+
+YÊU CẦU NGHIÊM NGẶT — GIẢI ĐỦ 100% TẤT CẢ CÁC CÂU:
+1. Đọc kỹ toàn bộ tệp/ảnh/văn bản đề thi và giải ĐẦY ĐỦ 100% TẤT CẢ CÁC CÂU HỎI xuất hiện trong đề/phần này. TUYỆT ĐỐI KHÔNG bỏ sót câu nào, không cắt bớt, không viết "làm tương tự cho các câu còn lại".
+2. Giữ nguyên cấu trúc phần của đề gốc (PHẦN I: Trắc nghiệm nhiều phương án, PHẦN II: Trắc nghiệm đúng sai, PHẦN III: Trắc nghiệm trả lời ngắn, PHẦN IV: Tự luận — nếu có) và giữ CHÍNH XÁC 100% số thứ tự câu gốc (ví dụ: nếu PHẦN III chỉ có Câu 1 và Câu 2 thì CHỈ viết đúng ### Câu 1 và ### Câu 2; TUYỆT ĐỐI KHÔNG đánh số các mục Đề bài / Lời giải / Đáp số thành Câu 2, Câu 3, Câu 4!).
+${includeAnswerTable && !continueMode ? `3. Mở đầu bằng mục:\n## Bảng đáp án nhanh${totalBatches > 1 ? ` (${pageRangeLabel || `Phần ${batchIndex}`})` : ''}\ndùng Markdown Table rõ ràng gồm cột Câu | Đáp án.` : '3. Trình bày trực tiếp lời giải từng câu (không cần lặp lại bảng đáp án cũ).'}
+4. Tiếp theo trình bày mục:
+${continueMode ? '## Lời giải chi tiết (Phần tiếp theo)' : `## Lời giải chi tiết${totalBatches > 1 ? ` (${pageRangeLabel || `Phần ${batchIndex}`})` : ''}`}
+Mỗi câu BẮT BUỘC mở đầu bằng tiêu đề H3 chuẩn:
+### Câu X
+- **Đề bài:** Chép lại ngắn gọn, chính xác đề câu hỏi (giữ đủ phương án A, B, C, D hoặc ý a, b, c, d nếu có).
+- QUY TẮC GIỮ NGUYÊN 100% HÌNH ẢNH / BẢNG BIẾN THIÊN / ĐỒ THỊ GỐC (RẤT QUAN TRỌNG):
+  * **TUYỆT ĐỐI KHÔNG TỰ Ý VẼ LẠI Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị hàm số hay Hình vẽ gốc** dưới dạng bảng Markdown (\`| x | ... |\`), mã TikZ (\`\\begin{tikzpicture}\`) hay \`<svg>\`! Bắt buộc giữ nguyên 100% ảnh gốc từ đề thi bằng thẻ \`[CROP_FIG ...]\` (riêng bảng số liệu thống kê/tần số thông thường vẫn viết Markdown Table bình thường).
+  * CHỈ KHI câu hỏi đó (hoặc một ý \`a)\`, \`b)\`, \`c)\`, \`d)\` của câu Đúng/Sai) THỰC SỰ có hình vẽ, đồ thị, bảng biến thiên (BBT), bảng xét dấu trên trang PDF/ảnh gốc thì mới chèn ĐÚNG 01 LẦN DUY NHẤT thẻ \`[CROP_FIG page=P box_2d=[ymin,xmin,ymax,xmax] desc="Mô tả ngắn"]\` ngay dưới phần **Đề bài** của đúng câu đó (hoặc đặt ngay dưới đúng ý \`c)\`, \`d)\` nếu câu Đúng/Sai có nhiều hình riêng biệt như BBT ở ý \`c)\` và đồ thị ở ý \`d)\`).
+  * TUYỆT ĐỐI KHÔNG chèn lại cùng một hình lần thứ 2 ở câu khác hoặc ở câu không có hình vẽ!
+  * Tọa độ \`box_2d=[ymin,xmin,ymax,xmax]\` theo thang chuẩn hóa 0..1000 (0 = mép trên/trái, 1000 = mép dưới/phải). **ƯU TIÊN ĐỦ 100% HÌNH ẢNH (CÓ THỂ CẮT DƯ NHẸ +15 ĐẾN +25 ĐƠN VỊ XUNG QUANH VIỀN CÒN HƠN CẮT THIẾU)**: với Bảng biến thiên BẮT BUỘC bao TRỌN cả 3 hàng \`x\`, \`y'\`/\`f'(x)\` VÀ TOÀN BỘ HÀNG CUỐI \`y\`/\`f(x)\` cùng các mũi tên và \`-∞\`, \`+∞\` ở 2 mép trái/phải; với đồ thị/hình vẽ phải bao trọn mũi tên trục, nhãn \`O, x, y\`, tên đỉnh và kích thước.
+  * Nếu có thẻ \`[DOCX_IMG_N]\` thì giữ nguyên đúng vị trí ĐÚNG 1 LẦN DUY NHẤT.
+- **Đáp án đúng:** Ghi nổi bật đáp án cuối cùng.
+- **Lời giải:** ${isConcise ? 'Trình bày hướng dẫn giải ngắn gọn, đi thẳng vào công thức cốt lõi và phép tính ra đáp số.' : 'Trình bày lời giải chi tiết từng bước biến đổi rõ ràng, mạch lạc để giáo viên trình chiếu giảng bài cho học sinh.'}
+
+${MATH_FORMATTING_RULES}
+5. Kiểm tra chính tả tiếng Việt chuẩn UTF-8; không xuất suy nghĩ nháp.
+6. ĐÁNH DẤU HOÀN TẤT: Ngay sau khi giải xong câu CUỐI CÙNG của phần/đề này, bắt buộc ghi trên dòng cuối cùng: \`[HOAN_TAT_PHAN_GIAI]\`.
+
+${cleanExamText ? `--- NỘI DUNG VĂN BẢN ĐỀ THI ---\n${cleanExamText}` : ''}`;
+
+    const parts: any[] = [];
+    if (fileList.length > 0) {
+      parts.push(...(await processFilesForAI(fileList)));
+    }
+    parts.push({ text: prompt });
+
+    let resultText = '';
+    let customKeyFailed = false;
+    try {
+      const response = await generateWithFallback(req, {
+        contents: [{ role: 'user', parts }],
+        config: isEnglish
+          ? {
+              maxOutputTokens: 65536,
+              systemInstruction:
+                'You are an expert Mathematics & STEM exam solver. Solve EVERY single question completely in clear academic English. Enclose all mathematical formulas and variables in $...$ or $$...$$. Always use \\frac instead of \\dfrac.',
+            }
+          : { maxOutputTokens: 65536 },
+      });
+      resultText = response.text || '';
+      customKeyFailed = Boolean(response.customKeyFailed);
+    } catch (aiErr: any) {
+      console.warn('[/api/solve-full-exam] AI error:', aiErr?.message || aiErr);
+      if (typeof window !== 'undefined' && (aiErr?.isMissingKey || /api key/i.test(String(aiErr?.message || '')))) {
+        window.dispatchEvent(new CustomEvent('open-api-key-modal'));
+      }
+      throw aiErr;
+    }
+
+    if (!resultText.trim()) {
+      throw new Error(
+        isEnglish
+          ? 'Could not solve this exam batch. Please check file clarity or try again.'
+          : 'Không thể trích xuất hoặc giải phần đề thi này. Vui lòng kiểm tra chất lượng tệp hoặc thử lại.'
+      );
+    }
+
+    return { result: resultText, customKeyFailed };
+  });
+});
+
 app.all("/api/verify-exercise-solution", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -5395,7 +5607,7 @@ JSON OUTPUT REQUIREMENTS (Write ALL fields in clear academic English, enclosing 
 - summary: concise summary of the verification verdict in English.
 - checks: array of exactly 4 items corresponding to the 4 layers above ({ criterion, passed, detail }).
 - issues: array of detected issues ({ step, issue, correction }). Return [] if isCorrect is true with no issues.
-- correctedSolution: If isCorrect is false (or improvements are needed), rewrite the COMPLETE corrected document in English with "## Problem Statement" and "## Detailed Solution" sections${resolvedCroppedImage ? ' (keeping [HÌNH_ẢNH_ĐỀ_BÀI] in Problem Statement and [HÌNH_ẢNH_ĐÁP_ÁN] at the start of Detailed Solution)' : ''}. If isCorrect is true and no correction is needed, return "".`
+- correctedSolution: If isCorrect is false (or improvements are needed), rewrite the COMPLETE corrected document in English with "## Problem Statement" and "## Detailed Solution" sections${resolvedCroppedImage ? ' (keeping [HÌNH_ẢNH_ĐỀ_BÀI] in Problem Statement and [HÌNH_ẢNH_ĐÁP_ÁN] at the start of Detailed Solution)' : ''} — preserve any [[ORIG_IMG_N]] tokens verbatim in their exact positions and NEVER redraw original figures/graphs/BBT as Markdown tables or TikZ. If isCorrect is true and no correction is needed, return "".`
       : `Bạn là Chuyên gia Phản biện & Giám khảo chấm thi Toán - Khoa học Tự nhiên khắt khe nhất.
 Hãy kiểm tra ĐỘC LẬP từ đầu đến cuối lời giải bài tập dưới đây để phát hiện mọi sai sót (nếu có) trước khi giáo viên sử dụng giảng dạy cho học sinh.
 
@@ -5419,7 +5631,7 @@ YÊU CẦU ĐẦU RA JSON:
 - summary: Tóm tắt ngắn gọn kết luận thẩm định bằng tiếng Việt (mọi công thức toán phải bọc trong $...$).
 - checks: Mảng gồm đúng 4 tiêu chí kiểm tra tương ứng với 4 lớp trên ({ criterion, passed, detail }).
 - issues: Mảng các lỗi phát hiện được ({ step, issue, correction }). Nếu isCorrect = true và không có lỗi, trả về mảng rỗng [].
-- correctedSolution: Nếu isCorrect = false (hoặc cần chỉnh sửa lại cho chuẩn xác hơn), BẮT BUỘC viết lại ĐẦY ĐỦ toàn bộ bài giải chuẩn xác gồm 2 phần "## Đề bài" và "## Lời giải chi tiết" theo chuẩn LaTeX $...$/$$...$$${resolvedCroppedImage ? ' (giữ nguyên thẻ [HÌNH_ẢNH_ĐỀ_BÀI] trong phần Đề bài và [HÌNH_ẢNH_ĐÁP_ÁN] ở đầu phần Lời giải chi tiết)' : ''}. Nếu isCorrect = true và không cần sửa gì, trả về chuỗi rỗng "".`;
+- correctedSolution: Nếu isCorrect = false (hoặc cần chỉnh sửa lại cho chuẩn xác hơn), BẮT BUỘC viết lại ĐẦY ĐỦ toàn bộ bài giải chuẩn xác gồm 2 phần "## Đề bài" và "## Lời giải chi tiết" theo chuẩn LaTeX $...$/$$...$$${resolvedCroppedImage ? ' (giữ nguyên thẻ [HÌNH_ẢNH_ĐỀ_BÀI] trong phần Đề bài và [HÌNH_ẢNH_ĐÁP_ÁN] ở đầu phần Lời giải chi tiết)' : ''} — giữ nguyên vẹn mọi thẻ [[ORIG_IMG_N]] đúng vị trí và TUYỆT ĐỐI KHÔNG tự vẽ lại bảng biến thiên/đồ thị/hình vẽ gốc. Nếu isCorrect = true và không cần sửa gì, trả về chuỗi rỗng "".`;
 
     const response = await generateWithFallback(req, {
       model: 'gemini-4-hydrogen',
@@ -5493,6 +5705,190 @@ YÊU CẦU ĐẦU RA JSON:
       checks: Array.isArray(parsed.checks) ? parsed.checks : [],
       issues: Array.isArray(parsed.issues) ? parsed.issues : [],
       correctedSolution: typeof parsed.correctedSolution === 'string' ? parsed.correctedSolution.trim() : ''
+    };
+
+    return { result, customKeyFailed: response.customKeyFailed };
+  });
+});
+
+app.all("/api/verify-full-exam-solution", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  return keepAliveExecute(req, res, async () => {
+    const {
+      batchMarkdown = '',
+      examText = '',
+      batchLabel = '',
+      language = 'vi',
+    } = req.body || {};
+
+    const isEnglish = language === 'en';
+    const files = resolveFiles(req.body || {});
+    const cleanBatchMd = typeof batchMarkdown === 'string'
+      ? batchMarkdown
+          .replace(/<img[^>]*src=["']data:[^"']+["'][^>]*\/?>/gi, '[HÌNH_ẢNH_GỐC]')
+          .trim()
+      : '';
+
+    if (!cleanBatchMd) {
+      throw new Error(isEnglish ? 'No exam solution batch provided to verify.' : 'Chưa có nội dung lời giải để kiểm tra.');
+    }
+
+    const fileList = [...(files || []).filter((f) => f && f.data && f.data.length > 0)];
+    const hasOriginalAttachment = fileList.length > 0;
+    const processedAttachments = hasOriginalAttachment ? await processFilesForAI(fileList) : [];
+    const cleanExamText = typeof examText === 'string' ? examText.trim().slice(0, 30000) : '';
+    const safeBatchLabel = typeof batchLabel === 'string' ? batchLabel.trim().slice(0, 120) : '';
+
+    const auditPrompt = isEnglish
+      ? `You are an elite Mathematics & STEM Olympiad Examiner conducting an INDEPENDENT QUALITY AUDIT of a full-exam solution batch${safeBatchLabel ? ` (${safeBatchLabel})` : ''}.
+
+${hasOriginalAttachment ? 'The ORIGINAL EXAM PAGE IMAGE(S) are attached. Re-read every number, sign, exponent, variation table (BBT), graph intersection, coordinate, and choice option directly from the original exam image to catch any transcription or calculation mistakes!\n' : ''}${cleanExamText ? `ORIGINAL EXAM TEXT:\n"""\n${cleanExamText}\n"""\n\n` : ''}CURRENT SOLUTION BATCH TO AUDIT:
+"""
+${cleanBatchMd.slice(0, 55000)}
+"""
+
+STRICT AUDIT INSTRUCTIONS:
+1. Check EVERY SINGLE question (### Question X / ### Câu X) in the batch above.
+2. Independently re-solve each question from scratch:
+   - Check transcription accuracy against the original exam (signs, coefficients, exponents, domain conditions, rounding rules).
+   - Re-verify all algebra, derivatives, integrals, limits, geometry, probability, statistics, and arithmetic.
+   - For Multiple Choice: verify the calculated result actually matches the selected option letter (A, B, C, or D)!
+   - For True/False: verify EACH sub-statement a), b), c), d) independently!
+   - For Short Answer: verify exact rounding (e.g. nearest tenth/hundredth) and sign.
+3. For questions that are 100% CORRECT: set isCorrect=true and correctedBlockMarkdown="" (leave empty so we keep output fast and concise).
+4. For ANY question with an error (wrong answer, wrong choice letter, wrong T/F statement, arithmetic/sign mistake, or misread problem):
+   - Set isCorrect=false.
+   - Explain clearly in issueDescription what was wrong and why.
+   - Provide correctedBlockMarkdown containing the COMPLETE corrected block starting with the EXACT original heading (e.g., "### Question 8"), keeping every [[ORIG_IMG_N]] placeholder verbatim in its original position, NEVER redrawing variation tables/graphs/figures as Markdown tables or TikZ, and enclosing ALL math in $...$ or $$...$$ using \\frac.
+5. Return strictly valid JSON matching the schema.`
+      : `Bạn là Giám khảo chuyên Toán & STEM khắt khe nhất, đang thực hiện KIỂM TRA ĐỘC LẬP toàn bộ lời giải của phần đề thi${safeBatchLabel ? ` (${safeBatchLabel})` : ''} để phát hiện và tự động sửa mọi câu bị giải sai trước khi giáo viên sử dụng.
+
+${hasOriginalAttachment ? 'Đính kèm là ẢNH TRANG ĐỀ THI GỐC. Hãy soi trực tiếp lại từng con số, dấu cộng/trừ, số mũ, tọa độ trên đồ thị, bảng biến thiên (BBT), điều kiện xác định và các phương án A/B/C/D trên ảnh đề gốc để bắt triệt để mọi lỗi đọc nhầm đề hoặc tính sai!\n' : ''}${cleanExamText ? `VĂN BẢN ĐỀ THI GỐC:\n"""\n${cleanExamText}\n"""\n\n` : ''}NỘI DUNG LỜI GIẢI CẦN RÀ SOÁT:
+"""
+${cleanBatchMd.slice(0, 55000)}
+"""
+
+QUY TẮC KIỂM TRA ĐỘC LẬP (RẤT NGHIÊM NGẶT):
+1. Rà soát ĐẦY ĐỦ 100% TỪNG CÂU HỎI (### Câu X) có trong phần lời giải trên, không bỏ sót bất kỳ câu nào.
+2. Với MỖI câu, tự giải lại độc lập từ đề gốc:
+   - Kiểm tra xem đã chép đúng số liệu, dấu (+ / -), điều kiện xác định, đơn vị và yêu cầu làm tròn (hàng phần mười, hàng phần trăm, hàng đơn vị...) chưa.
+   - Tự tính lại toàn bộ đạo hàm, nguyên hàm, tích phân, phương trình, hệ phương trình, hình học tọa độ $Oxyz$, xác suất, thống kê.
+   - Với Trắc nghiệm nhiều phương án: kiểm tra kết quả tính được có khớp CHÍNH XÁC với chữ cái đáp án (A, B, C, D) đã chọn hay không (rất hay nhầm chọn chữ cái!).
+   - Với Trắc nghiệm Đúng/Sai: kiểm tra độc lập TỪNG ý a), b), c), d) xem Đúng hay Sai.
+   - Với Trắc nghiệm Trả lời ngắn: kiểm tra kỹ phép làm tròn và dấu âm/dương.
+3. Với những câu ĐÃ CHÍNH XÁC 100%: đặt isCorrect = true và để correctedBlockMarkdown = "" (chuỗi rỗng).
+4. CHỈ với những câu PHÁT HIỆN SAI (sai đáp án, nhầm chữ cái A/B/C/D, sai 1 trong các ý a/b/c/d, sai bước tính toán hoặc đọc nhầm số liệu đề gốc):
+   - Đặt isCorrect = false.
+   - Ghi rõ originalAnswer (đáp án cũ bị sai), correctedAnswer (đáp án đúng sau khi kiểm tra), và issueDescription (chỉ rõ sai ở bước nào/tại sao).
+   - Viết đầy đủ correctedBlockMarkdown cho ĐÚNG câu đó, bắt đầu bằng ĐÚNG tiêu đề gốc (ví dụ "### Câu 8"), giữ nguyên vẹn cấu trúc (- **Đề bài:**, - **Đáp án đúng:**, - **Lời giải:**), GIỮ NGUYÊN MỌI THẺ [[ORIG_IMG_N]] đúng vị trí (nếu câu đó có ảnh gốc), TUYỆT ĐỐI KHÔNG tự ý vẽ lại bảng biến thiên hay đồ thị bằng bảng Markdown hay TikZ, và bọc 100% công thức/biến số trong $...$ hoặc $$...$$ (dùng \\frac).
+${MATH_FORMATTING_RULES}
+5. Trả về đúng định dạng JSON theo schema.`;
+
+    const response = await generateWithFallback(req, {
+      model: 'gemini-4-hydrogen',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            ...processedAttachments,
+            { text: auditPrompt },
+          ],
+        },
+      ],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        responseMimeType: 'application/json',
+        ...(isEnglish
+          ? {
+              systemInstruction:
+                'You are an international Mathematics exam auditor. Return strictly valid JSON in clear academic English with LaTeX delimiters $...$ or $$...$$ and \\frac.',
+            }
+          : {}),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            totalChecked: { type: Type.INTEGER },
+            allCorrect: { type: Type.BOOLEAN },
+            summary: { type: Type.STRING },
+            findings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionHeading: { type: Type.STRING },
+                  sectionLabel: { type: Type.STRING },
+                  isCorrect: { type: Type.BOOLEAN },
+                  originalAnswer: { type: Type.STRING },
+                  correctedAnswer: { type: Type.STRING },
+                  issueDescription: { type: Type.STRING },
+                  correctedBlockMarkdown: { type: Type.STRING },
+                },
+                required: [
+                  'questionHeading',
+                  'sectionLabel',
+                  'isCorrect',
+                  'originalAnswer',
+                  'correctedAnswer',
+                  'issueDescription',
+                  'correctedBlockMarkdown',
+                ],
+              },
+            },
+          },
+          required: ['totalChecked', 'allCorrect', 'summary', 'findings'],
+        },
+      },
+    });
+
+    const parsed = safeJsonParse<any>(response.text || '{}', null);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error(
+        isEnglish
+          ? 'Could not parse AI full-exam audit result. Please try again.'
+          : 'Không thể phân tích kết quả kiểm tra đề từ AI. Vui lòng thử lại.'
+      );
+    }
+
+    const rawFindings = Array.isArray(parsed.findings) ? parsed.findings : [];
+    const findings = rawFindings.map((f: any) => ({
+      questionHeading: typeof f?.questionHeading === 'string' ? f.questionHeading.trim() : '',
+      sectionLabel: typeof f?.sectionLabel === 'string' ? f.sectionLabel.trim() : '',
+      isCorrect: Boolean(f?.isCorrect),
+      originalAnswer: typeof f?.originalAnswer === 'string' ? f.originalAnswer.trim() : '',
+      correctedAnswer: typeof f?.correctedAnswer === 'string' ? f.correctedAnswer.trim() : '',
+      issueDescription: typeof f?.issueDescription === 'string' ? f.issueDescription.trim() : '',
+      correctedBlockMarkdown: typeof f?.correctedBlockMarkdown === 'string' ? f.correctedBlockMarkdown.trim() : '',
+    }));
+
+    const incorrectCount = findings.filter((f: any) => !f.isCorrect).length;
+    const totalChecked =
+      typeof parsed.totalChecked === 'number' && parsed.totalChecked > 0
+        ? Math.round(parsed.totalChecked)
+        : findings.length;
+
+    const result = {
+      totalChecked,
+      allCorrect: incorrectCount === 0 && Boolean(parsed.allCorrect ?? true),
+      summary:
+        typeof parsed.summary === 'string' && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : incorrectCount === 0
+            ? (isEnglish
+                ? `Independently audited ${totalChecked} questions with no errors found.`
+                : `Đã kiểm tra độc lập ${totalChecked} câu hỏi, không phát hiện sai sót.`)
+            : (isEnglish
+                ? `Audited ${totalChecked} questions and corrected ${incorrectCount} question(s).`
+                : `Đã kiểm tra ${totalChecked} câu hỏi, phát hiện và sửa ${incorrectCount} câu có sai sót.`),
+      findings,
     };
 
     return { result, customKeyFailed: response.customKeyFailed };
@@ -6508,6 +6904,8 @@ NGUYÊN TẮC RA ĐỀ ĐỒNG DẠNG (BẮT BUỘC TUÂN THỦ 100%):
    Lời giải PHẢI GIẢI CHI TIẾT TỪNG BƯỚC TOÁN HỌC: tính đạo hàm $y'$, giải phương trình $y'=0$, lập bảng xét dấu, giải thích lý do chọn đáp án đúng và loại trừ các phương án sai.
    TUYỆT ĐỐI KHÔNG giải chung chung kiểu "Áp dụng định lý ta chọn đáp án B" hay "Sau khi tính toán ta có đáp án C"!
 5. CÔNG THỨC TOÁN BẮT BUỘC đặt trong cặp dấu $...$ (nội dòng) hoặc $$...$$ (khối riêng), dùng \\frac thay cho \\dfrac.
+6. ${EXACT_MATH_VISUAL_DIRECTIVE}
+   - LƯU Ý JSON: Khi chèn thẻ \`[REALWORLD_FIG:{...}]\` vào chuỗi \`"content"\`, BẮT BUỘC escape dấu ngoặc kép bên trong bằng \`\\"\` để JSON đầu ra hợp lệ 100%.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI CẤU TRÚC SAU:
 {
@@ -8086,11 +8484,13 @@ ${difficultyDirective}
 4. CHUẨN ĐỊNH DẠNG MARKDOWN & LATEX 100%:
 - Tất cả công thức, hàm số, phương trình, bất phương trình (kể cả phương trình dài chứa \\log, \\ln, \\sin, \\cos, phân số), biến đơn lẻ ($x$, $y$, $m$, $t$, $S$...) BẮT BUỘC đặt trọn vẹn trong $...$ hoặc $$...$$. CẤM tuyệt đối để sót \\log_b^2 a + ... = 0 bên ngoài dấu $...$!
 - BẮT BUỘC dùng lệnh LaTeX chuẩn có dấu gạch chéo: \\log, \\ln, \\sin, \\cos, \\tan, \\cot, \\lim, \\frac{a}{b} (LUÔN dùng \\frac thay cho \\dfrac, KHÔNG viết $log$, $ln$, hay $2/3$ thô trong câu toán học trừ khi cần thiết, dùng $\\frac{2}{3}$).
+- CHUẨN HÀM SỐ NGUYÊN HÀM – TÍCH PHÂN GDPT 2018: Chỉ dùng các hàm học sinh THPT Việt Nam được học ($x^\\alpha$, $\\frac{1}{x}$, $e^x$, $a^x$, $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$); TUYỆT ĐỐI CẤM dùng $\\sec x$, $\\sec^2 x$, $\\csc x$, $\\csc^2 x$, $\\arcsin$, $\\arccos$, $\\arctan$, $\\sinh$, $\\cosh$ (luôn viết $\\frac{1}{\\cos^2 x}$ thay cho $\\sec^2 x$ và $\\frac{1}{\\sin^2 x}$ thay cho $\\csc^2 x$).
 - Nếu kết thúc hệ phương trình $$\\begin{cases} ... \\end{cases}$$ là hết câu, đặt dấu chấm vào bên trong trước dấu đóng ($$\\begin{cases} ... \\end{cases}.$$) để dấu chấm không bị rớt xuống thành một dòng trống riêng.
 - TUYỆT ĐỐI KHÔNG đặt chữ tiếng Việt có dấu hoặc thẻ <br/> bên trong cặp dấu $...$.
 - BẢNG MARKDOWN: Mọi bảng (bảng số liệu ghép nhóm, bảng tần số, BBT, bảng ma trận, bảng HDC) BẮT BUỘC có 1 dòng trống phía trước và 1 dòng trống phía sau, và MỖI HÀNG CỦA BẢNG PHẢI NẰM TRÊN 1 DÒNG RIÊNG BIỆT (TUYỆT ĐỐI KHÔNG viết cả bảng trên cùng 1 dòng với câu dẫn!).
 
-5. ${COMPLETE_SVG_DRAWING_RULES}`;
+5. ${COMPLETE_SVG_DRAWING_RULES}
+${EXACT_MATH_VISUAL_DIRECTIVE}`;
 
     // =========================================================================
     // PASS 2A: SINH DUY NHẤT ĐỀ THI HOÀN CHỈNH (DEDICATED FULL EXAM GENERATION)

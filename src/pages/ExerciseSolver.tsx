@@ -6,7 +6,7 @@ import {
   ChevronLeft, ChevronRight, Maximize2, FileText, BookmarkPlus, Camera, 
   Image as ImageIcon, Send, ArrowLeft, Crop, CheckCircle2, ImagePlus, 
   Clipboard, Eye, EyeOff, RefreshCw, Trash2, Scissors, Calculator, Wand2,
-  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play, Sun, Moon, ZoomIn, ZoomOut, Layers, RotateCcw
+  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play, Sun, Moon, ZoomIn, ZoomOut, Layers, RotateCcw, Minimize2, Palette, FileStack
 } from 'lucide-react';
 
 import { MarkdownRenderer, fixMath } from "../components/MarkdownRenderer";
@@ -17,6 +17,7 @@ import { ImageCropperModal } from "../components/ImageCropperModal";
 import { GeoGebraDrawer } from "../components/math-tools/GeoGebraDrawer";
 import { ScientificCalculatorModal } from "../components/math-tools/ScientificCalculatorModal";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
+import { FullExamSolverPanel } from "../components/FullExamSolverPanel";
 
 import { getPdfTotalPages, renderPdfPageWithFigures, PdfDetectedFigure } from "../lib/pdfUtils";
 import { enrichExerciseSolutionWithOriginalFigures, resolveCropFigMarkers } from "../lib/figureExtraction";
@@ -196,6 +197,7 @@ export function ExerciseSolver() {
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
 
   // AI Verification state
+  const [autoVerifyAfterSolve, setAutoVerifyAfterSolve] = useState(true);
   const [isVerifyingSolution, setIsVerifyingSolution] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifyResult, setVerifyResult] = useState<{
@@ -207,6 +209,8 @@ export function ExerciseSolver() {
     correctedSolution?: string;
   } | null>(null);
   const [hasAppliedCorrection, setHasAppliedCorrection] = useState(false);
+  const [preVerifyBackup, setPreVerifyBackup] = useState<string | null>(null);
+  const [wasAutoCorrected, setWasAutoCorrected] = useState(false);
 
   // Student Mistake Analysis & Progressive Scaffolding Hints state
   const [isAnalyzingMistakes, setIsAnalyzingMistakes] = useState(false);
@@ -248,11 +252,22 @@ export function ExerciseSolver() {
     setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
   }, []);
 
+  const [solverWorkspaceMode, setSolverWorkspaceMode] = useState<'single' | 'full_exam'>('single');
   const [isPresentationMode, setIsPresentationMode] = useState(false);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [presentationTheme, setPresentationTheme] = useState<'light' | 'dark'>('light');
   const [presentationFontScale, setPresentationFontScale] = useState<number>(100);
+  const [presentationZoomInput, setPresentationZoomInput] = useState<string>('100');
+  const [presentationBgColor, setPresentationBgColor] = useState<string>('#ffffff');
+  const [presentationTextColor, setPresentationTextColor] = useState<string>('#0f172a');
+  const [presentationPresetId, setPresentationPresetId] = useState<string>('whiteboard');
+  const [showPresentationColorPanel, setShowPresentationColorPanel] = useState<boolean>(false);
+  const [isPresentationChromeHidden, setIsPresentationChromeHidden] = useState<boolean>(false);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(false);
+  const [presentationOverrideContent, setPresentationOverrideContent] = useState<string | null>(null);
+  const [presentationTitle, setPresentationTitle] = useState<string>('Trình chiếu Bài giải');
   const presentationScrollRef = useRef<HTMLDivElement>(null);
+  const presentationOverlayRef = useRef<HTMLDivElement>(null);
 
   // Custom-quantity Similar Exercises state (new button alongside existing 'Tạo bài tương tự')
   const [showCustomSimilarModal, setShowCustomSimilarModal] = useState(false);
@@ -814,7 +829,11 @@ export function ExerciseSolver() {
 
       // Attach original figures from uploaded PDF / image / DOCX (or manually cropped region)
       if (croppedImage) {
-        const resolvedTags = await resolveCropFigMarkers(newSolution, pageImagesMap, true, 1);
+        const resolvedTags = await resolveCropFigMarkers(newSolution, pageImagesMap, true, 1, {
+          generousCrop: true,
+          dedupeOverlappingBoxes: true,
+          detectedFiguresByPage: pageDetectedFiguresMap,
+        });
         newSolution = injectCroppedImageIntoSolution(resolvedTags.text, croppedImage, showInBothQuestionAndAnswer);
       } else if (Object.keys(pageImagesMap).length > 0 || Object.keys(docxImageMap).length > 0) {
         newSolution = await enrichExerciseSolutionWithOriginalFigures(newSolution, {
@@ -822,6 +841,7 @@ export function ExerciseSolver() {
           pageDetectedFiguresMap,
           docxImageMap,
           showInSolution: showInBothQuestionAndAnswer,
+          generousCrop: true,
         });
       }
 
@@ -832,6 +852,11 @@ export function ExerciseSolver() {
       setTranslateError(null);
       setMistakeAnalysisResult(null);
       setMistakeAnalysisError(null);
+      setVerifyResult(null);
+      setVerifyError(null);
+      setHasAppliedCorrection(false);
+      setPreVerifyBackup(null);
+      setWasAutoCorrected(false);
       setRevealedHintCount(1);
       const historyPrefix = solveLanguage === 'en' ? '[English Math] ' : '';
       saveToHistory({
@@ -842,10 +867,15 @@ export function ExerciseSolver() {
         content: newSolution
       });
       setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
+      setIsUploading(false);
+
+      // Automatically run independent AI verification right after solving when enabled
+      if (autoVerifyAfterSolve) {
+        await handleVerifySolution(newSolution, true);
+      }
     } catch (err: any) {
       console.warn('Solve notice:', err?.message || err);
       setError(err.message || 'Lỗi kết nối. Vui lòng thử lại sau.');
-    } finally {
       setIsUploading(false);
     }
   };
@@ -878,13 +908,68 @@ export function ExerciseSolver() {
     );
   };
 
-  const handleVerifySolution = async () => {
-    if (!solution || isVerifyingSolution) return;
+  const applyCorrectedSolutionText = async (
+    rawCorrected: string,
+    originalBackup: string,
+    origImgs: string[] = [],
+    isAuto: boolean = false
+  ) => {
+    if (!rawCorrected || !rawCorrected.trim()) return;
+    let updated = rawCorrected.trim();
+    if (origImgs.length > 0) {
+      updated = updated.replace(/\[\[ORIG_IMG_(\d+)\]\]/g, (full, idxStr) => {
+        const idx = Number(idxStr);
+        return Number.isInteger(idx) && idx >= 0 && idx < origImgs.length ? origImgs[idx] : full;
+      });
+    }
+    const alreadyHasImg = /<img\b/i.test(updated);
+    if (!alreadyHasImg) {
+      if (croppedImage) {
+        updated = injectCroppedImageIntoSolution(updated, croppedImage, showInBothQuestionAndAnswer);
+      } else if (
+        Object.keys(lastSourceFiguresRef.current.pageImagesMap).length > 0 ||
+        Object.keys(lastSourceFiguresRef.current.docxImageMap).length > 0
+      ) {
+        updated = await enrichExerciseSolutionWithOriginalFigures(updated, {
+          ...lastSourceFiguresRef.current,
+          showInSolution: showInBothQuestionAndAnswer,
+          generousCrop: true,
+        });
+      }
+    }
+    setPreVerifyBackup(originalBackup);
+    setSolution(updated);
+    setSolutionByLang(prev => ({ ...prev, [solveLanguage]: updated }));
+    setHasAppliedCorrection(true);
+    setWasAutoCorrected(isAuto);
+    const historyPrefix = solveLanguage === 'en' ? '[English Math] ' : '';
+    saveToHistory({
+      type: 'GBT',
+      grade: 0,
+      subject: solveLanguage === 'en' ? 'Toán (Tiếng Anh)' : 'Chung',
+      lessonName: selectedFile ? `${historyPrefix}Giải bài tập (Đã kiểm tra): ${selectedFile.name}` : `${historyPrefix}Giải bài tập (Đã kiểm tra)`,
+      content: updated
+    });
+    setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
+  };
+
+  const handleVerifySolution = async (overrideSolution?: string, autoApplyOnError: boolean = false) => {
+    const targetSolution = typeof overrideSolution === 'string' ? overrideSolution : solution;
+    if (!targetSolution || isVerifyingSolution) return;
 
     setIsVerifyingSolution(true);
     setVerifyError(null);
     setVerifyResult(null);
     setHasAppliedCorrection(false);
+    setWasAutoCorrected(false);
+
+    // Replace inline <img> tags with indexed tokens so base64 images don't bloat prompt AND stay 100% intact after correction
+    const origImgs: string[] = [];
+    const tokenizedSolution = targetSolution.replace(/<img\b[^>]*\/?>/gi, (tag) => {
+      const idx = origImgs.length;
+      origImgs.push(tag);
+      return `[[ORIG_IMG_${idx}]]`;
+    });
 
     try {
       let filesPayload: { data: string; type: string; name: string }[] = [];
@@ -907,7 +992,7 @@ export function ExerciseSolver() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          solutionText: solution,
+          solutionText: tokenizedSolution,
           files: filesPayload,
           croppedImage: croppedImage || undefined,
           language: solveLanguage
@@ -929,7 +1014,19 @@ export function ExerciseSolver() {
         throw new Error('Dữ liệu kết quả kiểm tra chưa hợp lệ.');
       }
 
+      // Restore original image tags inside correctedSolution before saving to state
+      if (typeof result.correctedSolution === 'string' && result.correctedSolution.trim() && origImgs.length > 0) {
+        result.correctedSolution = result.correctedSolution.replace(/\[\[ORIG_IMG_(\d+)\]\]/g, (full: string, idxStr: string) => {
+          const idx = Number(idxStr);
+          return Number.isInteger(idx) && idx >= 0 && idx < origImgs.length ? origImgs[idx] : full;
+        });
+      }
+
       setVerifyResult(result);
+
+      if (autoApplyOnError && !result.isCorrect && result.correctedSolution && result.correctedSolution.trim()) {
+        await applyCorrectedSolutionText(result.correctedSolution, targetSolution, origImgs, true);
+      }
     } catch (err: any) {
       console.warn('Verify solution notice:', err?.message || err);
       setVerifyError(err?.message || 'Không thể kiểm tra lời giải lúc này. Vui lòng thử lại.');
@@ -940,30 +1037,16 @@ export function ExerciseSolver() {
 
   const handleApplyCorrectedSolution = async () => {
     if (!verifyResult?.correctedSolution) return;
-    let updated = verifyResult.correctedSolution.trim();
-    if (croppedImage) {
-      updated = injectCroppedImageIntoSolution(updated, croppedImage, showInBothQuestionAndAnswer);
-    } else if (
-      Object.keys(lastSourceFiguresRef.current.pageImagesMap).length > 0 ||
-      Object.keys(lastSourceFiguresRef.current.docxImageMap).length > 0
-    ) {
-      updated = await enrichExerciseSolutionWithOriginalFigures(updated, {
-        ...lastSourceFiguresRef.current,
-        showInSolution: showInBothQuestionAndAnswer,
-      });
-    }
-    setSolution(updated);
-    setSolutionByLang(prev => ({ ...prev, [solveLanguage]: updated }));
-    setHasAppliedCorrection(true);
-    const historyPrefix = solveLanguage === 'en' ? '[English Math] ' : '';
-    saveToHistory({
-      type: 'GBT',
-      grade: 0,
-      subject: solveLanguage === 'en' ? 'Toán (Tiếng Anh)' : 'Chung',
-      lessonName: selectedFile ? `${historyPrefix}Giải bài tập (Đã kiểm tra): ${selectedFile.name}` : `${historyPrefix}Giải bài tập (Đã kiểm tra)`,
-      content: updated
-    });
-    setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
+    await applyCorrectedSolutionText(verifyResult.correctedSolution, solution, [], false);
+  };
+
+  const handleUndoVerifiedCorrection = () => {
+    if (!preVerifyBackup) return;
+    setSolution(preVerifyBackup);
+    setSolutionByLang(prev => ({ ...prev, [solveLanguage]: preVerifyBackup }));
+    setPreVerifyBackup(null);
+    setHasAppliedCorrection(false);
+    setWasAutoCorrected(false);
   };
 
   const handleSwitchSolutionLanguage = async (targetLang: 'vi' | 'en') => {
@@ -1358,13 +1441,99 @@ export function ExerciseSolver() {
     setTimeout(() => setMistakesAppended(false), 3000);
   };
 
-  // Presentation slides logic
+  // Presentation color presets & luminance helper
+  const PRESENTATION_COLOR_PRESETS = [
+    { id: 'whiteboard', label: 'Bảng trắng', bg: '#ffffff', text: '#0f172a', theme: 'light' as const },
+    { id: 'darkboard', label: 'Bảng đen', bg: '#0b1120', text: '#f8fafc', theme: 'dark' as const },
+    { id: 'chalkboard', label: 'Bảng xanh', bg: '#0f3d2e', text: '#f8fafc', theme: 'dark' as const },
+    { id: 'sepia', label: 'Giấy kem', bg: '#fdf6e3', text: '#1f2937', theme: 'light' as const },
+    { id: 'contrast', label: 'Đen - Vàng', bg: '#000000', text: '#fde047', theme: 'dark' as const },
+    { id: 'navy', label: 'Xanh đậm', bg: '#0f2942', text: '#e0f2fe', theme: 'dark' as const },
+  ];
+
+  const isPresentationBgDark = useMemo(() => {
+    const hex = (presentationBgColor || '#ffffff').replace('#', '').trim();
+    if (hex.length !== 6) return presentationTheme === 'dark';
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return presentationTheme === 'dark';
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance < 0.5;
+  }, [presentationBgColor, presentationTheme]);
+
+  const applyPresentationPreset = (presetId: string) => {
+    const found = PRESENTATION_COLOR_PRESETS.find(p => p.id === presetId);
+    if (!found) return;
+    setPresentationPresetId(found.id);
+    setPresentationBgColor(found.bg);
+    setPresentationTextColor(found.text);
+    setPresentationTheme(found.theme);
+  };
+
+  const applyPresentationZoom = (nextScale: number) => {
+    const clamped = Math.max(40, Math.min(600, Math.round(nextScale)));
+    setPresentationFontScale(clamped);
+    setPresentationZoomInput(String(clamped));
+  };
+
+  const toggleBrowserFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        const target = presentationOverlayRef.current || document.documentElement;
+        if (target.requestFullscreen) {
+          await target.requestFullscreen();
+        }
+      }
+    } catch {
+      // Fallback: hide chrome to maximize viewport inside iframe
+      setIsPresentationChromeHidden(prev => !prev);
+    }
+  };
+
+  const closePresentationMode = () => {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    setIsPresentationMode(false);
+    setIsPresentationChromeHidden(false);
+    setShowPresentationColorPanel(false);
+    setPresentationOverrideContent(null);
+    setPresentationTitle('Trình chiếu Bài giải');
+  };
+
+  // Sync browser fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Presentation slides logic (supports both single solution & Full Exam solutions)
+  const activePresentationContent = presentationOverrideContent ?? solution;
+
   const presentationSlides = useMemo(() => {
-    if (!solution) return [];
-    // Split by Markdown H2 or H3
-    const parts = String(solution).split(/(?=\n##\s)/g).filter(p => p.trim());
-    return parts;
-  }, [solution]);
+    if (!activePresentationContent) return [];
+    const raw = String(activePresentationContent).trim();
+    if (!raw) return [];
+    // If content has many H3 questions (e.g. Full Exam), split cleanly by H2 or H3 Câu/Bài/Question
+    const h2Parts = raw.split(/(?=\n##\s)/g).filter(p => p.trim());
+    const refined: string[] = [];
+    for (const part of h2Parts) {
+      const h3QuestionMatches = part.match(/\n###\s+(?:Câu|Bài|Question|Part|Phần)\b/gi);
+      if (h3QuestionMatches && h3QuestionMatches.length >= 2) {
+        const subParts = part.split(/(?=\n###\s+(?:Câu|Bài|Question|Part|Phần)\b)/gi).filter(p => p.trim());
+        refined.push(...subParts);
+      } else {
+        refined.push(part);
+      }
+    }
+    return refined.length > 0 ? refined : [raw];
+  }, [activePresentationContent]);
 
   // Clamp slide index if slide count changes
   useEffect(() => {
@@ -1380,12 +1549,23 @@ export function ExerciseSolver() {
     }
   }, [isPresentationMode, currentSlide]);
 
-  // Keyboard navigation for Presentation Mode
+  // Keyboard navigation for Presentation Mode (unlimited zoom + fullscreen shortcuts)
   useEffect(() => {
     if (!isPresentationMode || presentationSlides.length === 0) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        if (e.key === 'Escape') {
+          (document.activeElement as HTMLElement)?.blur();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
-        setIsPresentationMode(false);
+        if (showPresentationColorPanel) {
+          setShowPresentationColorPanel(false);
+        } else {
+          closePresentationMode();
+        }
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
         setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1));
@@ -1393,14 +1573,28 @@ export function ExerciseSolver() {
         e.preventDefault();
         setCurrentSlide(prev => Math.max(0, prev - 1));
       } else if (e.key === '+' || e.key === '=') {
-        setPresentationFontScale(prev => Math.min(150, prev + 10));
+        e.preventDefault();
+        setPresentationFontScale(prev => {
+          const next = Math.min(600, prev + 15);
+          setPresentationZoomInput(String(next));
+          return next;
+        });
       } else if (e.key === '-') {
-        setPresentationFontScale(prev => Math.max(80, prev - 10));
+        e.preventDefault();
+        setPresentationFontScale(prev => {
+          const next = Math.max(40, prev - 15);
+          setPresentationZoomInput(String(next));
+          return next;
+        });
+      } else if (e.key === '0') {
+        applyPresentationZoom(100);
+      } else if (e.key === 'h' || e.key === 'H') {
+        setIsPresentationChromeHidden(prev => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPresentationMode, presentationSlides.length]);
+  }, [isPresentationMode, presentationSlides.length, showPresentationColorPanel]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 p-4 lg:p-8">
@@ -1437,6 +1631,50 @@ export function ExerciseSolver() {
         <FeatureQuickGuideBanner sectionId="exercise_solver" />
         <h2 className="text-2xl font-bold text-slate-800 mb-4 text-center">Trợ lý Giải Bài Tập Thông Minh</h2>
 
+        {/* Independent Workspace Mode Switcher: Single Exercise vs Full Exam (1-Pass Upload) */}
+        <div className="max-w-2xl mx-auto mb-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1.5 bg-indigo-50/80 rounded-2xl border border-indigo-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setSolverWorkspaceMode('single')}
+              className={`px-4 py-2.5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                solverWorkspaceMode === 'single'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-indigo-900 hover:bg-indigo-100/80'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Giải từng bài tập</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSolverWorkspaceMode('full_exam')}
+              className={`px-4 py-2.5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                solverWorkspaceMode === 'full_exam'
+                  ? 'bg-gradient-to-r from-blue-600 to-violet-600 text-white shadow-sm'
+                  : 'text-indigo-900 hover:bg-indigo-100/80'
+              }`}
+            >
+              <FileStack className="w-4 h-4" />
+              <span>Giải cả đề thi (Upload 1 lần)</span>
+            </button>
+          </div>
+        </div>
+
+        {solverWorkspaceMode === 'full_exam' ? (
+          <FullExamSolverPanel
+            onPresentContent={(content, title) => {
+              setPresentationOverrideContent(content);
+              setPresentationTitle(title || 'Trình chiếu Lời giải Cả Đề');
+              setCurrentSlide(0);
+              setIsPresentationMode(true);
+            }}
+            onHistorySaved={() => {
+              setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
+            }}
+          />
+        ) : (
+        <>
         {/* Language Mode Selector: Tiếng Việt vs English Math */}
         <div className="max-w-2xl mx-auto mb-6 space-y-2.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
@@ -1843,7 +2081,21 @@ export function ExerciseSolver() {
                   )}
 
                   {/* Solver Action Trigger */}
-                  <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-200">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                    <label
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-purple-50 border border-purple-200 text-xs font-bold text-purple-900 cursor-pointer select-none"
+                      title="Khi bật, ngay sau khi giải xong, AI sẽ tự động kiểm tra độc lập từng bước tính toán & đáp số và tự sửa nếu phát hiện sai sót"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoVerifyAfterSolve}
+                        onChange={(e) => setAutoVerifyAfterSolve(e.target.checked)}
+                        className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                      />
+                      <ShieldCheck className="w-4 h-4 text-purple-600 shrink-0" />
+                      <span>AI tự động kiểm tra lại lời giải (tránh sai sót)</span>
+                    </label>
+                    <div className="flex flex-wrap items-center justify-end gap-2.5">
                     <button 
                       type="button"
                       className="px-4 py-2 border border-slate-300 text-slate-600 rounded-lg hover:bg-slate-100 text-sm font-medium transition-colors"
@@ -1892,6 +2144,7 @@ export function ExerciseSolver() {
                         ? (solveLanguage === 'en' ? 'Đang phân tích & giải bằng Tiếng Anh...' : 'Đang phân tích & giải bài...')
                         : (solveLanguage === 'en' ? 'Giải Toán Tiếng Anh Ngay' : 'Giải Bài Tập Ngay')}
                     </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2347,10 +2600,10 @@ export function ExerciseSolver() {
 
                 <button 
                   type="button"
-                  onClick={handleVerifySolution}
+                  onClick={() => handleVerifySolution(undefined, true)}
                   disabled={isVerifyingSolution}
                   className="flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-60 text-white transition-all rounded-lg shadow-xs text-xs font-bold cursor-pointer active:scale-95"
-                  title="Dùng AI kiểm tra độc lập lại đề bài, từng bước tính toán và đáp số để tránh sai sót"
+                  title="Dùng AI kiểm tra độc lập lại đề bài, từng bước tính toán và tự động sửa đáp số nếu phát hiện sai sót"
                 >
                   {isVerifyingSolution ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-200" />
@@ -2428,7 +2681,12 @@ export function ExerciseSolver() {
                 </button>
                 
                 <button 
-                  onClick={() => { setIsPresentationMode(true); setCurrentSlide(0); }}
+                  onClick={() => {
+                    setPresentationOverrideContent(null);
+                    setPresentationTitle('Trình chiếu Bài giải');
+                    setIsPresentationMode(true);
+                    setCurrentSlide(0);
+                  }}
                   className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-900 transition-colors shadow-xs text-xs font-semibold"
                 >
                   <Maximize2 className="w-3.5 h-3.5" /> Trình chiếu
@@ -2531,7 +2789,7 @@ export function ExerciseSolver() {
               <ApiErrorBanner
                 error={verifyError}
                 onDismiss={() => setVerifyError(null)}
-                onRetry={handleVerifySolution}
+                onRetry={() => handleVerifySolution(undefined, true)}
               />
             )}
 
@@ -2590,7 +2848,7 @@ export function ExerciseSolver() {
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={handleVerifySolution}
+                      onClick={() => handleVerifySolution(undefined, true)}
                       className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                       title="Chạy kiểm tra lại"
                     >
@@ -2673,30 +2931,45 @@ export function ExerciseSolver() {
                 {verifyResult.correctedSolution && (
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80">
                     <span className="text-xs text-slate-700 font-medium">
-                      AI đã biên soạn lại bản lời giải chuẩn xác để thay thế các điểm sai sót vừa phát hiện.
+                      {wasAutoCorrected
+                        ? 'AI đã tự động phát hiện sai sót và cập nhật bản lời giải chuẩn xác vào bài giải bên dưới.'
+                        : 'AI đã biên soạn lại bản lời giải chuẩn xác để thay thế các điểm sai sót vừa phát hiện.'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={handleApplyCorrectedSolution}
-                      disabled={hasAppliedCorrection}
-                      className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${
-                        hasAppliedCorrection
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default'
-                          : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
-                      }`}
-                    >
-                      {hasAppliedCorrection ? (
-                        <>
-                          <Check className="w-4 h-4" />
-                          Đã cập nhật lời giải chuẩn
-                        </>
-                      ) : (
-                        <>
-                          <Wand2 className="w-4 h-4" />
-                          Áp dụng bản sửa chuẩn vào lời giải
-                        </>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasAppliedCorrection && preVerifyBackup && (
+                        <button
+                          type="button"
+                          onClick={handleUndoVerifiedCorrection}
+                          className="px-3 py-2 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 flex items-center gap-1.5 cursor-pointer transition-colors"
+                          title="Khôi phục lại lời giải trước khi AI tự động sửa lỗi"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Hoàn tác bản cũ
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyCorrectedSolution}
+                        disabled={hasAppliedCorrection}
+                        className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${
+                          hasAppliedCorrection
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
+                        }`}
+                      >
+                        {hasAppliedCorrection ? (
+                          <>
+                            <Check className="w-4 h-4" />
+                            Đã cập nhật lời giải chuẩn
+                          </>
+                        ) : (
+                          <>
+                            <Wand2 className="w-4 h-4" />
+                            Áp dụng bản sửa chuẩn vào lời giải
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3249,10 +3522,12 @@ export function ExerciseSolver() {
             {/* Markdown Solution Document View */}
             <div className="bg-slate-50 rounded-xl p-6 lg:p-8 border border-slate-200">
               <div ref={exportRef} className="markdown-body prose prose-slate max-w-none prose-headings:text-slate-800 prose-h2:text-2xl prose-h2:text-blue-700 prose-h2:border-b prose-h2:pb-2 prose-h3:text-xl prose-a:text-emerald-600">
-                <ErrorBoundary><MathView content={solution} /></ErrorBoundary>
+                <ErrorBoundary><MathView content={solution} preserveOriginalNumbering disableAutoBbtSvg={Boolean(selectedFile || croppedImage)} /></ErrorBoundary>
               </div>
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
 
@@ -3447,213 +3722,152 @@ export function ExerciseSolver() {
         </div>
       )}
 
-      {/* Presentation Mode Modal */}
+      {/* Upgraded Full-Screen Presentation Mode Modal (Unlimited Zoom + Custom Colors + Max Viewport) */}
       {isPresentationMode && presentationSlides.length > 0 && (
         <div
-          className={`fixed inset-0 z-50 flex flex-col pres-overlay ${
-            presentationTheme === 'light' ? 'pres-theme-light' : 'pres-theme-dark'
+          ref={presentationOverlayRef}
+          className={`fixed inset-0 z-[70] flex flex-col pres-overlay ${
+            isPresentationBgDark ? 'pres-tone-dark' : 'pres-tone-light'
           }`}
-          style={{ ['--pres-scale' as string]: String(presentationFontScale / 100) }}
+          style={{
+            ['--pres-scale' as string]: String(presentationFontScale / 100),
+            ['--pres-bg' as string]: presentationBgColor,
+            ['--pres-text' as string]: presentationTextColor,
+            ['--pres-heading' as string]:
+              presentationPresetId === 'whiteboard'
+                ? '#1d4ed8'
+                : presentationPresetId === 'sepia'
+                  ? '#b45309'
+                  : presentationPresetId === 'contrast'
+                    ? '#ffffff'
+                    : isPresentationBgDark
+                      ? '#7dd3fc'
+                      : presentationTextColor,
+            ['--pres-subheading' as string]:
+              presentationPresetId === 'whiteboard'
+                ? '#047857'
+                : presentationPresetId === 'contrast'
+                  ? '#fde047'
+                  : isPresentationBgDark
+                    ? '#6ee7b7'
+                    : presentationTextColor,
+            ['--pres-border' as string]: isPresentationBgDark
+              ? 'rgba(255,255,255,0.22)'
+              : 'rgba(15,23,42,0.18)',
+            ['--pres-surface' as string]: isPresentationBgDark
+              ? 'rgba(255,255,255,0.08)'
+              : 'rgba(15,23,42,0.05)',
+          }}
         >
           <style>{`
-            /* Base Presentation Scoped Styles (Immune to global html.dark overrides) */
-            .pres-overlay.pres-theme-light {
-              background-color: #e2e8f0 !important;
-              color: #0f172a !important;
+            /* Upgraded Presentation Scoped Styles — Full Custom Color & Unlimited Zoom */
+            .pres-overlay {
+              background-color: var(--pres-bg, #ffffff) !important;
+              color: var(--pres-text, #0f172a) !important;
             }
-            .pres-overlay.pres-theme-light .pres-header,
-            .pres-overlay.pres-theme-light .pres-footer {
-              background-color: #ffffff !important;
-              color: #0f172a !important;
-              border-color: #cbd5e1 !important;
+            .pres-overlay .pres-header,
+            .pres-overlay .pres-footer {
+              background-color: ${isPresentationBgDark ? 'rgba(9, 14, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)'} !important;
+              color: ${isPresentationBgDark ? '#f8fafc' : '#0f172a'} !important;
+              border-color: ${isPresentationBgDark ? 'rgba(148, 163, 184, 0.28)' : '#cbd5e1'} !important;
+              backdrop-filter: blur(8px);
             }
-            .pres-overlay.pres-theme-light .pres-header .bg-slate-100,
-            .pres-overlay.pres-theme-light .pres-footer .bg-slate-100 {
-              background-color: #f1f5f9 !important;
-              color: #0f172a !important;
-              border-color: #cbd5e1 !important;
+            .pres-overlay .pres-card {
+              background-color: var(--pres-bg, #ffffff) !important;
+              color: var(--pres-text, #0f172a) !important;
+              border-color: transparent !important;
+              box-shadow: none !important;
             }
-            .pres-overlay.pres-theme-light .pres-header .bg-white {
-              background-color: #ffffff !important;
-              color: #0f172a !important;
+            .pres-overlay .pres-slide-content,
+            .pres-overlay .pres-slide-content .math-view-container,
+            .pres-overlay .pres-slide-content p,
+            .pres-overlay .pres-slide-content div:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay .pres-slide-content span:not(.svg-wrapper):not(.svg-wrapper *),
+            .pres-overlay .pres-slide-content li,
+            .pres-overlay .pres-slide-content ul,
+            .pres-overlay .pres-slide-content ol,
+            .pres-overlay .pres-slide-content .choice-label,
+            .pres-overlay .pres-slide-content .choice-text,
+            .pres-overlay .pres-slide-content td,
+            .pres-overlay .pres-slide-content th {
+              color: var(--pres-text, #0f172a) !important;
             }
-            .pres-overlay.pres-theme-light .pres-header .text-slate-900,
-            .pres-overlay.pres-theme-light .pres-footer .text-slate-900 {
-              color: #0f172a !important;
-            }
-            .pres-overlay.pres-theme-light .pres-header .text-slate-700,
-            .pres-overlay.pres-theme-light .pres-footer .text-slate-700,
-            .pres-overlay.pres-theme-light .pres-header .text-slate-600 {
-              color: #334155 !important;
-            }
-            .pres-overlay.pres-theme-light .pres-card {
-              background-color: #ffffff !important;
-              color: #0f172a !important;
-              border-color: #cbd5e1 !important;
-              box-shadow: 0 20px 50px rgba(15, 23, 42, 0.12) !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content .svg-wrapper > div,
-            .pres-overlay.pres-theme-light .pres-slide-content .svg-wrapper > span {
-              background-color: #ffffff !important;
-              color: #0f172a !important;
-              border-color: #cbd5e1 !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content,
-            .pres-overlay.pres-theme-light .pres-slide-content .math-view-container,
-            .pres-overlay.pres-theme-light .pres-slide-content p,
-            .pres-overlay.pres-theme-light .pres-slide-content div:not(.svg-wrapper):not(.svg-wrapper *),
-            .pres-overlay.pres-theme-light .pres-slide-content span:not(.svg-wrapper):not(.svg-wrapper *),
-            .pres-overlay.pres-theme-light .pres-slide-content li,
-            .pres-overlay.pres-theme-light .pres-slide-content ul,
-            .pres-overlay.pres-theme-light .pres-slide-content ol,
-            .pres-overlay.pres-theme-light .pres-slide-content .choice-label,
-            .pres-overlay.pres-theme-light .pres-slide-content .choice-text,
-            .pres-overlay.pres-theme-light .pres-slide-content td,
-            .pres-overlay.pres-theme-light .pres-slide-content th {
-              color: #0f172a !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content strong,
-            .pres-overlay.pres-theme-light .pres-slide-content b {
-              color: #020617 !important;
-              font-weight: 700 !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content h1,
-            .pres-overlay.pres-theme-light .pres-slide-content h2 {
-              color: #1d4ed8 !important;
-              border-bottom: 3px solid #bfdbfe !important;
-              padding-bottom: 0.65rem !important;
-              margin-bottom: 1.4rem !important;
+            .pres-overlay .pres-slide-content strong,
+            .pres-overlay .pres-slide-content b {
+              color: var(--pres-text, #0f172a) !important;
               font-weight: 800 !important;
             }
-            .pres-overlay.pres-theme-light .pres-slide-content h3,
-            .pres-overlay.pres-theme-light .pres-slide-content h4 {
-              color: #047857 !important;
-              font-weight: 700 !important;
-              margin-top: 1.25rem !important;
-              margin-bottom: 0.75rem !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content blockquote {
-              background-color: #eff6ff !important;
-              border-left: 5px solid #2563eb !important;
-              color: #0f172a !important;
-              padding: 0.9rem 1.25rem !important;
-              border-radius: 0 0.75rem 0.75rem 0 !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content table {
-              background-color: #ffffff !important;
-              border-color: #94a3b8 !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content th {
-              background-color: #eff6ff !important;
-              border-color: #94a3b8 !important;
-              color: #0f172a !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content td {
-              background-color: #ffffff !important;
-              border-color: #94a3b8 !important;
-              color: #0f172a !important;
-            }
-            .pres-overlay.pres-theme-light .pres-slide-content mjx-container,
-            .pres-overlay.pres-theme-light .pres-slide-content mjx-container svg,
-            .pres-overlay.pres-theme-light .pres-slide-content mjx-container * {
-              color: #0f172a !important;
-            }
-
-            /* High-Contrast Dark Chalkboard Theme (Pure bright white text & formulas) */
-            .pres-overlay.pres-theme-dark {
-              background-color: #020617 !important;
-              color: #ffffff !important;
-            }
-            .pres-overlay.pres-theme-dark .pres-header,
-            .pres-overlay.pres-theme-dark .pres-footer {
-              background-color: #0f172a !important;
-              color: #ffffff !important;
-              border-color: #334155 !important;
-            }
-            .pres-overlay.pres-theme-dark .pres-card {
-              background-color: #0f172a !important;
-              color: #ffffff !important;
-              border-color: #334155 !important;
-              box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55) !important;
-            }
-            .pres-overlay.pres-theme-dark .pres-slide-content,
-            .pres-overlay.pres-theme-dark .pres-slide-content .math-view-container,
-            .pres-overlay.pres-theme-dark .pres-slide-content p,
-            .pres-overlay.pres-theme-dark .pres-slide-content div:not(.svg-wrapper):not(.svg-wrapper *),
-            .pres-overlay.pres-theme-dark .pres-slide-content span:not(.svg-wrapper):not(.svg-wrapper *),
-            .pres-overlay.pres-theme-dark .pres-slide-content li,
-            .pres-overlay.pres-theme-dark .pres-slide-content ul,
-            .pres-overlay.pres-theme-dark .pres-slide-content ol,
-            .pres-overlay.pres-theme-dark .pres-slide-content .choice-label,
-            .pres-overlay.pres-theme-dark .pres-slide-content .choice-text {
-              color: #f8fafc !important;
-            }
-            .pres-overlay.pres-theme-dark .pres-slide-content strong,
-            .pres-overlay.pres-theme-dark .pres-slide-content b {
-              color: #ffffff !important;
-              font-weight: 700 !important;
-            }
-            .pres-overlay.pres-theme-dark .pres-slide-content h1,
-            .pres-overlay.pres-theme-dark .pres-slide-content h2 {
-              color: #7dd3fc !important;
-              border-bottom: 3px solid #334155 !important;
-              padding-bottom: 0.65rem !important;
-              margin-bottom: 1.4rem !important;
+            .pres-overlay .pres-slide-content h1,
+            .pres-overlay .pres-slide-content h2 {
+              color: var(--pres-heading, #1d4ed8) !important;
+              border-bottom: 3px solid var(--pres-border) !important;
+              padding-bottom: 0.55rem !important;
+              margin-bottom: 1.25rem !important;
               font-weight: 800 !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content h3,
-            .pres-overlay.pres-theme-dark .pres-slide-content h4 {
-              color: #6ee7b7 !important;
+            .pres-overlay .pres-slide-content h3,
+            .pres-overlay .pres-slide-content h4 {
+              color: var(--pres-subheading, #047857) !important;
               font-weight: 700 !important;
-              margin-top: 1.25rem !important;
-              margin-bottom: 0.75rem !important;
+              margin-top: 1.15rem !important;
+              margin-bottom: 0.65rem !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content blockquote {
-              background-color: #1e293b !important;
-              border-left: 5px solid #38bdf8 !important;
-              color: #f8fafc !important;
-              padding: 0.9rem 1.25rem !important;
+            .pres-overlay .pres-slide-content blockquote {
+              background-color: var(--pres-surface) !important;
+              border-left: 5px solid var(--pres-heading) !important;
+              color: var(--pres-text) !important;
+              padding: 0.85rem 1.2rem !important;
               border-radius: 0 0.75rem 0.75rem 0 !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content table {
-              background-color: #0f172a !important;
-              border-color: #64748b !important;
+            .pres-overlay .pres-slide-content table {
+              background-color: transparent !important;
+              border-color: var(--pres-border) !important;
+              display: block;
+              overflow-x: auto;
+              max-width: 100%;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content th {
-              background-color: #1e293b !important;
-              border-color: #64748b !important;
-              color: #ffffff !important;
+            .pres-overlay .pres-slide-content th {
+              background-color: var(--pres-surface) !important;
+              border-color: var(--pres-border) !important;
+              color: var(--pres-text) !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content td {
-              background-color: #0f172a !important;
-              border-color: #64748b !important;
-              color: #f8fafc !important;
+            .pres-overlay .pres-slide-content td {
+              background-color: transparent !important;
+              border-color: var(--pres-border) !important;
+              color: var(--pres-text) !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container,
-            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container svg,
-            .pres-overlay.pres-theme-dark .pres-slide-content mjx-container * {
-              color: #ffffff !important;
+            .pres-overlay .pres-slide-content mjx-container,
+            .pres-overlay .pres-slide-content mjx-container svg,
+            .pres-overlay .pres-slide-content mjx-container * {
+              color: var(--pres-text) !important;
             }
-            /* Keep SVG diagrams, BBT, and images crisp on white paper even in Dark Chalkboard mode */
-            .pres-overlay.pres-theme-dark .pres-slide-content .svg-wrapper > div,
-            .pres-overlay.pres-theme-dark .pres-slide-content .svg-wrapper > span {
+            /* Keep SVG diagrams, BBT, and images crisp on white paper when background is dark */
+            .pres-overlay.pres-tone-dark .pres-slide-content .svg-wrapper > div,
+            .pres-overlay.pres-tone-dark .pres-slide-content .svg-wrapper > span {
               background-color: #ffffff !important;
               color: #0f172a !important;
               border-color: #94a3b8 !important;
               padding: 0.85rem !important;
               border-radius: 0.85rem !important;
             }
-            .pres-overlay.pres-theme-dark .pres-slide-content img {
+            .pres-overlay.pres-tone-dark .pres-slide-content img {
               background-color: #ffffff !important;
               padding: 0.35rem !important;
               border-radius: 0.75rem !important;
             }
+            .pres-overlay.pres-tone-light .pres-slide-content .svg-wrapper > div,
+            .pres-overlay.pres-tone-light .pres-slide-content .svg-wrapper > span {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+              border-color: #cbd5e1 !important;
+            }
 
-            /* Dynamic Classroom Typography Scaling */
+            /* Unlimited Dynamic Classroom Typography Scaling */
             .pres-slide-content {
               font-size: calc(1.38rem * var(--pres-scale, 1)) !important;
-              line-height: 1.85 !important;
+              line-height: 1.78 !important;
               letter-spacing: 0.005em;
+              word-break: break-word;
             }
             .pres-slide-content .math-view-container {
               font-size: inherit !important;
@@ -3661,202 +3875,479 @@ export function ExerciseSolver() {
             }
             .pres-slide-content h1,
             .pres-slide-content h2 {
-              font-size: calc(2.15rem * var(--pres-scale, 1)) !important;
-              line-height: 1.3 !important;
+              font-size: calc(2.05rem * var(--pres-scale, 1)) !important;
+              line-height: 1.28 !important;
             }
             .pres-slide-content h3,
             .pres-slide-content h4 {
-              font-size: calc(1.68rem * var(--pres-scale, 1)) !important;
-              line-height: 1.4 !important;
+              font-size: calc(1.62rem * var(--pres-scale, 1)) !important;
+              line-height: 1.35 !important;
             }
             .pres-slide-content table {
-              font-size: calc(1.15rem * var(--pres-scale, 1)) !important;
+              font-size: calc(1.12rem * var(--pres-scale, 1)) !important;
             }
             .pres-slide-content mjx-container {
-              font-size: calc(1.48rem * var(--pres-scale, 1)) !important;
+              font-size: calc(1.42rem * var(--pres-scale, 1)) !important;
+              max-width: 100%;
+              overflow-x: auto;
+              overflow-y: hidden;
             }
             .pres-slide-content mjx-container[display="true"] {
-              margin: 1.35rem 0 !important;
+              margin: 1.15rem 0 !important;
             }
           `}</style>
 
-          {/* Top Classroom Toolbar */}
-          <div className="pres-header flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6 border-b shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg ${presentationTheme === 'light' ? 'bg-blue-50 text-blue-700' : 'bg-blue-950/80 text-sky-300'}`}>
-                <Presentation className="w-5 h-5" />
+          {/* Compact Top Classroom Toolbar (Collapsible for 100% Fullscreen Viewing) */}
+          {!isPresentationChromeHidden && (
+            <div className="pres-header relative flex flex-wrap items-center justify-between gap-2 px-3 py-2 md:px-5 border-b shadow-xs shrink-0 z-20">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`p-1.5 rounded-lg shrink-0 ${!isPresentationBgDark ? 'bg-blue-50 text-blue-700' : 'bg-blue-950/80 text-sky-300'}`}>
+                  <Presentation className="w-4 h-4 md:w-5 md:h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className={`font-bold text-sm md:text-base leading-tight truncate ${!isPresentationBgDark ? 'text-slate-900' : 'text-white'}`}>
+                    {presentationTitle}
+                  </h3>
+                  <p className={`text-[11px] font-medium ${!isPresentationBgDark ? 'text-slate-600' : 'text-slate-300'}`}>
+                    Trang {currentSlide + 1}/{presentationSlides.length} • ←/→ chuyển trang • +/- phóng to • H ẩn thanh
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className={`font-bold text-base md:text-lg leading-tight ${presentationTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                  Trình chiếu Bài giải
-                </h3>
-                <p className={`text-xs font-medium ${presentationTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
-                  Trang {currentSlide + 1} / {presentationSlides.length} • Phím ← / → chuyển trang, Esc thoát
-                </p>
+
+              <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                {/* Color & Theme Customizer Trigger + Quick Swatches */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowPresentationColorPanel(prev => !prev)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                      showPresentationColorPanel
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : !isPresentationBgDark
+                          ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300'
+                          : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'
+                    }`}
+                    title="Tùy chỉnh màu nền chiếu và màu chữ"
+                  >
+                    <Palette className="w-4 h-4" />
+                    <span className="hidden sm:inline">Màu nền / Chữ</span>
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-slate-400 inline-block shrink-0"
+                      style={{ backgroundColor: presentationBgColor }}
+                    />
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-slate-400 inline-block shrink-0 -ml-1.5"
+                      style={{ backgroundColor: presentationTextColor }}
+                    />
+                  </button>
+
+                  {showPresentationColorPanel && (
+                    <div
+                      className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-300 bg-white text-slate-900 shadow-2xl p-4 z-50 space-y-3.5"
+                      style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                          <Palette className="w-4 h-4 text-indigo-600" />
+                          Tùy chỉnh Màu nền & Màu chữ trình chiếu
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowPresentationColorPanel(false)}
+                          className="p-1 text-slate-500 hover:text-slate-800 rounded cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Curated Classroom Presets */}
+                      <div>
+                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide mb-2">
+                          Bảng màu gợi ý cho lớp học
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {PRESENTATION_COLOR_PRESETS.map(preset => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => applyPresentationPreset(preset.id)}
+                              className={`px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                                presentationPresetId === preset.id
+                                  ? 'ring-2 ring-indigo-600 border-indigo-600'
+                                  : 'border-slate-200 hover:border-slate-400'
+                              }`}
+                              style={{ backgroundColor: preset.bg, color: preset.text }}
+                            >
+                              <span className="truncate">{preset.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Custom Color Pickers */}
+                      <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200">
+                        <label className="flex flex-col gap-1.5 cursor-pointer">
+                          <span className="text-[11px] font-bold text-slate-700">Màu nền chiếu tùy chọn</span>
+                          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50">
+                            <input
+                              type="color"
+                              value={presentationBgColor}
+                              onChange={(e) => {
+                                setPresentationBgColor(e.target.value);
+                                setPresentationPresetId('custom');
+                              }}
+                              className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                            />
+                            <span className="text-xs font-mono font-semibold text-slate-700 uppercase">
+                              {presentationBgColor}
+                            </span>
+                          </div>
+                        </label>
+
+                        <label className="flex flex-col gap-1.5 cursor-pointer">
+                          <span className="text-[11px] font-bold text-slate-700">Màu chữ & công thức</span>
+                          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50">
+                            <input
+                              type="color"
+                              value={presentationTextColor}
+                              onChange={(e) => {
+                                setPresentationTextColor(e.target.value);
+                                setPresentationPresetId('custom');
+                              }}
+                              className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                            />
+                            <span className="text-xs font-mono font-semibold text-slate-700 uppercase">
+                              {presentationTextColor}
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] text-slate-500">
+                          Công thức Toán tự đồng bộ theo màu chữ.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => applyPresentationPreset('whiteboard')}
+                          className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Mặc định
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Unlimited Custom Zoom Controls (Slider + Direct % Input + A-/A+ + Presets) */}
+                <div className={`inline-flex items-center rounded-lg border overflow-hidden ${
+                  !isPresentationBgDark
+                    ? 'bg-slate-100 border-slate-300 text-slate-900'
+                    : 'bg-slate-800 border-slate-600 text-white'
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => applyPresentationZoom(presentationFontScale - 15)}
+                    className={`px-2 py-1.5 text-xs md:text-sm font-bold flex items-center gap-0.5 cursor-pointer transition-colors ${
+                      !isPresentationBgDark ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
+                    }`}
+                    title="Thu nhỏ cỡ chữ (-)"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" /> A-
+                  </button>
+
+                  <div className={`flex items-center border-x px-1.5 ${
+                    !isPresentationBgDark ? 'border-slate-300 bg-white' : 'border-slate-600 bg-slate-900'
+                  }`}>
+                    <input
+                      type="range"
+                      min={50}
+                      max={350}
+                      step={5}
+                      value={Math.min(350, Math.max(50, presentationFontScale))}
+                      onChange={(e) => applyPresentationZoom(Number(e.target.value))}
+                      className="hidden lg:block w-20 xl:w-24 accent-blue-600 cursor-pointer mr-1.5"
+                      title="Kéo để chỉnh tỷ lệ thu phóng nhanh (50% - 350%)"
+                    />
+                    <input
+                      type="number"
+                      min={40}
+                      max={600}
+                      step={10}
+                      value={presentationZoomInput}
+                      onChange={(e) => {
+                        setPresentationZoomInput(e.target.value);
+                        const num = parseInt(e.target.value, 10);
+                        if (!Number.isNaN(num) && num >= 40 && num <= 600) {
+                          setPresentationFontScale(num);
+                        }
+                      }}
+                      onBlur={() => {
+                        const num = parseInt(presentationZoomInput, 10);
+                        if (Number.isNaN(num)) {
+                          setPresentationZoomInput(String(presentationFontScale));
+                        } else {
+                          applyPresentationZoom(num);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const num = parseInt(presentationZoomInput, 10);
+                          if (!Number.isNaN(num)) applyPresentationZoom(num);
+                          (e.target as HTMLInputElement).blur();
+                        }
+                      }}
+                      className={`w-12 py-1 text-center text-xs md:text-sm font-extrabold bg-transparent focus:outline-none ${
+                        !isPresentationBgDark ? 'text-slate-900' : 'text-white'
+                      }`}
+                      title="Nhập tỷ lệ phóng to tùy ý (40% - 600%, không giới hạn 150%)"
+                    />
+                    <span className={`text-xs font-bold pr-1 ${!isPresentationBgDark ? 'text-slate-500' : 'text-slate-400'}`}>%</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => applyPresentationZoom(presentationFontScale + 15)}
+                    className={`px-2 py-1.5 text-xs md:text-sm font-bold flex items-center gap-0.5 cursor-pointer transition-colors ${
+                      !isPresentationBgDark ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
+                    }`}
+                    title="Phóng to cỡ chữ không giới hạn 150% (+)"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" /> A+
+                  </button>
+                </div>
+
+                {/* Quick Zoom Jumps (100% / 150% / 200% / 250%) */}
+                <div className="hidden xl:inline-flex items-center gap-1">
+                  {[100, 150, 200, 250].map(pct => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => applyPresentationZoom(pct)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-bold border cursor-pointer transition-colors ${
+                        presentationFontScale === pct
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : !isPresentationBgDark
+                            ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
+                      }`}
+                      title={`Đặt cỡ chữ ${pct}%`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+
+                {/* Hide Bars for 100% Maximum Screen Area */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPresentationColorPanel(false);
+                    setIsPresentationChromeHidden(true);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border cursor-pointer transition-colors ${
+                    !isPresentationBgDark
+                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-600'
+                  }`}
+                  title="Ẩn thanh công cụ để tối đa hóa 100% diện tích màn hình chiếu (phím H)"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Tối đa</span>
+                </button>
+
+                {/* Native Browser Fullscreen Toggle */}
+                <button
+                  type="button"
+                  onClick={toggleBrowserFullscreen}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border cursor-pointer transition-colors ${
+                    isBrowserFullscreen
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : !isPresentationBgDark
+                        ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
+                        : 'bg-sky-950/80 hover:bg-sky-900 text-sky-200 border-sky-700'
+                  }`}
+                  title={isBrowserFullscreen ? 'Thoát toàn màn hình trình duyệt' : 'Mở toàn màn hình trình duyệt (Fullscreen)'}
+                >
+                  {isBrowserFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  <span className="hidden md:inline">{isBrowserFullscreen ? 'Thu gọn' : 'Toàn màn hình'}</span>
+                </button>
+
+                {/* Close Button */}
+                <button
+                  type="button"
+                  onClick={closePresentationMode}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold text-xs md:text-sm flex items-center gap-1 transition-colors cursor-pointer border ${
+                    !isPresentationBgDark
+                      ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                      : 'bg-red-950/70 hover:bg-red-900 text-red-200 border-red-800'
+                  }`}
+                  title="Đóng trình chiếu (Esc)"
+                >
+                  <X className="w-4 h-4" /> Đóng
+                </button>
               </div>
             </div>
+          )}
 
-            <div className="flex flex-wrap items-center gap-2 md:gap-3">
-              {/* Theme Switcher: Bright Whiteboard vs High-Contrast Dark Board */}
-              <div className={`inline-flex items-center p-1 rounded-lg border ${
-                presentationTheme === 'light'
-                  ? 'bg-slate-100 border-slate-300'
-                  : 'bg-slate-800 border-slate-600'
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => setPresentationTheme('light')}
-                  className={`px-3 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    presentationTheme === 'light'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-200 hover:bg-slate-700'
-                  }`}
-                  title="Bảng trắng chữ đen đậm — rõ nhất khi chiếu máy chiếu trên lớp"
-                >
-                  <Sun className="w-4 h-4" /> Bảng trắng
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPresentationTheme('dark')}
-                  className={`px-3 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    presentationTheme === 'dark'
-                      ? 'bg-sky-500 text-slate-950 shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200'
-                  }`}
-                  title="Bảng đen chữ trắng sáng tương phản cao"
-                >
-                  <Moon className="w-4 h-4" /> Bảng đen
-                </button>
-              </div>
-
-              {/* Font Size Zoom Controls */}
-              <div className={`inline-flex items-center rounded-lg border overflow-hidden ${
-                presentationTheme === 'light'
-                  ? 'bg-slate-100 border-slate-300 text-slate-900'
-                  : 'bg-slate-800 border-slate-600 text-white'
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => setPresentationFontScale(prev => Math.max(80, prev - 10))}
-                  disabled={presentationFontScale <= 80}
-                  className={`px-2.5 py-1.5 text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors ${
-                    presentationTheme === 'light' ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
-                  }`}
-                  title="Thu nhỏ cỡ chữ (-)"
-                >
-                  <ZoomOut className="w-4 h-4" /> A-
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPresentationFontScale(100)}
-                  className={`px-2.5 py-1.5 text-xs md:text-sm font-bold border-x cursor-pointer ${
-                    presentationTheme === 'light'
-                      ? 'border-slate-300 bg-white text-slate-900'
-                      : 'border-slate-600 bg-slate-900 text-white'
-                  }`}
-                  title="Đặt lại cỡ chữ mặc định (100%)"
-                >
-                  {presentationFontScale}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPresentationFontScale(prev => Math.min(150, prev + 10))}
-                  disabled={presentationFontScale >= 150}
-                  className={`px-2.5 py-1.5 text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors ${
-                    presentationTheme === 'light' ? 'hover:bg-slate-200' : 'hover:bg-slate-700'
-                  }`}
-                  title="Phóng to cỡ chữ (+)"
-                >
-                  <ZoomIn className="w-4 h-4" /> A+
-                </button>
-              </div>
-
-              {/* Close Button */}
-              <button
-                type="button"
-                onClick={() => setIsPresentationMode(false)}
-                className={`px-3 py-1.5 rounded-lg font-bold text-sm flex items-center gap-1.5 transition-colors cursor-pointer border ${
-                  presentationTheme === 'light'
-                    ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
-                    : 'bg-red-950/70 hover:bg-red-900 text-red-200 border-red-800'
-                }`}
-                title="Đóng trình chiếu (Esc)"
-              >
-                <X className="w-5 h-5" /> Đóng
-              </button>
-            </div>
-          </div>
-
-          {/* Slide Canvas Viewport (items-start + my-auto prevents clipping tall slides) */}
+          {/* Edge-to-Edge Full-Screen Slide Canvas Viewport */}
           <div
             ref={presentationScrollRef}
-            className="flex-1 overflow-auto px-4 py-6 md:px-10 md:py-8 flex justify-center items-start"
+            onClick={() => {
+              if (showPresentationColorPanel) setShowPresentationColorPanel(false);
+            }}
+            className="flex-1 w-full overflow-auto"
           >
-            <div className="pres-card my-auto max-w-6xl w-full rounded-2xl border p-6 sm:p-10 md:p-14">
-              <div className="pres-slide-content markdown-body">
+            <div
+              className={`pres-card w-full max-w-none min-h-full ${
+                isPresentationChromeHidden
+                  ? 'px-6 py-5 sm:px-10 md:px-14 lg:px-16'
+                  : 'px-5 py-4 sm:px-8 md:px-12 lg:px-16'
+              }`}
+            >
+              <div className="pres-slide-content markdown-body w-full">
                 <ErrorBoundary>
                   <MathView
-                    key={`${currentSlide}-${presentationTheme}`}
+                    key={`${currentSlide}-${presentationBgColor}-${presentationTextColor}`}
                     content={presentationSlides[currentSlide]}
+                    preserveOriginalNumbering
+                    disableAutoBbtSvg
                   />
                 </ErrorBoundary>
               </div>
             </div>
           </div>
 
-          {/* Bottom Navigation Bar */}
-          <div className="pres-footer px-4 py-3.5 md:px-8 border-t flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={() => setCurrentSlide(prev => Math.max(0, prev - 1))}
-              disabled={currentSlide === 0}
-              className={`px-4 py-2.5 rounded-xl font-bold text-sm md:text-base flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer border ${
-                presentationTheme === 'light'
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300'
-                  : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'
-              }`}
-            >
-              <ChevronLeft className="w-5 h-5" /> Trang trước
-            </button>
-
-            <div className="flex flex-col items-center gap-1.5">
-              <span className={`text-xs md:text-sm font-bold ${presentationTheme === 'light' ? 'text-slate-700' : 'text-slate-200'}`}>
-                Trang {currentSlide + 1} / {presentationSlides.length}
+          {/* Floating Compact Control Bar when Chrome is Hidden (100% Max Viewport Mode) */}
+          {isPresentationChromeHidden && (
+            <div className="fixed bottom-4 right-4 z-50 flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-900/85 text-white shadow-2xl border border-slate-700 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => setCurrentSlide(prev => Math.max(0, prev - 1))}
+                disabled={currentSlide === 0}
+                className="p-1.5 rounded-full hover:bg-slate-700 disabled:opacity-35 cursor-pointer"
+                title="Trang trước (←)"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-bold px-1.5">
+                {currentSlide + 1}/{presentationSlides.length}
               </span>
-              <div className="flex flex-wrap justify-center gap-2 max-w-md">
-                {presentationSlides.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setCurrentSlide(idx)}
-                    className={`h-3 rounded-full transition-all cursor-pointer ${
-                      idx === currentSlide
-                        ? presentationTheme === 'light'
-                          ? 'w-7 bg-blue-600'
-                          : 'w-7 bg-sky-400'
-                        : presentationTheme === 'light'
-                          ? 'w-3 bg-slate-300 hover:bg-slate-400'
-                          : 'w-3 bg-slate-600 hover:bg-slate-400'
-                    }`}
-                    title={`Chuyển tới trang ${idx + 1}`}
-                  />
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={() => setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1))}
+                disabled={currentSlide === presentationSlides.length - 1}
+                className="p-1.5 rounded-full hover:bg-slate-700 disabled:opacity-35 cursor-pointer"
+                title="Trang sau (→)"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="w-px h-4 bg-slate-600 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => applyPresentationZoom(presentationFontScale - 15)}
+                className="px-1.5 py-1 rounded text-xs font-bold hover:bg-slate-700 cursor-pointer"
+                title="Thu nhỏ (-)"
+              >
+                A-
+              </button>
+              <span className="text-[11px] font-bold text-sky-300 min-w-[40px] text-center">
+                {presentationFontScale}%
+              </span>
+              <button
+                type="button"
+                onClick={() => applyPresentationZoom(presentationFontScale + 15)}
+                className="px-1.5 py-1 rounded text-xs font-bold hover:bg-slate-700 cursor-pointer"
+                title="Phóng to (+)"
+              >
+                A+
+              </button>
+              <span className="w-px h-4 bg-slate-600 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => setIsPresentationChromeHidden(false)}
+                className="px-2 py-1 rounded-full bg-indigo-600 hover:bg-indigo-500 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Hiện lại thanh công cụ & chọn màu (H)"
+              >
+                <Eye className="w-3.5 h-3.5" /> Hiện thanh
+              </button>
+              <button
+                type="button"
+                onClick={closePresentationMode}
+                className="p-1.5 rounded-full bg-red-600/80 hover:bg-red-600 text-white cursor-pointer"
+                title="Đóng trình chiếu (Esc)"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1))}
-              disabled={currentSlide === presentationSlides.length - 1}
-              className={`px-4 py-2.5 rounded-xl font-bold text-sm md:text-base flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer ${
-                presentationTheme === 'light'
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                  : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-xs'
-              }`}
-            >
-              Trang sau <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
+          {/* Compact Bottom Navigation Bar */}
+          {!isPresentationChromeHidden && (
+            <div className="pres-footer px-4 py-2.5 md:px-6 border-t flex items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCurrentSlide(prev => Math.max(0, prev - 1))}
+                disabled={currentSlide === 0}
+                className={`px-3.5 py-2 rounded-xl font-bold text-xs md:text-sm flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer border ${
+                  !isPresentationBgDark
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300'
+                    : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'
+                }`}
+              >
+                <ChevronLeft className="w-4 h-4" /> Trang trước
+              </button>
+
+              <div className="flex flex-col items-center gap-1 min-w-0">
+                <span className={`text-xs font-bold ${!isPresentationBgDark ? 'text-slate-700' : 'text-slate-200'}`}>
+                  Trang {currentSlide + 1} / {presentationSlides.length}
+                </span>
+                {presentationSlides.length <= 24 ? (
+                  <div className="flex flex-wrap justify-center gap-1.5 max-w-lg">
+                    {presentationSlides.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setCurrentSlide(idx)}
+                        className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                          idx === currentSlide
+                            ? !isPresentationBgDark
+                              ? 'w-6 bg-blue-600'
+                              : 'w-6 bg-sky-400'
+                            : !isPresentationBgDark
+                              ? 'w-2.5 bg-slate-300 hover:bg-slate-400'
+                              : 'w-2.5 bg-slate-600 hover:bg-slate-400'
+                        }`}
+                        title={`Chuyển tới trang ${idx + 1}`}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <input
+                    type="range"
+                    min={0}
+                    max={presentationSlides.length - 1}
+                    value={currentSlide}
+                    onChange={(e) => setCurrentSlide(Number(e.target.value))}
+                    className="w-48 md:w-72 accent-blue-600 cursor-pointer"
+                  />
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCurrentSlide(prev => Math.min(presentationSlides.length - 1, prev + 1))}
+                disabled={currentSlide === presentationSlides.length - 1}
+                className={`px-3.5 py-2 rounded-xl font-bold text-xs md:text-sm flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer ${
+                  !isPresentationBgDark
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                    : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-xs'
+                }`}
+              >
+                Trang sau <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       )}
       {/* Floating Action Buttons for Casio Calculator & GeoGebra */}

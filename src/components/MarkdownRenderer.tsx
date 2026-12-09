@@ -20,7 +20,7 @@ export const safeMarkdownUrlTransform = (url: string, key?: string): string => {
   return defaultUrlTransform(trimmed);
 };
 import { rehypeSanitizeEventHandlers, cleanProps, cleanMathAndUnwrapHeadings, fixAndMergeMathArrows, scheduleBatchedMathJaxTypeset, protectHtmlMediaTags, restoreHtmlMediaTags } from '../lib/globalMath';
-import { TikzRenderer, getTikzSvg } from './TikzRenderer';
+import { TikzRenderer, getTikzSvg, extractLocalQuestionContext } from './TikzRenderer';
 import { convertBbtTableToSvg, unflattenMarkdownTables } from '../lib/bbtRenderer';
 import { resolveRealWorldFiguresInText } from '../lib/realWorldMathVisuals';
 import { MathView, preprocessMath, wrapRawSvgBlocks } from './MathView';
@@ -398,8 +398,30 @@ const CustomImageRenderer: React.FC<{ cleanSrc: string; alt?: string; [key: stri
   );
 };
 
+const MARKDOWN_WHITESPACE_CONTAINERS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol']);
+
+function rehypeStripInterBlockWhitespace() {
+  return (tree: any) => {
+    const visit = (node: any) => {
+      if (!node || !Array.isArray(node.children)) return;
+      const shouldStrip =
+        node.type === 'root' ||
+        (node.type === 'element' && MARKDOWN_WHITESPACE_CONTAINERS.has(String(node.tagName || '').toLowerCase()));
+      if (shouldStrip) {
+        node.children = node.children.filter(
+          (child: any) => !(child && child.type === 'text' && typeof child.value === 'string' && /^[\s\r\n]+$/.test(child.value))
+        );
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(tree);
+  };
+}
+
 const MARKDOWN_REMARK_PLUGINS = [remarkMath, remarkGfm];
-const MARKDOWN_REHYPE_PLUGINS = [rehypeRaw, rehypeSanitizeEventHandlers];
+const MARKDOWN_REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSanitizeEventHandlers];
 
 const markdownCodeRenderer = ({ children, className, ...props }: any) => {
   const codeStr = String(children || '').replace(/\n$/, '');
@@ -924,10 +946,11 @@ export const MarkdownRenderer = React.memo(({
     res = fixDisplayMathTrailingPunctuation(res);
     res = res.replace(/(\$\$[\s\S]*?\$\$)\s*\.\s*(?=(?:[A-ZÀ-Ỹ]|\*{1,2}(?:Câu|Bài)\s*\d))/g, '$1\n\n');
 
-    // Base64 encode TikZ blocks
-    res = res.replace(/(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})/gi, (match) => {
+    // Base64 encode TikZ blocks (isolated strictly to local question context)
+    res = res.replace(/(\\begin\s*\{tikzpicture\}[\s\S]*?\\end\s*\{tikzpicture\})/gi, (match, _g1, offset) => {
       try {
-        const svg = getTikzSvg(match);
+        const localCtx = extractLocalQuestionContext(res, typeof offset === 'number' ? offset : 0);
+        const svg = getTikzSvg(match, localCtx);
         if (svg) {
           const svgBase64 = typeof btoa !== 'undefined' ? btoa(encodeURIComponent(svg)) : Buffer.from(encodeURIComponent(svg)).toString('base64');
           return `\n\n<svg-wrapper data-svg="${svgBase64}"></svg-wrapper>\n\n`;
