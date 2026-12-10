@@ -120,7 +120,12 @@ const MATH_FORMATTING_RULES = `QUY TẮC ĐỊNH DẠNG TOÁN HỌC VÀ VĂN B�
    - BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`).
 
 9. KHÓA CHẶN SUY LUẬN NHÁP / BÌNH LUẬN NGOÀI LỀ (BẮT BUỘC):
-   - TUYỆT ĐỐI KHÔNG xuất các đoạn suy luận nháp, tự kiểm tra đề bài, hay các câu bình luận ngoài lề (như 'Kiểm tra lại', 'Chỉnh số liệu', 'Xem lại tính chất', 'vô lý nếu...', 'đề gốc phương án...', 'Đính chính:'). Chỉ xuất thuần túy nội dung câu hỏi và lời giải.`;
+   - TUYỆT ĐỐI KHÔNG xuất các đoạn suy luận nháp, tự kiểm tra đề bài, hay các câu bình luận ngoài lề (như 'Kiểm tra lại', 'Chỉnh số liệu', 'Xem lại tính chất', 'vô lý nếu...', 'đề gốc phương án...', 'Đính chính:'). Chỉ xuất thuần túy nội dung câu hỏi và lời giải.
+
+10. PHẠM VI HÀM SỐ NGUYÊN HÀM & TÍCH PHÂN CHUẨN CHƯƠNG TRÌNH GDPT 2018 (TOÁN 12 - BẮT BUỘC):
+   - CHỈ sử dụng các hàm số nằm trong bảng nguyên hàm cơ bản và phạm vi Chương trình GDPT 2018 Việt Nam: hàm lũy thừa/đa thức $x^\\alpha$ ($\\alpha \\ne -1$), $\\frac{1}{x}$, hàm mũ $e^x$, $a^x$ ($a > 0, a \\ne 1$), hàm lượng giác $\\sin x$, $\\cos x$, $\\frac{1}{\\cos^2 x}$, $\\frac{1}{\\sin^2 x}$, tổ hợp tuyến tính, hàm phân thức hữu tỉ đơn giản biến đổi được về dạng cơ bản, hàm chứa trị tuyệt đối $|f(x)|$ (ứng dụng tính diện tích) và hàm cho bởi nhiều công thức.
+   - TUYỆT ĐỐI CẤM dùng các hàm và ký hiệu KHÔNG có trong chương trình Toán phổ thông Việt Nam: CẤM $\\sec x$, $\\sec^2 x$, $\\csc x$, $\\csc^2 x$, $\\operatorname{cosec} x$ (BẮT BUỘC viết $\\frac{1}{\\cos^2 x}$ thay cho $\\sec^2 x$ và $\\frac{1}{\\sin^2 x}$ thay cho $\\csc^2 x$); CẤM hàm lượng giác ngược ($\\arcsin x$, $\\arccos x$, $\\arctan x$, $\\operatorname{arccot} x$); CẤM hàm hypebolic ($\\sinh x$, $\\cosh x$, $\\tanh x$).
+   - Với đề kiểm tra/phiếu học tập chuẩn GDPT 2018 (trừ đề thi HSG/chuyên): KHÔNG ra các bài đòi hỏi đổi biến lượng giác phức tạp hay tích phân từng phần (đã giảm tải khỏi GDPT 2018); ưu tiên dùng bảng nguyên hàm cơ bản, tính chất tuyến tính, tách phân thức/biến đổi sơ cấp và ứng dụng hình học – thực tiễn.`;
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -166,11 +171,10 @@ app.post("/api/test-gemini-key", async (req, res) => {
   });
 
   const testModels = [
-    'gemini-2.5-flash',
-    'gemini-3-flash-preview',
-    'gemini-3.1-flash-lite-preview',
-    'gemini-3.1-flash-lite',
     'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ];
   let bestNonNotFoundErr: any = null;
@@ -524,9 +528,9 @@ function isServerModelNotFoundError(err: any): boolean {
 function rankServerGeminiModel(modelId: string): number {
   const m = modelId.toLowerCase();
   if (m === "gemini-4-hydrogen") return 1;
-  if (m === "gemini-3.1-flash-lite") return 2;
-  if (m === "gemini-3-flash-preview") return 3;
-  if (m === "gemini-3.1-flash-lite-preview") return 4;
+  if (m === "gemini-3.5-flash-lite") return 2;
+  if (m === "gemini-3.1-flash-lite") return 3;
+  if (m === "gemini-3.5-flash") return 4;
   if (m === "gemini-2.5-flash") return 5;
   if (m === "gemini-2.5-flash-lite") return 6;
   if (m.startsWith("gemini-4-") && !m.includes("image") && !m.includes("tts") && !m.includes("live")) return 7;
@@ -551,7 +555,7 @@ async function discoverServerGeminiModels(apiKey: string): Promise<string[]> {
     if (!resp.ok) return [];
     const data: any = await resp.json();
     const rawModels: any[] = Array.isArray(data?.models) ? data.models : [];
-    const excludedRe = /embedding|imagen|veo|tts|audio|live|lyria|robotics|computer-use|deep-research|aqa|gemma|bisection|learnlm|image|1\.0|1\.5|2\.0|gemini-pro$/i;
+    const excludedRe = /embedding|imagen|veo|tts|audio|live|lyria|robotics|computer-use|deep-research|antigravity|omni|transcribe|aqa|gemma|bisection|learnlm|image|4-neon|4-carbon|4-argon|1\.0|1\.5|2\.0|gemini-pro$/i;
     const candidates = rawModels
       .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
       .map((m) => String(m?.name || "").replace(/^models\//, "").trim())
@@ -1036,7 +1040,6 @@ function getValidGeminiModels(requestedModel?: string): string[] {
     primary.includes("1.5") ||
     primary.includes("1.0") ||
     primary.includes("2.0") ||
-    primary.includes("3.5") ||
     primary.includes("latest") ||
     primary === "gemini-pro"
   ) {
@@ -1045,11 +1048,9 @@ function getValidGeminiModels(requestedModel?: string): string[] {
   const list = [
     primary,
     "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite-preview",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
+    "gemini-2.5-flash"
   ];
   return Array.from(new Set(list));
 }
@@ -1409,19 +1410,16 @@ async function generateWithFallback(req: any, payloadOptions: any, res?: any) {
       const recoveryUseStream = !preferStream;
       const baseRecoveryList = fastMode
         ? [
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-3.1-flash-lite-preview",
+            "gemini-3.5-flash-lite",
             "gemini-4-hydrogen",
-            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash",
           ]
         : [
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
             "gemini-4-hydrogen",
-            "gemini-3-flash-preview",
-            "gemini-3.1-flash-lite-preview",
-            "gemini-2.5-pro",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash",
           ];
       const recoveryModels = Array.from(new Set<string>(baseRecoveryList)).filter(
         (m) => !notFoundModelsForClient.has(m)
@@ -2294,8 +2292,8 @@ ${exampleBlocks.join(',\n')}
       // Retry cleanly without responseMimeType constraint on stable fast models (safeJsonParse handles extraction)
       await delay(500);
       response = await generateWithFallback(req, {
-        model: "gemini-2.5-flash",
-        preferredModels: ["gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-4-hydrogen"],
+        model: "gemini-3.5-flash-lite",
+        preferredModels: ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite"],
         contents: examContents,
         config: {}
       });
@@ -4597,11 +4595,9 @@ Chỉ xuất nội dung Markdown đã số hóa, không thêm lời chào hay gi
         preferStream,
         timeoutMs: isSinglePageMode ? 20000 : 60000,
         preferredModels: [
-          "gemini-2.5-flash",
-          "gemini-2.5-flash-lite",
-          "gemini-3.1-flash-lite-preview",
+          "gemini-3.5-flash-lite",
           "gemini-4-hydrogen",
-          "gemini-3-flash-preview",
+          "gemini-3.1-flash-lite",
         ],
         contents: [
           {
@@ -4687,9 +4683,9 @@ ${questionSummary ? `\nVăn bản đã OCR trên trang để bạn đối chiế
       fastMode: true,
       timeoutMs: 22000,
       preferredModels: [
-        "gemini-2.5-flash",
-        "gemini-3-flash-preview",
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-3.1-flash-lite",
       ],
       contents: [
         {
