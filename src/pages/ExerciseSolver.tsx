@@ -898,13 +898,16 @@ export function ExerciseSolver() {
     printElement(exportRef.current, solveLanguage === 'en' ? "Detailed_Solution_EN" : "LoiGiai_ChiTiet");
   };
 
-  const handleExportWord = (useMathType: boolean = false) => {
+  const handleExportWord = (useMathType: boolean = false, hideTableBorders: boolean = false) => {
     if (!solution || !exportRef.current) return;
     const prefix = solveLanguage === 'en' ? 'Detailed_Solution_EN_' : 'LoiGiai_';
+    const suffix = `${useMathType ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
     exportHtmlToWord(
       exportRef.current,
-      `${prefix}${new Date().getTime()}${useMathType ? '_MathType' : ''}.docx`,
-      useMathType ? 'mathtype' : 'omml'
+      `${prefix}${new Date().getTime()}${suffix}.docx`,
+      useMathType ? 'mathtype' : 'omml',
+      false,
+      hideTableBorders ? { hideTableBorders: true } : undefined
     );
   };
 
@@ -2670,6 +2673,14 @@ export function ExerciseSolver() {
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Xuất Word (MathType)</span>
+                  </button>
+                  <button 
+                    onClick={() => handleExportWord(false, true)}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"
+                    title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Word (Không kẻ bảng)</span>
                   </button>
                 </div>
 

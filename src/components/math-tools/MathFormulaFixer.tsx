@@ -116,10 +116,18 @@ export const MathFormulaFixer: React.FC = () => {
   };
 
   // Export to Word
-  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false) => {
     const el = document.getElementById('math-fixer-report');
-    const suffix = mode === 'mathtype' ? '_MathType' : '';
-    if (el) exportHtmlToWord(el, `Tai_Lieu_Toan_Da_Chinh_Loi${suffix}.docx`, mode);
+    const suffix = hideTableBorders ? '_KhongKeBang' : mode === 'mathtype' ? '_MathType' : '';
+    if (el) {
+      exportHtmlToWord(
+        el,
+        `Tai_Lieu_Toan_Da_Chinh_Loi${suffix}.docx`,
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
+      );
+    }
   };
 
   // Print
@@ -319,6 +327,15 @@ export const MathFormulaFixer: React.FC = () => {
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Xuất Word (MathType)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportWord('omml', true)}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                title="Xuất file Word (.docx) ẩn toàn bộ đường kẻ bảng"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Word (Không kẻ bảng)</span>
               </button>
             </div>
           </div>

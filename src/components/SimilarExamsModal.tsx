@@ -612,15 +612,17 @@ export function SimilarExamsModal({
   const currentExam = similarExams.find(e => e.code === activeTab) || similarExams[0];
 
   // Export current exam to Word
-  const handleExportSingleWord = async (mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportSingleWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
     if (!singleExamContainerRef.current || !currentExam) return;
     try {
       setExportingWord(true);
-      const suffix = mode === 'mathtype' ? '_MathType' : '';
+      const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
       await exportHtmlToWord(
         singleExamContainerRef.current,
         `De_Tuong_Tu_Ma_${currentExam.code}${suffix}.docx`,
-        mode
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
       );
     } catch (err: any) {
       console.error('Word export error:', err);
@@ -981,6 +983,15 @@ export function SimilarExamsModal({
                       >
                         <Download className="w-3.5 h-3.5" />
                         Xuất Word (MathType)
+                      </button>
+                      <button
+                        onClick={() => handleExportSingleWord('omml', true)}
+                        disabled={exportingWord}
+                        className="px-3.5 py-1.5 bg-amber-600 text-white hover:bg-amber-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                        title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Word (Không kẻ bảng)
                       </button>
                     </>
                   )}

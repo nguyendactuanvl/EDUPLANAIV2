@@ -89,6 +89,11 @@ export function cleanDocumentContent(content: string, lessonName?: string, skipV
   // 0.0. Chuyển đổi ngay các thẻ đồ họa thực tế [REALWORLD_FIG:{...}] sang <svg-wrapper> để không bị bộ lọc LaTeX làm biến đổi JSON
   cleaned = resolveRealWorldFiguresInText(cleaned, false);
 
+  // 0.05. Gỡ bỏ hoàn toàn các thẻ <details> / </details> / < /details> / <summary> bị rò rỉ trong nội dung
+  cleaned = cleaned
+    .replace(/<\s*summary\b[^>]*>[\s\S]*?<\s*\/\s*summary\s*>/gi, '')
+    .replace(/<\s*\/?\s*details\b[^>]*>/gi, '');
+
   // 0. Làm sạch công thức LaTeX và giải phóng tiêu đề bị bọc $$
   cleaned = cleanMathAndUnwrapHeadings(normalizeMathText(cleaned));
 
@@ -2014,6 +2019,24 @@ export function Worksheets() {
     });
   };
 
+  const handleExportWordBorderless = async () => {
+    await runAfterPreviewReady(async (el) => {
+      const cleanTitle = sanitizeExportName(customLessonName);
+      const blob = await exportHtmlToWord(
+        el,
+        `PhieuHocTap_${cleanTitle}_KhongKeBang.docx`,
+        'omml',
+        false,
+        { hideTableBorders: true }
+      );
+      if (blob) {
+        showToast("✅ Đã tải file Word (không đường kẻ bảng) thành công!");
+      } else {
+        showToast("⚠️ Có lỗi khi xuất file Word (không kẻ bảng). Vui lòng thử lại.");
+      }
+    });
+  };
+
   const splitContent = (content: string) => {
     // Attempt to split content at first heading or question block mentioning "Bài tập", "Trắc nghiệm", "Câu 1", "Luyện tập"
     const regex = /(?:PHẦN BÀI TẬP|BÀI TẬP|CÂU HỎI TRẮC NGHIỆM|##\s*Bài tập|##\s*Luyện tập|Câu 1:|Câu 1\.|###\s*A\.\s*Trắc nghiệm|##\s*A\.\s*TRẮC NGHIỆM|##\s*Bài tập tự luyện)/i;
@@ -2039,10 +2062,10 @@ export function Worksheets() {
     }
     // During streaming, skip the heavy multi-pass regex cleaner and render lightly until stream finishes
     if (isLoading) {
-      const openDetailsIdx = suggestion.search(/<details(?:\s+class=["']solution-box["'])?[^>]*>/i);
+      const openDetailsIdx = suggestion.search(/<\s*details(?:\s+class=["']solution-box["'])?[^>]*>/i);
       const mainStream = openDetailsIdx !== -1 ? suggestion.substring(0, openDetailsIdx).trim() : suggestion;
       const solStream = openDetailsIdx !== -1
-        ? suggestion.substring(openDetailsIdx).replace(/<details[^>]*>|<summary[\s\S]*?<\/summary>|<\/details>/gi, "").trim()
+        ? suggestion.substring(openDetailsIdx).replace(/<\s*summary[\s\S]*?<\s*\/\s*summary\s*>|<\s*\/?\s*details\b[^>]*>/gi, "").trim()
         : "";
       return { mainDocContent: mainStream, solutionDocContent: solStream };
     }
@@ -2055,27 +2078,27 @@ export function Worksheets() {
     // Thu thập TẤT CẢ các khối <details>...</details> trên toàn văn bản để nếu AI đặt <details> sau từng phần (Phần I, Phần II, Phần III)
     // thì KHÔNG BAO GIỜ bị cắt mất Phần II và Phần III phía sau!
     const detailsBlocks: string[] = [];
-    const closedDetailsRegex = /<details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*?)<\/details>/gi;
+    const closedDetailsRegex = /<\s*details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*?)<\s*\/\s*details\s*>/gi;
     let match: RegExpExecArray | null;
     while ((match = closedDetailsRegex.exec(suggestion)) !== null) {
-      const inner = match[1].replace(/<summary[\s\S]*?<\/summary>/gi, "").replace(/<\/details>/gi, "").trim();
+      const inner = match[1].replace(/<\s*summary[\s\S]*?<\s*\/\s*summary\s*>/gi, "").replace(/<\s*\/?\s*details\b[^>]*>/gi, "").trim();
       if (inner) detailsBlocks.push(inner);
     }
 
     if (detailsBlocks.length > 0) {
       mainPart = suggestion.replace(closedDetailsRegex, "\n\n").trim();
-      const unclosedMatch = mainPart.match(/<details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*)$/i);
+      const unclosedMatch = mainPart.match(/<\s*details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*)$/i);
       if (unclosedMatch && unclosedMatch.index !== undefined) {
-        const inner = unclosedMatch[1].replace(/<summary[\s\S]*?<\/summary>/gi, "").replace(/<\/details>/gi, "").trim();
+        const inner = unclosedMatch[1].replace(/<\s*summary[\s\S]*?<\s*\/\s*summary\s*>/gi, "").replace(/<\s*\/?\s*details\b[^>]*>/gi, "").trim();
         if (inner) detailsBlocks.push(inner);
         mainPart = mainPart.substring(0, unclosedMatch.index).trim();
       }
       solPart = detailsBlocks.join("\n\n");
     } else {
-      const unclosedMatch = suggestion.match(/<details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*)$/i);
+      const unclosedMatch = suggestion.match(/<\s*details(?:\s+class=["']solution-box["'])?[^>]*>([\s\S]*)$/i);
       if (unclosedMatch && unclosedMatch.index !== undefined) {
         mainPart = suggestion.substring(0, unclosedMatch.index).trim();
-        solPart = unclosedMatch[1].replace(/<summary[\s\S]*?<\/summary>/gi, "").replace(/<\/details>/gi, "").trim();
+        solPart = unclosedMatch[1].replace(/<\s*summary[\s\S]*?<\s*\/\s*summary\s*>/gi, "").replace(/<\s*\/?\s*details\b[^>]*>/gi, "").trim();
       } else {
         const delimiterMatch = suggestion.match(SOLUTION_DELIMITER_REGEX);
         if (delimiterMatch && delimiterMatch.index !== undefined) {
@@ -3815,6 +3838,17 @@ export function Worksheets() {
                   <span>Word 2 cột (Tiết kiệm giấy)</span>
                 </button>
 
+                {/* Export Word (Không kẻ bảng) */}
+                <button
+                  type="button"
+                  onClick={handleExportWordBorderless}
+                  className="px-3.5 py-1.5 sm:py-2 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-md transition-all bg-amber-600 hover:bg-amber-700 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ring-2 ring-amber-400/30"
+                  title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                >
+                  <FileText className="w-4 h-4 text-amber-100" />
+                  <span>Word (Không kẻ bảng)</span>
+                </button>
+
                 {/* Export Word (Ảnh) */}
                 <button
                   type="button"
@@ -4487,7 +4521,7 @@ export function Worksheets() {
                                     </div>
                                   </div>
                                   <div className="text-slate-800 whitespace-pre-line">
-                                    <MathView content={q.solution || q.explanation || "Chưa có lời giải chi tiết cho câu hỏi này."} />
+                                    <MathView content={q.solution || q.explanation || "Chưa có lời giải chi tiết cho câu hỏi này."} preserveOriginalNumbering />
                                   </div>
                                 </div>
                               )}
@@ -4815,7 +4849,7 @@ export function Worksheets() {
                                 <span>💡 Đáp án & Hướng dẫn giải chi tiết:</span>
                               </div>
                               <ErrorBoundary>
-                                <MathView content={solutionDocContent} deferTypeset={isLoading} />
+                                <MathView content={solutionDocContent} deferTypeset={isLoading} preserveOriginalNumbering />
                               </ErrorBoundary>
                             </div>
                           </div>

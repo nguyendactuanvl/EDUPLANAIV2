@@ -278,14 +278,20 @@ export function EduAiAssistantWorkspace() {
     }
   };
 
-  const handleExportDocx = (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportDocx = (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = `<div style="font-family:'Times New Roman', Times, serif; font-size:13pt; line-height:1.5;">${content.replace(/\n/g, '<br/>')}</div>`;
     document.body.appendChild(tempDiv);
-    const suffix = mode === 'mathtype' ? '_MathType' : '';
-    exportHtmlToWord(tempDiv, `${title}_${Date.now()}${suffix}.docx`, mode);
+    const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    exportHtmlToWord(
+      tempDiv,
+      `${title}_${Date.now()}${suffix}.docx`,
+      mode,
+      false,
+      hideTableBorders ? { hideTableBorders: true } : undefined
+    );
     document.body.removeChild(tempDiv);
-    showToast(`Đã tải xuống tệp Word (${mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
+    showToast(`Đã tải xuống tệp Word (${hideTableBorders ? 'Không kẻ bảng' : mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
   };
 
   const handleCopyText = (content: string) => {
@@ -449,6 +455,14 @@ export function EduAiAssistantWorkspace() {
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Xuất Word (MathType)</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportDocx(msg.content, "SanPham_GiaoDuc_AI_THPT", "omml", true)}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                    title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Word (Không kẻ bảng)</span>
                   </button>
                 </div>
               )}

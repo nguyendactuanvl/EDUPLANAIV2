@@ -330,7 +330,7 @@ export function OnThiTNTHPTModule() {
   };
 
   // Export Word (.docx) using OMML Equations or MathType
-  const handleExportWord = async (mode: "omml" | "mathtype" = "omml") => {
+  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
     if (!previewRef.current) {
       if (viewMode === "source") {
         setViewMode("preview");
@@ -349,9 +349,15 @@ export function OnThiTNTHPTModule() {
         .replace(/[^a-zA-Z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "")
         .slice(0, 60);
-      const suffix = mode === "mathtype" ? "MathType" : "OMML";
+      const suffix = `${mode === "mathtype" ? "MathType" : "OMML"}${hideTableBorders ? "_KhongKeBang" : ""}`;
       const fileName = `${safeSlug || "OnThi_TN_THPT_Toan"}_${suffix}.docx`;
-      await exportHtmlToWord(previewRef.current, fileName, mode);
+      await exportHtmlToWord(
+        previewRef.current,
+        fileName,
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
+      );
     } catch (err: any) {
       setErrorMessage(
         err?.message || "Có lỗi khi chuyển đổi sang file Word (.docx)."
@@ -850,6 +856,21 @@ export function OnThiTNTHPTModule() {
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Xuất Word (MathType)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleExportWord("omml", true)}
+                disabled={isExportingWord || !cleanedMarkdown}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+              >
+                {isExportingWord ? (
+                  <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>Word (Không kẻ bảng)</span>
               </button>
 
               <button

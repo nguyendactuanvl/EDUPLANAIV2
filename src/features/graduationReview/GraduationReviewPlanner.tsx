@@ -707,20 +707,28 @@ ${subjectFormatInstructions}`;
   };
 
   // Export to Word (.docx)
-  const handleExportWord = async (mode: "omml" | "mathtype" = "omml") => {
+  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders = false) => {
     if (!previewContainerRef.current) return;
     setIsExportingWord(true);
     try {
       await typesetMathJax(previewContainerRef.current);
-      const suffix = mode === "mathtype" ? "_MathType" : "";
+      const suffix = hideTableBorders ? "_KhongKeBang" : mode === "mathtype" ? "_MathType" : "";
       const fileName = `KHDH_OnThi_TN_THPT_${currentSubject.shortName}_${effectiveTopicName
         .replace(/[^a-zA-Z0-9\u00C0-\u024F\u1EA0-\u1EF9]/g, "_")
         .slice(0, 35)}${suffix}.docx`;
-      await exportHtmlToWord(previewContainerRef.current, fileName, mode);
+      await exportHtmlToWord(
+        previewContainerRef.current,
+        fileName,
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
+      );
       showToast(
-        mode === "mathtype"
-          ? "Đã xuất file Word (.docx) chuẩn MathType thành công!"
-          : "Đã xuất file Word (.docx) với công thức Equation (OMML) thành công!"
+        hideTableBorders
+          ? "Đã xuất file Word (.docx) không đường kẻ bảng thành công!"
+          : mode === "mathtype"
+            ? "Đã xuất file Word (.docx) chuẩn MathType thành công!"
+            : "Đã xuất file Word (.docx) với công thức Equation (OMML) thành công!"
       );
     } catch (e: any) {
       console.error("Lỗi xuất file Word:", e);
@@ -1339,6 +1347,21 @@ ${subjectFormatInstructions}`;
                       <FileText className="w-3.5 h-3.5" />
                     )}
                     <span>Xuất Word (MathType)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportWord("omml", true)}
+                    disabled={isExportingWord}
+                    title="Xuất kế hoạch bài dạy sang tệp Word (.docx) ẩn toàn bộ đường kẻ bảng"
+                    className="p-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white transition-all text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-amber-600/30 cursor-pointer"
+                  >
+                    {isExportingWord ? (
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5" />
+                    )}
+                    <span>Word (Không kẻ bảng)</span>
                   </button>
 
                   <button

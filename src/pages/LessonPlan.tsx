@@ -1224,6 +1224,15 @@ export function LessonPlan() {
             <span>Xuất Word (MathType)</span>
           </button>
           <button 
+            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-md transition-all flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer active:scale-95"
+            title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+            onClick={() => { if(exportRef.current) exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}_KhongKeBang.docx`, 'omml', false, { hideTableBorders: true }); }}
+            disabled={!suggestion}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Word (Không kẻ bảng)</span>
+          </button>
+          <button 
             className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
             title="Xuất PDF"
             onClick={() => handleExportPDF()}

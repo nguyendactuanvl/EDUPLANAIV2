@@ -44,11 +44,17 @@ export function HistoryPage() {
     printElement(exportRef.current, "Lich_su");
   };
 
-  const handleExportWord = async (item: HistoryItem, mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportWord = async (item: HistoryItem, mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
     if (!exportRef.current) return;
     const baseName = `Giao_an_${item.lessonName ? item.lessonName.substring(0, 30) : 'bai_hoc'}`;
-    const suffix = mode === 'mathtype' ? '_MathType' : '';
-    await exportHtmlToWord(exportRef.current, `${baseName}${suffix}.docx`, mode);
+    const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    await exportHtmlToWord(
+      exportRef.current,
+      `${baseName}${suffix}.docx`,
+      mode,
+      false,
+      hideTableBorders ? { hideTableBorders: true } : undefined
+    );
   };
 
   const filteredHistory = history.filter(item => 
@@ -173,6 +179,14 @@ export function HistoryPage() {
                 >
                   <Download className="w-4 h-4" />
                   <span>Xuất Word (MathType)</span>
+                </button>
+                <button 
+                  onClick={() => handleExportWord(viewingItem, 'omml', true)}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors shadow-sm text-xs font-bold cursor-pointer"
+                  title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Word (Không kẻ bảng)</span>
                 </button>
                 <button 
                   onClick={() => handleExportPDF()}

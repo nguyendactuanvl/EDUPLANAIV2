@@ -691,11 +691,17 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
   };
 
   // Export Word
-  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false) => {
     if (reportRef.current) {
       const baseTitle = activeModule === "grade10" ? "Loi_Giai_Thong_Ke_Lop_10" : "Loi_Giai_Thong_Ke_Ghep_Nhom_Lop_11_12";
-      const suffix = mode === 'mathtype' ? '_MathType' : '';
-      exportHtmlToWord(reportRef.current, `${baseTitle}${suffix}.docx`, mode);
+      const suffix = hideTableBorders ? '_KhongKeBang' : mode === 'mathtype' ? '_MathType' : '';
+      exportHtmlToWord(
+        reportRef.current,
+        `${baseTitle}${suffix}.docx`,
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
+      );
     }
   };
 
@@ -1631,6 +1637,15 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Xuất Word (MathType)</span>
+              </button>
+
+              <button
+                onClick={() => handleExportWord('omml', true)}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                title="Xuất file Word (.docx) ẩn toàn bộ đường kẻ bảng"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Word (Không kẻ bảng)</span>
               </button>
             </div>
           </div>

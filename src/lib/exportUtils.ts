@@ -326,11 +326,13 @@ interface RunStyle {
 export interface WordExportLayoutOptions {
   layout?: 'standard' | 'two-column';
   showPageNumbers?: boolean;
+  hideTableBorders?: boolean;
 }
 
 interface ExportOptions {
   mathFormat: 'omml' | 'mathtype' | 'latex' | 'image';
   isTwoColumn?: boolean;
+  hideTableBorders?: boolean;
   fullWidthHeaderCountRef?: { count: number };
 }
 
@@ -2228,9 +2230,10 @@ async function parseDomToDocxChildren(
       const lesson = el.getAttribute('data-lesson') || '';
       const meta = el.getAttribute('data-meta') || '';
 
-      const boxOuter = { style: BorderStyle.SINGLE, size: 12, color: '1E293B' };
-      const boxInner = { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' };
-      const boxDashed = { style: BorderStyle.DOTTED, size: 6, color: '64748B' };
+      const noBorderSide = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+      const boxOuter = options.hideTableBorders ? noBorderSide : { style: BorderStyle.SINGLE, size: 12, color: '1E293B' };
+      const boxInner = options.hideTableBorders ? noBorderSide : { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' };
+      const boxDashed = options.hideTableBorders ? noBorderSide : { style: BorderStyle.DOTTED, size: 6, color: '64748B' };
 
       const headerTable = new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
@@ -2403,7 +2406,9 @@ async function parseDomToDocxChildren(
           result.push(...leftChildren, ...rightChildren);
           return;
         }
-        const gridBorder = { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' };
+        const gridBorder = options.hideTableBorders
+          ? { style: BorderStyle.NONE, size: 0, color: 'auto' }
+          : { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' };
         result.push(
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
@@ -2421,11 +2426,13 @@ async function parseDomToDocxChildren(
                 children: [
                   new TableCell({
                     width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: options.hideTableBorders ? INVISIBLE_BORDER : undefined,
                     margins: { top: 120, bottom: 120, left: 140, right: 140 },
                     children: (leftChildren.length > 0 ? leftChildren : [new Paragraph({ children: [] })]) as (Paragraph | Table)[],
                   }),
                   new TableCell({
                     width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: options.hideTableBorders ? INVISIBLE_BORDER : undefined,
                     margins: { top: 120, bottom: 120, left: 140, right: 140 },
                     children: (rightChildren.length > 0 ? rightChildren : [new Paragraph({ children: [] })]) as (Paragraph | Table)[],
                   }),
@@ -2546,10 +2553,11 @@ async function parseDomToDocxChildren(
       }
 
       // General Tables (Header table, Matrix, Candidate box, etc.)
-      const isBorderless =
+      const isStructurallyBorderless =
         className.includes('borderless') ||
         style.includes('border: none') ||
         style.includes('border:none');
+      const isBorderless = isStructurallyBorderless || Boolean(options.hideTableBorders);
 
       const borderConfig = isBorderless
         ? INVISIBLE_BORDER
@@ -2608,7 +2616,7 @@ async function parseDomToDocxChildren(
 
       // Compute smart column widths for 2-column / 3-column CV 5512 knowledge & solution tables (skip for borderless exam headers)
       let twoColWeights: [number, number] | null = null;
-      if (maxCols === 2 && !isBorderless) {
+      if (maxCols === 2 && !isStructurallyBorderless) {
         let col0Max = 0;
         let col1Max = 0;
         for (let rr = 0; rr < numRows; rr++) {
@@ -2626,7 +2634,7 @@ async function parseDomToDocxChildren(
         if (r > 0 && r % 4 === 0) await yieldToMain();
         const rowCells: TableCell[] = [];
         const tr = trElements[r];
-        const isHeader = !isBorderless && (r < 3 || tr.closest('thead') !== null);
+        const isHeader = !isStructurallyBorderless && (r < 3 || tr.closest('thead') !== null);
 
         let c = 0;
         while (c < maxCols) {
@@ -2891,7 +2899,7 @@ async function parseDomToDocxChildren(
         );
         if (
           options.isTwoColumn &&
-          isBorderless &&
+          isStructurallyBorderless &&
           result.length === 1 &&
           options.fullWidthHeaderCountRef &&
           options.fullWidthHeaderCountRef.count === 0
@@ -3483,6 +3491,7 @@ export async function exportHtmlToWord(
   else resolvedMathFormat = 'omml';
 
   const isTwoColumnLayout = layoutOptions?.layout === 'two-column';
+  const hideTableBorders = Boolean(layoutOptions?.hideTableBorders);
   const showPageNumbers = layoutOptions?.showPageNumbers ?? isTwoColumnLayout;
   activeDefaultFontSize = isTwoColumnLayout ? 21 : 24;
   activeDefaultLineSpacing = isTwoColumnLayout ? 252 : 288;
@@ -3508,11 +3517,13 @@ export async function exportHtmlToWord(
   loadingOverlay.innerHTML = `
     <div style="width: 52px; height: 52px; border: 4px solid ${isMathTypeMode ? '#4f46e5' : '#10b981'}; border-bottom-color: transparent; border-radius: 50%; display: inline-block; box-sizing: border-box; animation: rotation 1s linear infinite;"></div>
     <style>@keyframes rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
-    <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)...</h2>
+    <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)${hideTableBorders ? ' (Không kẻ bảng)' : ''}...</h2>
     <p style="color: #475569; font-family: sans-serif; font-size: 14px; margin-top: 6px;">${
       isMathTypeMode
         ? 'Đang chuẩn hóa công thức LaTeX tương thích Word MathType và dàn trang...'
-        : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
+        : hideTableBorders
+          ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng...'
+          : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
     }</p>
   `;
   loadingOverlay.style.display = 'flex';
@@ -4153,6 +4164,7 @@ export async function exportHtmlToWord(
     const docxChildren = await parseDomToDocxChildren(clone, {
       mathFormat: resolvedMathFormat,
       isTwoColumn: isTwoColumnLayout,
+      hideTableBorders,
       fullWidthHeaderCountRef,
     });
 

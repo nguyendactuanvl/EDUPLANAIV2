@@ -349,12 +349,13 @@ export function ExamDiffViewer({
   };
 
   // Export current code to Word
-  const handleDownloadWord = (mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleDownloadWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false) => {
     const printContainerId = `print-exam-${activeExam.code}`;
     const printEl = document.getElementById(printContainerId);
-    const suffix = mode === 'mathtype' ? '_MathType' : '';
+    const suffix = hideTableBorders ? '_KhongKeBang' : mode === 'mathtype' ? '_MathType' : '';
+    const layoutOpts = hideTableBorders ? { hideTableBorders: true } : undefined;
     if (printEl) {
-      exportHtmlToWord(printEl, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode);
+      exportHtmlToWord(printEl, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode, false, layoutOpts);
     } else {
       // Fallback: create temporary DOM element
       const tempDiv = document.createElement('div');
@@ -389,7 +390,7 @@ export function ExamDiffViewer({
           .join('')}
       `;
       document.body.appendChild(tempDiv);
-      exportHtmlToWord(tempDiv, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode);
+      exportHtmlToWord(tempDiv, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode, false, layoutOpts);
       setTimeout(() => document.body.removeChild(tempDiv), 1000);
     }
   };
@@ -495,6 +496,13 @@ export function ExamDiffViewer({
             title="Xuất mã đề này ra file Word (.docx) công thức chuẩn Word MathType"
           >
             <Download className="w-3.5 h-3.5 text-indigo-200" /> Xuất Word (MathType)
+          </button>
+          <button
+            onClick={() => handleDownloadWord('omml', true)}
+            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            title="Xuất mã đề này ra file Word (.docx) ẩn toàn bộ đường kẻ bảng"
+          >
+            <Download className="w-3.5 h-3.5 text-amber-100" /> Word (Không kẻ bảng)
           </button>
 
           {/* Download Images */}

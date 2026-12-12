@@ -594,7 +594,7 @@ export function IsomorphicExamGenerator() {
   };
 
   // Export Active Tab to Word (.docx)
-  const handleExportActiveTabWord = async (mode: "omml" | "mathtype" = "omml") => {
+  const handleExportActiveTabWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
     if (!tabContentRef.current) return;
     setIsExportingWord(true);
     try {
@@ -604,10 +604,18 @@ export function IsomorphicExamGenerator() {
           : activeResultTab === "tab2_exam"
           ? `DeDangCau_Ma${examCode}`
           : `DapAn_HDC_Ma${examCode}`;
-      const fmtSuffix = mode === "mathtype" ? "_MathType" : "";
-      await exportHtmlToWord(tabContentRef.current, `${tabSuffix}${fmtSuffix}.docx`, mode);
+      const fmtSuffix = `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      await exportHtmlToWord(
+        tabContentRef.current,
+        `${tabSuffix}${fmtSuffix}.docx`,
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
+      );
       showToast(
-        mode === "mathtype"
+        hideTableBorders
+          ? `Đã xuất tệp Word (${tabSuffix}${fmtSuffix}.docx) không đường kẻ bảng!`
+          : mode === "mathtype"
           ? `Đã xuất tệp Word (${tabSuffix}_MathType.docx) chuẩn MathType!`
           : `Đã xuất tệp Word (${tabSuffix}.docx) chuẩn Equation OMML!`
       );
@@ -619,19 +627,25 @@ export function IsomorphicExamGenerator() {
   };
 
   // Export Full 3-in-1 Package (Ma trận + Đề thi + Đáp án & HDC) to Word (.docx)
-  const handleExportFullBundleWord = async (mode: "omml" | "mathtype" = "omml") => {
+  const handleExportFullBundleWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
     if (!fullBundleExportRef.current) return;
     setIsExportingWord(true);
     try {
       typesetMathJax(fullBundleExportRef.current);
       await new Promise((r) => setTimeout(r, 250));
-      const fmtSuffix = mode === "mathtype" ? "_MathType" : "";
+      const fmtSuffix = `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
       await exportHtmlToWord(
         fullBundleExportRef.current,
         `HoSo_DeDangCau_Ma${examCode}_Full_3in1${fmtSuffix}.docx`,
-        mode
+        mode,
+        false,
+        hideTableBorders ? { hideTableBorders: true } : undefined
       );
-      showToast("Đã xuất trọn bộ Hồ sơ Đề đẳng cấu (Ma trận + Đề thi + HDC) ra file Word (.docx)!");
+      showToast(
+        hideTableBorders
+          ? "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu ra file Word (không đường kẻ bảng)!"
+          : "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu (Ma trận + Đề thi + HDC) ra file Word (.docx)!"
+      );
     } catch (err: any) {
       showToast("Lỗi khi xuất trọn bộ Word: " + (err?.message || "Vui lòng thử lại."));
     } finally {
@@ -724,6 +738,20 @@ export function IsomorphicExamGenerator() {
                 <Download className="w-4 h-4" />
               )}
               <span>Xuất Word (MathType) 3-in-1</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportFullBundleWord("omml", true)}
+              disabled={isExportingWord}
+              className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-amber-600/30 cursor-pointer transition-all"
+              title="Tải file Word (.docx) trọn bộ 3-in-1 không có đường kẻ bảng"
+            >
+              {isExportingWord ? (
+                <RotateCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Word (Không kẻ bảng) 3-in-1</span>
             </button>
           </div>
         </div>
@@ -1294,6 +1322,17 @@ export function IsomorphicExamGenerator() {
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Xuất Word (MathType)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportActiveTabWord("omml", true)}
+                  disabled={isExportingWord}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                  title="Tải file Word (.docx) tab hiện tại công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Word (Không kẻ bảng)</span>
                 </button>
 
                 <button

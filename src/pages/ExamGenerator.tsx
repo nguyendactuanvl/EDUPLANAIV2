@@ -2009,6 +2009,12 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     exportHtmlToWord(printContent, `De_kiem_tra_Ma_${code}_Anh.docx`, 'image');
   };
 
+  const handleExportWordBorderless = (contentId: string, code: string) => {
+    const printContent = document.getElementById(contentId);
+    if (!printContent) return;
+    exportHtmlToWord(printContent, `De_kiem_tra_Ma_${code}_KhongKeBang.docx`, 'omml', false, { hideTableBorders: true });
+  };
+
   const handleDownloadExamImages = async (contentId: string, code: string): Promise<number> => {
     const printContent = document.getElementById(contentId);
     if (!printContent) return 0;
@@ -2035,7 +2041,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     }
   };
 
-  const handleExportAllWord = async (mode: 'omml' | 'mathtype' = 'omml') => {
+  const handleExportAllWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
     if (shuffledExams.length === 0) {
       alert('Chưa có mã đề nào được trộn.');
       return;
@@ -2043,8 +2049,14 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     for (const exam of shuffledExams) {
       const printContent = document.getElementById(`print-exam-${exam.code}`);
       if (printContent) {
-        const suffix = mode === 'mathtype' ? '_MathType' : '';
-        await exportHtmlToWord(printContent, `De_kiem_tra_Ma_${exam.code}${suffix}.docx`, mode);
+        const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+        await exportHtmlToWord(
+          printContent,
+          `De_kiem_tra_Ma_${exam.code}${suffix}.docx`,
+          mode,
+          false,
+          hideTableBorders ? { hideTableBorders: true } : undefined
+        );
         await new Promise(r => setTimeout(r, 600));
       }
     }
@@ -3311,6 +3323,13 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                 }} className="px-3 py-1.5 bg-indigo-600 text-white font-semibold rounded hover:bg-indigo-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer">
                                   <Download className="w-4 h-4" /> Xuất Word (MathType)
                                 </button>
+                                <button onClick={() => {
+                                    const wrap = document.getElementById('matrix-table-wrap');
+                                    if (!wrap) return;
+                                    exportHtmlToWord(wrap, 'Ma_Tran_De_Kiem_Tra_KhongKeBang.docx', 'omml', false, { hideTableBorders: true });
+                                }} className="px-3 py-1.5 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word ẩn toàn bộ đường kẻ bảng">
+                                  <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
+                                </button>
                                 <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-50 text-slate-600 font-medium rounded hover:bg-slate-200 flex items-center gap-2 text-sm border border-slate-300 no-print">
                                   <Printer className="w-4 h-4" /> In PDF
                                 </button>
@@ -3636,6 +3655,13 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                 exportHtmlToWord(wrap, 'Ban_Dac_Ta_De_Kiem_Tra_MathType.docx', 'mathtype');
                             }} className="px-3 py-1.5 bg-indigo-600 text-white font-semibold rounded hover:bg-indigo-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer">
                               <Download className="w-4 h-4" /> Xuất Word (MathType)
+                            </button>
+                            <button onClick={() => {
+                                const wrap = document.getElementById('spec-table-wrap');
+                                if (!wrap) return;
+                                exportHtmlToWord(wrap, 'Ban_Dac_Ta_De_Kiem_Tra_KhongKeBang.docx', 'omml', false, { hideTableBorders: true });
+                            }} className="px-3 py-1.5 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word ẩn toàn bộ đường kẻ bảng">
+                              <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
                             </button>
                             <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-50 text-slate-600 font-medium rounded hover:bg-slate-200 flex items-center gap-2 text-sm border border-slate-300 no-print">
                               <Printer className="w-4 h-4" /> In PDF
@@ -4697,6 +4723,14 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </button>
                       <button 
                         type="button"
+                        onClick={() => handleExportAllWord('omml', true)} 
+                        className="px-3 sm:px-4 py-2 bg-amber-600 text-white font-bold rounded-lg hover:bg-amber-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                        title="Tải file Word (.docx) không có đường kẻ bảng cho tất cả các mã đề đã trộn"
+                      >
+                        <FileText className="w-4 h-4" /> <span>Word (Không kẻ bảng) Tất Cả Mã Đề</span>
+                      </button>
+                      <button 
+                        type="button"
                         onClick={handleDownloadAllExamImages} 
                         className="px-3 sm:px-4 py-2 bg-purple-600 text-white font-bold rounded-lg hover:bg-purple-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                         title="Tải bộ ảnh PNG HD chứa BBT, Đồ thị, Bảng xét dấu cho tất cả các mã đề"
@@ -5090,6 +5124,9 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </button>
                             <button onClick={() => handleExportWordLatex(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Xuất đề kiểm tra sang tệp Word (.docx) công thức chuẩn Word MathType">
                               <Download className="w-4 h-4" /> Xuất Word (MathType)
+                            </button>
+                            <button onClick={() => handleExportWordBorderless(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng">
+                              <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
                             </button>
                             <button onClick={() => handleExportWordImage(`print-exam-${exam.code}`, exam.code)} className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded hover:bg-slate-50 flex items-center gap-2" title="Xuất Word với công thức dạng ảnh chất lượng cao (không lo lỗi hiển thị)">
                               <Download className="w-4 h-4" /> Xuất Word (Ảnh)

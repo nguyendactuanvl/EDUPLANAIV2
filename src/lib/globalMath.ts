@@ -322,27 +322,36 @@ export function fixUnbalancedLeftRight(mathStr: string): string {
   });
   s = s.replace(/\\left\s*\\\{\s*(\\begin\s*\{cases\}[\s\S]*?\\end\s*\{cases\})\s*(?:\\right\s*\.)?/g, '$1');
 
-  // 2. Tự động cân bằng số lượng \left và \right trong từng khối $...$
-  s = s.replace(/\$([^$]+)\$/g, (match, inner) => {
-    const lefts = (inner.match(/\\left\b/g) || []).length;
-    const rights = (inner.match(/\\right\b/g) || []).length;
+  // 1.8. Dọn dẹp các chuỗi \left \right. bị hỏng từ trước (thiếu delimiter sau \left)
+  s = s.replace(/\\left\s+\\right\s*\./g, '');
+
+  const LEFT_WITH_DELIM_RE = /\\left\s*(?:[\(\[\{\|\.\)\]\}\/]|\\[\{\}\|]|\\vert|\\Vert|\\langle|\\rangle|\\lfloor|\\rfloor|\\lceil|\\rceil)/g;
+  const RIGHT_WITH_DELIM_RE = /\\right\s*(?:[\(\[\{\|\.\)\]\}\/]|\\[\{\}\|]|\\vert|\\Vert|\\langle|\\rangle|\\lfloor|\\rfloor|\\lceil|\\rceil)/g;
+
+  const balanceInner = (rawInner: string): string => {
+    // Nếu có \left đứng trơ ở cuối hoặc không có delimiter hợp lệ theo sau -> xóa thay vì chèn \right. gây lỗi MathJax
+    let inner = rawInner.replace(/\\left(?=\s*(?:\\right\b|$))/g, '');
+    const lefts = (inner.match(LEFT_WITH_DELIM_RE) || []).length;
+    const rights = (inner.match(RIGHT_WITH_DELIM_RE) || []).length;
     if (lefts > rights) {
-      return `$${inner}${' \\right.'.repeat(lefts - rights)}$`;
+      return `${inner}${' \\right.'.repeat(lefts - rights)}`;
     } else if (rights > lefts) {
-      return `$${'\\left.'.repeat(rights - lefts)} ${inner}$`;
+      return `${'\\left.'.repeat(rights - lefts)} ${inner}`;
     }
-    return match;
+    return inner;
+  };
+
+  // 2. Tự động cân bằng số lượng \left và \right trong từng khối $$...$$ hoặc $...$ (không bao giờ cắt ngang cặp $$)
+  s = s.replace(/(\$\$[\s\S]*?\$\$|(?<!\$)\$(?!\$)[^\$\n]+?(?<!\$)\$(?!\$))/g, (match) => {
+    const delim = match.startsWith('$$') ? '$$' : '$';
+    const inner = match.slice(delim.length, -delim.length);
+    if (!inner.includes('\\left') && !inner.includes('\\right')) return match;
+    return `${delim}${balanceInner(inner)}${delim}`;
   });
 
   // 3. Nếu chuỗi không chứa $ nhưng có \left và \right không cân bằng
   if (!s.includes('$')) {
-    const lefts = (s.match(/\\left\b/g) || []).length;
-    const rights = (s.match(/\\right\b/g) || []).length;
-    if (lefts > rights) {
-      s += ' \\right.'.repeat(lefts - rights);
-    } else if (rights > lefts) {
-      s = '\\left.'.repeat(rights - lefts) + ' ' + s;
-    }
+    s = balanceInner(s);
   }
 
   return s;
@@ -1117,7 +1126,7 @@ export function cleanMathAndUnwrapHeadings(text: string): string {
   });
 
   // 1. Loại bỏ các khối math rỗng trên cùng dòng (KHÔNG xóa xuống dòng giữa hai công thức)
-  s = s.replace(/^[ \t]*\$\$[ \t\r\n]*\$\$[ \t]*$/gm, '');
+  s = s.replace(/^[ \t]*\$\$[ \t]*\$\$[ \t]*$/gm, '');
   s = s.replace(/You can't use 'macro parameter character #' in math mode/gi, '');
   s = s.replace(/Extra\s*close\s*brace\s*or\s*missing\s*open\s*brace/gi, '');
   s = s.replace(/Math\s*output\s*error/gi, '');
@@ -1263,10 +1272,10 @@ const GM_PAREN_TERM = `\\((?!\\s*[A-D]\\.\\s)[^()\\n\\$]*\\)(?:[\\^_](?:${GM_BRA
 const GM_ID_TERM = `[A-Za-z0-9_']+(?:,[0-9]+)?(?:[\\^_](?:${GM_BRACE3}|\\\\circ\\b|[A-Za-z0-9]+)){1,4}|[A-Za-z0-9_']+(?:,[0-9]+)?`;
 const GM_TEX_ATOM = `(?:${GM_NORM_TERM}|${GM_CROSS_TERM}|${GM_TEX_CMD_TERM}|${GM_PAREN_TERM}|${GM_ID_TERM})`;
 const GM_TEX_BIN_OP = `(?:\\s*(?:=|\\\\le|\\\\ge|\\\\neq|\\\\ne|\\\\approx|<=|>=|<|>|\\+|\\-|\\*|/|\\\\cdot|\\\\times|\\\\perp|\\\\parallel)\\s*)`;
-const GM_VN_STOP_WORDS = `(?:Với|Kết|Đáp|Tìm|Cho|Biết|Tính|Gọi|Vậy|Nên|Suy|Do|Khi|Từ|Theo|Trong|và|với|khi|thì|tại|trong|ta|được|là|nếu|theo|cùng|hay|hoặc|cho|tìm|tính|biết|bằng)\\b`;
+const GM_VN_STOP_WORDS = `(?:Với|Kết|Đáp|Tìm|Cho|Biết|Tính|Gọi|Vậy|Nên|Suy|Do|Khi|Từ|Theo|Trong|và|với|khi|thì|tại|trong|ta|được|là|nếu|theo|cùng|hay|hoặc|cho|tìm|tính|biết|bằng|parabol|elip|hypebol|vecto|vector|logarit|modul|module)\\b`;
 const GM_VN_ACCENTED_WORD = `[a-zA-ZÀ-ỹ]*[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ][a-zA-ZÀ-ỹ]*`;
 const GM_FULL_EQ_SIGNAL = /\\(?:frac|sqrt|cdot|times|vec|overrightarrow|widehat|le|ge|leq|geq|neq|ne|pi|infty|alpha|beta|varphi|phi|theta|cos|sin|tan|cot|arcsin|arccos|arctan|log|ln|lim|circ|pm|mp|perp|parallel)|[\^_]/;
-const GM_FULL_EQ_REGEX = new RegExp(`(?<![\\$\\\\\\wÀ-ỹ])(?!\\d+\\.\\s)(${GM_TEX_ATOM}(?:${GM_TEX_BIN_OP}${GM_TEX_ATOM}|\\s+(?!${GM_VN_STOP_WORDS}|${GM_VN_ACCENTED_WORD})${GM_TEX_ATOM}){0,16})(?=[;!?\\)]|\\.\\s|\\.$|,\\s|\\s+(?:${GM_VN_STOP_WORDS}|${GM_VN_ACCENTED_WORD})|\\n|$)`, 'g');
+const GM_FULL_EQ_REGEX = new RegExp(`(?<![\\$\\\\\\wÀ-ỹ])(?!\\d+\\.\\s)(${GM_TEX_ATOM}(?:${GM_TEX_BIN_OP}${GM_TEX_ATOM}|\\s+(?!${GM_VN_STOP_WORDS}|${GM_VN_ACCENTED_WORD})${GM_TEX_ATOM}){0,16})(?=[;!?\\)]|(?<!\\\\(?:left|right))\\.\\s|\\.$|,\\s|\\s+(?:${GM_VN_STOP_WORDS}|${GM_VN_ACCENTED_WORD})|\\n|$)`, 'g');
 
 const GM_FRAC_BRACE3_REGEX = new RegExp(`(?<!\\$)\\\\frac${GM_BRACE3}${GM_BRACE3}(?!\\$)`, 'g');
 const GM_SQRT_BRACE3_REGEX = new RegExp(`(?<!\\$)\\\\sqrt(?:\\[[^\\]]*\\])?${GM_BRACE3}(?!\\$)`, 'g');
@@ -1315,6 +1324,9 @@ export function fixAndMergeMathArrows(text: string): string {
     seg = seg.replace(/((?:^|[:.?!]|\s)(?:Ta có|Suy ra|Do đó|Khi đó|Vậy|Đúng\.|Sai\.|Đúng|Sai)[:\s]*)([a-zA-Z0-9_\{\}\(\)\[\]\+\-\*\/\^\=\s\.\,\;\\|]+?\\(?:Rightarrow|Leftrightarrow|Leftarrow|iff|implies)[a-zA-Z0-9_\{\}\(\)\[\]\+\-\*\/\^\=\s\.\,\;\\|]+?)(?=(?:\.\s+[A-ZÀ-Ỹ]|\.\s*$|\.\s*\n|\s*\((?:là|với|điều)|Đáp\s*số|\n|$))/gi, (_m, lead, math) => {
       let clean = math.trim().replace(/\$+$/, '').replace(/^\$+/, '');
       if (!clean || clean.includes('$')) return _m;
+      const beginCnt = (clean.match(/\\begin\s*\{/g) || []).length;
+      const endCnt = (clean.match(/\\end\s*\{/g) || []).length;
+      if (beginCnt !== endCnt) return _m;
       return `${lead}$${clean}$`;
     });
     // 4. Nếu mũi tên đứng cạnh biểu thức toán chưa bọc $
@@ -1324,6 +1336,9 @@ export function fixAndMergeMathArrows(text: string): string {
       const hasTrailingDot = cleanExpr.endsWith('.');
       cleanExpr = cleanExpr.replace(/\.+$/, '');
       if (!cleanExpr || cleanExpr.includes('$')) return _m;
+      const beginCnt = (cleanExpr.match(/\\begin\s*\{/g) || []).length;
+      const endCnt = (cleanExpr.match(/\\end\s*\{/g) || []).length;
+      if (beginCnt !== endCnt) return _m;
       if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(cleanExpr.replace(/\\text\{[^{}]*\}/g, ''))) {
         return _m;
       }
@@ -1483,7 +1498,74 @@ export function sanitizeLatexMathAndDelimiters(raw: string): string {
       };
 
       // Bảo vệ toàn bộ thẻ HTML (<br/>, <strong>, <b>, <em>, <u>...) để TUYỆT ĐỐI không bị nhận nhầm là toán tử < và >
-      p = p.replace(/<(?:br\s*\/?|\/?(?:strong|b|i|em|u|sub|sup|span|div|p)\b[^>\n]*)>/gi, (m) => saveMath(m));
+      p = p.replace(/<(?:br\s*\/?|\/?(?:strong|b|i|em|u|sub|sup|span|div|p|details|summary)\b[^>\n]*)>/gi, (m) => saveMath(m));
+
+      // 0a. Bọc trọn vẹn các dòng chỉ chứa 1 phương trình/biểu thức toán học trần đầy đủ (không lẫn câu văn tiếng Việt ngoài \text{...})
+      // Giúp bảo toàn nguyên khối \left...\right, \Bigg|_{a}^{b}, \begin{bmatrix}...\end{bmatrix}, chuỗi nhiều tích phân trên 1 dòng
+      p = p
+        .split('\n')
+        .map((rawLine) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed || trimmed.includes('$') || trimmed.includes('\x02MATH')) return rawLine;
+          if (/^(?:#|\||```|[-*•●]\s|\d+[\.\)]\s|\*{1,3}|[A-Da-d][\.\):]\s|Câu\s+\d+|Bài\s+\d+|PHẦN\s|Chọn\s|Đáp\s|Lưu\s*ý)/i.test(trimmed)) {
+            return rawLine;
+          }
+          const withoutTextCmd = trimmed.replace(/\\(?:text|mathrm|textbf|mathbf)\s*\{[^{}]*\}/g, '');
+          if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(withoutTextCmd)) {
+            return rawLine;
+          }
+          // Không bọc nếu chứa từ tiếng Anh/Việt không dấu thông thường (từ 4+ chữ cái không phải lệnh TeX hoặc hàm toán)
+          const nonTexWords = withoutTextCmd
+            .replace(/\\[a-zA-Z]+/g, ' ')
+            .match(/\b[a-zA-Z]{4,}\b/g) || [];
+          const allowedMathWords = new Set(['sin', 'cos', 'tan', 'cot', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'log', 'exp', 'lim', 'max', 'min', 'mod', 'det', 'bmatrix', 'pmatrix', 'vmatrix', 'matrix', 'cases', 'aligned', 'align', 'array', 'split', 'gather', 'left', 'right', 'Bigg', 'bigg', 'Big', 'big', 'frac', 'sqrt', 'cdot', 'times', 'quad', 'qquad', 'infty', 'approx', 'Leftrightarrow', 'Rightarrow', 'Leftarrow', 'limits', 'mathrm', 'text', 'mathbf', 'mathbb']);
+          if (nonTexWords.some((w) => !allowedMathWords.has(w))) {
+            return rawLine;
+          }
+          const hasStrongMath =
+            /\\(?:int|left|right|begin|frac|sqrt|Leftrightarrow|Rightarrow|Leftarrow|Bigg|Big|pm|approx|pi|sum|prod|lim|sin|cos|tan|cot|log|ln)\b/.test(trimmed) ||
+            (trimmed.includes('=') && /[\^_]/.test(trimmed));
+          if (!hasStrongMath) return rawLine;
+          const trailingDot = /\.\s*$/.test(trimmed) && !/\\(?:left|right)\s*\.\s*$/.test(trimmed) ? '.' : '';
+          const body = trailingDot ? trimmed.slice(0, -1).trim() : trimmed;
+          const leadSpaces = rawLine.match(/^[ \t]*/)?.[0] || '';
+          return `${leadSpaces}${saveMath(`$${body}$`)}${trailingDot}`;
+        })
+        .join('\n');
+
+      // 0b. Bọc các biểu thức chứa đơn vị \text{ cm}, \text{ m}^2, \text{ cm}^3 đứng trần ngoài $...$
+      if (/\\text\s*\{/.test(p)) {
+        p = p.replace(
+          /(?<![\$\\\wÀ-ỹ])((?:\([^()\n\$]+\)|[0-9]+(?:[.,][0-9]+)?|[a-zA-Z](?:_[a-zA-Z0-9]+)?)\s*(?:\\,)?\\text\s*\{\s*(?:mm|cm|dm|km|m|kg|g|ml|l|s|h|phút|giờ|giây|đồng|m\^2|m\^3|cm\^2|cm\^3)\s*\}(?:\^\d+)?)/gi,
+          (match) => {
+            if (match.includes('$') || match.includes('\x02MATH')) return match;
+            return saveMath(`$${match.trim()}$`);
+          }
+        );
+      }
+
+      // 0c. Bọc nguyên khối \left...\right (kèm cận \Bigg|_{a}^{b} hoặc |_{a}^{b} nếu có) trước khi các rule con cắt vụn
+      if (p.includes('\\left')) {
+        p = p.replace(
+          /(?<![\$\\\w])((?:(?:[A-Za-z](?:_[a-zA-Z0-9]+|\([a-zA-Z]\))?\s*=\s*)?(?:[+-]?\s*(?:\d+|\\pi|\d*\\pi)\s*(?:\\cdot\s*)?)?)?\\left\s*(?:[\(\[\{\|\.]|\\[\{\}\|]|\\vert)[^\n\$]*?\\right\s*(?:[\)\]\}\|\.]|\\[\{\}\|]|\\vert)(?:\s*(?:\\(?:Bigg|bigg|Big|big)\s*)?\|(?:_\{[^{}]*\}|\^\{[^{}]*\}|_[a-zA-Z0-9\-+]+|\^[a-zA-Z0-9\-+]+){0,2})?(?:\s*=\s*(?:\\frac\{[^{}]+\}\{[^{}]+\}|[+-]?\d+(?:[.,]\d+)?(?:\\pi)?))?)/g,
+          (match) => {
+            if (match.includes('$') || match.includes('\x02MATH')) return match;
+            if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(match.replace(/\\text\{[^{}]*\}/g, ''))) {
+              return match;
+            }
+            return saveMath(`$${match.trim()}$`);
+          }
+        );
+      }
+
+      // 0d. Bọc bất đẳng thức kép đứng trần (vd: 0 < x < 4, -1 \le x \le 3) trước rule so sánh đơn lẻ
+      p = p.replace(
+        /(?<![\$\\\wÀ-ỹ])(-?\d+(?:[.,]\d+)?|[a-zA-Z])\s*(?:<=|>=|<|>|\\le|\\ge)\s*([a-zA-Z][a-zA-Z0-9_']*)\s*(?:<=|>=|<|>|\\le|\\ge)\s*(-?\d+(?:[.,]\d+)?|[a-zA-Z])(?=[,.;:!?\s\)]|$)/g,
+        (match) => {
+          if (match.includes('$') || match.includes('\x02MATH')) return match;
+          return saveMath(`$${match.trim()}$`);
+        }
+      );
 
       // d. Bọc chuỗi biến đổi suy ra / tương đương (sử dụng regex precompiled có giới hạn lặp tránh ReDoS)
       if (/\\(?:Rightarrow|Leftarrow|Leftrightarrow|iff|implies)/.test(p)) {
@@ -1537,15 +1619,25 @@ export function sanitizeLatexMathAndDelimiters(raw: string): string {
       // b5. Bọc trọn vẹn phương trình / biểu thức toán dài chưa có $ chứa \frac, \sqrt, \cdot, \times, |\vec{...}|, lượng giác, góc độ, ^, _
       if (GM_FULL_EQ_SIGNAL.test(p)) {
         p = p.replace(GM_FULL_EQ_REGEX, (match) => {
-          const clean = match.trim().replace(/\.+$/, '');
+          // Không bao giờ tách hoặc để kết thúc lơ lửng ngay tại \left hoặc \right (vd: \left. bị cắt ở dấu chấm)
+          let working = match;
+          let leadPrefix = '';
+          // Tách từ tiếng Việt không dấu mượn đứng đầu (vd: "parabol y = x^2") ra ngoài $...$
+          const loanLead = working.match(/^([a-z]{3,}\s+)(?=[a-zA-Z]\s*(?:=|\()|\\)/);
+          if (loanLead && !/^(?:sin|cos|tan|cot|log|lim|exp|max|min|mod|det)\s+$/i.test(loanLead[1])) {
+            leadPrefix = loanLead[1];
+            working = working.slice(loanLead[1].length);
+          }
+          const clean = working.trim().replace(/\.+$/, '');
           if (!clean || clean.includes('$') || clean.includes('\x02MATH')) return match;
+          if (/\\(?:left|right)\s*$/.test(clean)) return match;
           if (/\b[A-D]\.\s/.test(clean)) return match;
           if (!GM_FULL_EQ_SIGNAL.test(clean)) return match;
           if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(clean.replace(/\\text\{[^{}]*\}/g, ''))) {
             return match;
           }
-          const trailingDot = match.endsWith('.') ? '.' : '';
-          return saveMath(`$${clean}$`) + trailingDot;
+          const trailingDot = working.endsWith('.') ? '.' : '';
+          return `${leadPrefix}${saveMath(`$${clean}$`)}${trailingDot}`;
         });
       }
 
@@ -2014,6 +2106,9 @@ export function rescueTrappedVietnameseFromMath(text: string): string {
 
   // 0.5. Tách thẻ <br/>, cụm "(hoặc ...)", "(với ...)", "(thỏa mãn)", "(loại)", "trên khoảng", "Lưu ý:" nếu bị nhốt trong $...$
   s = s.replace(/(?<!\$)\$(?!\$)([^\$\n]+?)(?<!\$)\$(?!\$)/g, (fullMatch, inner) => {
+    // TUYỆT ĐỐI KHÔNG cắt ngang môi trường LaTeX (\begin{bmatrix}, \begin{cases}, \begin{aligned}...)
+    if (/\\(?:begin|end)\s*\{/.test(inner)) return fullMatch;
+
     let cur = inner;
     // Giải phóng \text{...} chứa tiếng Việt có dấu ở cấp ngoài (trừ chỉ số dưới _{ \text{CĐ} })
     cur = cur.replace(/(?<!_\s*\{?\s*)\\text\{\s*([^}]*?[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ][^}]*?)\s*\}/gi, ' $1 ');
@@ -2038,6 +2133,17 @@ export function rescueTrappedVietnameseFromMath(text: string): string {
         .replace(/\$\s*\$/g, '')
         .replace(/\s{2,}/g, ' ')
         .trim();
+      // Kiểm tra an toàn: không chấp nhận bản tách nếu làm lẻ dấu $ hoặc làm vỡ cặp \left...\right / {...}
+      const dollarCount = (rebuilt.match(/(?<!\\)\$/g) || []).length;
+      if (dollarCount % 2 !== 0) return fullMatch;
+      const mathChunks = rebuilt.match(/\$[^$]+\$/g) || [];
+      for (const ch of mathChunks) {
+        const l = (ch.match(/\\left\b/g) || []).length;
+        const r = (ch.match(/\\right\b/g) || []).length;
+        const ob = (ch.match(/(?<!\\)\{/g) || []).length;
+        const cb = (ch.match(/(?<!\\)\}/g) || []).length;
+        if (l !== r || ob !== cb) return fullMatch;
+      }
       return rebuilt;
     }
     return fullMatch;
@@ -2045,6 +2151,7 @@ export function rescueTrappedVietnameseFromMath(text: string): string {
 
   // 1. Tách câu dẫn tiếng Việt dính liền công thức trong $: ví dụ "$... ta được:$" hoặc "$Cho cấp số cộng (u_n)...$"
   s = s.replace(/(?<!\$)\$(?!\$)([^\$\n]+?)(?<!\$)\$(?!\$)/g, (fullMatch, inner) => {
+    if (/\\(?:begin|end)\s*\{/.test(inner)) return fullMatch;
     const strippedOfTextCmd = inner.replace(/\\(?:text|mathrm|mathbf)\{[^{}]*\}/g, '');
     const vietnameseWords = strippedOfTextCmd.match(/[a-zA-ZÀ-ỹ]*[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ][a-zA-ZÀ-ỹ]*/gi) || [];
 
@@ -2084,6 +2191,15 @@ export function rescueTrappedVietnameseFromMath(text: string): string {
   });
 
   // 2. Xử lý dòng chứa $...$$ inline sai cú pháp hoặc số lẻ dấu single $ (unclosed math dollar)
+  // QUAN TRỌNG: Bảo vệ toàn bộ các khối display math hợp lệ nhiều dòng ($$\n...\n$$) TRƯỚC KHI tách theo dòng \n
+  // để TUYỆT ĐỐI KHÔNG BAO GIỜ xóa nhầm dấu $$ mở/đóng của công thức nhiều dòng!
+  const multiLineDisplayBlocks: string[] = [];
+  s = s.replace(/\$\$[\s\S]*?\$\$/g, (m) => {
+    const idx = multiLineDisplayBlocks.length;
+    multiLineDisplayBlocks.push(m);
+    return `\uE000MLDD_${idx}\uE001`;
+  });
+
   const lines = s.split('\n');
   for (let idx = 0; idx < lines.length; idx++) {
     let line = lines[idx];
@@ -2131,6 +2247,7 @@ export function rescueTrappedVietnameseFromMath(text: string): string {
     lines[idx] = masked.replace(/\uE000DM(\d+)\uE001/g, (_m, k) => dMasks[Number(k)] || '');
   }
   s = lines.join('\n');
+  s = s.replace(/\uE000MLDD_(\d+)\uE001/g, (_m, k) => multiLineDisplayBlocks[Number(k)] || '');
 
   return s;
 }
@@ -2262,6 +2379,7 @@ export function normalizeArithmeticProgressionFormulas(text: string): string {
   // 4. Tách các từ nối tiếng Việt ("với", "khi", "nếu", "và", "hoặc") bị nhốt bên trong dấu $
   // NHƯNG bảo toàn nguyên vẹn nếu nằm trong \text{với } hoặc nằm trong ngoặc đơn (\text{với } n \ge 1)
   t = t.replace(/(?<!\$)\$([^\$\s][^\$\n]*?)\s+(với|khi|nếu|và|hoặc|hay)\s+([^\$\n]*?[^\$\s])\$(?!\$)/gi, (fullMatch, p1, conj, p2) => {
+    if (/\\(?:begin|end)\s*\{/.test(fullMatch)) return fullMatch;
     if (/\\text\s*\{\s*$/.test(p1) || /^\s*\}/.test(p2)) return fullMatch;
     const openParens1 = (p1.match(/\(/g) || []).length;
     const closeParens1 = (p1.match(/\)/g) || []).length;
@@ -2269,6 +2387,9 @@ export function normalizeArithmeticProgressionFormulas(text: string): string {
     const openBraces1 = (p1.match(/\{/g) || []).length;
     const closeBraces1 = (p1.match(/\}/g) || []).length;
     if (openBraces1 !== closeBraces1) return fullMatch;
+    const lefts1 = (p1.match(/\\left\b/g) || []).length;
+    const rights1 = (p1.match(/\\right\b/g) || []).length;
+    if (lefts1 !== rights1) return fullMatch;
     return `$${p1.trim()}$ ${conj} $${p2.trim()}$`;
   });
 

@@ -54,8 +54,9 @@ export function EducationalPlan() {
     printElement(exportRef.current, "Tai_lieu");
   };
 
-  const handleExportWord = () => {
-    const header = "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Export HTML To Doc</title><style>table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid black; padding: 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }</style></head><body>";
+  const handleExportWord = (hideTableBorders = false) => {
+    const borderCss = hideTableBorders ? 'border: none;' : 'border: 1px solid black;';
+    const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Export HTML To Doc</title><style>table { border-collapse: collapse; width: 100%; border: none; } th, td { ${borderCss} padding: 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }</style></head><body>`;
     const footer = "</body></html>";
     
     let tableHTML = "<table><thead><tr><th>STT</th><th>Bài học</th><th>Số tiết/bài</th><th>Yêu cầu cần đạt</th><th>Năng lực số (Bổ sung)</th><th>Năng lực AI (Bổ sung)</th><th>Giáo dục STEM/STEAM (Bổ sung)</th><th>Ghi chú</th></tr></thead><tbody>";
@@ -83,10 +84,9 @@ export function EducationalPlan() {
     const html = header + "<h2 style='text-align: center;'>KẾ HOẠCH GIÁO DỤC CỦA TỔ CHUYÊN MÔN</h2><p style='text-align: center;'>Năm học 2026-2027</p>" + tableHTML + footer;
     
     const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-    const url = 'data:application/vnd.ms-word;charset=utf-8,' + encodeURIComponent(html);
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = 'KeHoachGiaoDuc_2026_2027.doc';
+    link.download = hideTableBorders ? 'KeHoachGiaoDuc_2026_2027_KhongKeBang.doc' : 'KeHoachGiaoDuc_2026_2027.doc';
     link.click();
   };
 
@@ -208,12 +208,20 @@ export function EducationalPlan() {
           
           <div className="flex items-center gap-3">
             <button 
-              onClick={handleExportWord}
+              onClick={() => handleExportWord(false)}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-emerald-600/20 cursor-pointer active:scale-95"
               title="Xuất kế hoạch giáo dục tổ chuyên môn sang file Word (.docx) chuẩn định dạng A4"
             >
               <FileText className="h-4 w-4" />
               <span>Xuất file A4 (.docx)</span>
+            </button>
+            <button 
+              onClick={() => handleExportWord(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-amber-600/20 cursor-pointer active:scale-95"
+              title="Xuất kế hoạch giáo dục tổ chuyên môn sang file Word ẩn toàn bộ đường kẻ bảng"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Word (Không kẻ bảng)</span>
             </button>
             <button 
               onClick={() => handleExportPDF()}

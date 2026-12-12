@@ -1359,10 +1359,17 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     }
   };
 
-  const handleExportWord = async () => {
+  const handleExportWord = async (hideTableBorders: boolean = false) => {
     if (!exportContainerRef.current) return;
     const safeFileName = examTitle.replace(/[^a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF_-]+/g, '_').slice(0, 60);
-    await exportHtmlToWord(exportContainerRef.current, `${safeFileName || 'Giai_Ca_De'}.docx`, 'omml');
+    const suffix = hideTableBorders ? '_KhongKeBang' : '';
+    await exportHtmlToWord(
+      exportContainerRef.current,
+      `${safeFileName || 'Giai_Ca_De'}${suffix}.docx`,
+      'omml',
+      false,
+      hideTableBorders ? { hideTableBorders: true } : undefined
+    );
   };
 
   const handleSaveHistory = () => {
@@ -1782,10 +1789,18 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleExportWord}
+                onClick={() => handleExportWord(false)}
                 className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> Xuất Word
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportWord(true)}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
+              >
+                <Download className="w-3.5 h-3.5" /> Word (Không kẻ bảng)
               </button>
               <button
                 type="button"
