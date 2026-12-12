@@ -2561,10 +2561,14 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
     const startIdx = match.index;
     out += text.slice(cursor, startIdx);
 
-    const jsonStart = match.index + match[0].length;
+    let jsonStart = match.index + match[0].length;
+    // Recover already-saved figures whose JSON was accidentally wrapped in $...$ or $$...$$
+    while (jsonStart < text.length && (text[jsonStart] === '$' || /\s/.test(text[jsonStart]))) {
+      jsonStart++;
+    }
     if (text[jsonStart] !== '{') {
-      out += text.slice(startIdx, jsonStart);
-      cursor = jsonStart;
+      out += text.slice(startIdx, match.index + match[0].length);
+      cursor = match.index + match[0].length;
       continue;
     }
 
@@ -2612,10 +2616,14 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
       break;
     }
 
-    const rawJson = text.slice(jsonStart, jsonEnd + 1);
+    let rawJson = text.slice(jsonStart, jsonEnd + 1);
+    // Clean any stray math $ delimiters that leaked inside saved JSON payloads
+    if (rawJson.includes('$')) {
+      rawJson = rawJson.replace(/(?<!\\)\$/g, '');
+    }
     let afterEnd = jsonEnd + 1;
-    // Consume closing `]` and optional trailing backtick
-    while (afterEnd < text.length && /\s/.test(text[afterEnd])) afterEnd++;
+    // Consume optional stray closing $, whitespace, closing `]` and optional trailing backtick
+    while (afterEnd < text.length && (text[afterEnd] === '$' || /\s/.test(text[afterEnd]))) afterEnd++;
     if (text[afterEnd] === ']') afterEnd++;
     if (text[afterEnd] === '`') afterEnd++;
 

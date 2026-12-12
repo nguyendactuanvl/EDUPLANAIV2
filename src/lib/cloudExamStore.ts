@@ -1,10 +1,97 @@
 import LZString from 'lz-string';
+import localforage from 'localforage';
 
 export const SYSTEM_EXAM_WEBHOOK = "https://script.google.com/macros/s/AKfycbwYHVplKQAUoUVBo6QbjSBnO_TB71eUXeeP2MmQ42nQIVJiUjvmLrrJwvCC-lsCXc7k/exec";
 
 const EXAM_STORAGE_PREFIX = "__EXAM__";
 const EXAM_CHUNK_MARKER = "__EXAM_CHUNK__";
 const SHEET_CELL_CHUNK_SIZE = 38000; // Safe margin below Google Sheets 50,000-char cell limit
+
+const examIdbStore = typeof window !== 'undefined'
+  ? localforage.createInstance({ name: 'eduplan_exam_cache', storeName: 'exams' })
+  : null;
+
+/**
+ * Quota-safe localStorage.setItem:
+ * Automatically evicts rebuildable caches (eduplan_cache_*, tikz_svg_*, upload_chunk_*,
+ * oldest examPdf_* and oldest examCache_*) when browser storage quota is exceeded,
+ * preventing uncaught QuotaExceededError crashes.
+ */
+export function safeLocalStorageSetItem(key: string, value: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    // Tier 1: Clear rebuildable AI/SVG/chunk caches
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === key) continue;
+        if (
+          k.startsWith('eduplan_cache_') ||
+          k.startsWith('tikz_svg_') ||
+          k.startsWith('upload_chunk_') ||
+          k.startsWith('ai_integral_cache') ||
+          k.startsWith('integral_ai_cache')
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => {
+        try { localStorage.removeItem(k); } catch {}
+      });
+      localStorage.setItem(key, value);
+      return true;
+    } catch {}
+
+    // Tier 2: Remove old split PDF binaries (large base64 blobs)
+    try {
+      const pdfKeys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k !== key && k.startsWith('examPdf_')) {
+          pdfKeys.push(k);
+        }
+      }
+      for (const k of pdfKeys) {
+        try { localStorage.removeItem(k); } catch {}
+        try {
+          localStorage.setItem(key, value);
+          return true;
+        } catch {}
+      }
+    } catch {}
+
+    // Tier 3: Evict oldest examCache_* entries one by one until space is freed
+    try {
+      const cacheEntries: Array<{ k: string; ts: number; size: number }> = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === key || !k.startsWith('examCache_')) continue;
+        const raw = localStorage.getItem(k) || '';
+        let ts = 0;
+        try {
+          const m = raw.match(/"(?:updatedAt|createdAt)"\s*:\s*"([^"]+)"/);
+          if (m?.[1]) ts = new Date(m[1]).getTime() || 0;
+        } catch {}
+        cacheEntries.push({ k, ts, size: raw.length });
+      }
+      // Oldest first; if no timestamp, largest first
+      cacheEntries.sort((a, b) => (a.ts - b.ts) || (b.size - a.size));
+      for (const entry of cacheEntries) {
+        try { localStorage.removeItem(entry.k); } catch {}
+        try {
+          localStorage.setItem(key, value);
+          return true;
+        } catch {}
+      }
+    } catch {}
+
+    return false;
+  }
+}
 
 export interface ExamWebhookPayload {
   examId?: string;
@@ -794,10 +881,20 @@ export async function saveExamToCloud(
         mergedPayload.scriptUrl = existing.scriptUrl;
       }
 
-      try {
-        localStorage.setItem(`examCache_${cleanId}`, JSON.stringify(mergedPayload));
+      // Always persist full payload to IndexedDB (hundreds of MB quota) as primary durable local backup
+      if (examIdbStore) {
+        try {
+          await examIdbStore.setItem(`examCache_${cleanId}`, mergedPayload);
+          localSaved = true;
+        } catch (idbErr) {
+          console.warn('IndexedDB examCache save failed:', idbErr);
+        }
+      }
+
+      const serializedFull = JSON.stringify(mergedPayload);
+      if (safeLocalStorageSetItem(`examCache_${cleanId}`, serializedFull)) {
         localSaved = true;
-      } catch (quotaErr) {
+      } else {
         // Split large PDF payloads into separate key or save lightweight metadata if quota is tight
         const codeVersionsPdfs: Record<string, string> = {};
         const strippedVersions = Array.isArray(mergedPayload.codeVersions)
@@ -817,21 +914,18 @@ export async function saveExamToCloud(
           ...(strippedVersions ? { codeVersions: strippedVersions } : {})
         };
 
-        localStorage.setItem(`examCache_${cleanId}`, JSON.stringify(lightMeta));
-        localSaved = true;
+        if (safeLocalStorageSetItem(`examCache_${cleanId}`, JSON.stringify(lightMeta))) {
+          localSaved = true;
+        }
 
         if (pdfBase64 || Object.keys(codeVersionsPdfs).length > 0) {
-          try {
-            localStorage.setItem(
-              `examPdf_${cleanId}`,
-              JSON.stringify({
-                ...(pdfBase64 ? { pdfBase64 } : {}),
-                ...(Object.keys(codeVersionsPdfs).length > 0 ? { codeVersionsPdfs } : {})
-              })
-            );
-          } catch (pdfQuotaErr) {
-            console.warn('LocalStorage quota exceeded while saving PDF binary cache:', pdfQuotaErr);
-          }
+          safeLocalStorageSetItem(
+            `examPdf_${cleanId}`,
+            JSON.stringify({
+              ...(pdfBase64 ? { pdfBase64 } : {}),
+              ...(Object.keys(codeVersionsPdfs).length > 0 ? { codeVersionsPdfs } : {})
+            })
+          );
         }
       }
     } catch (e) {
@@ -877,6 +971,16 @@ export async function fetchExamFromCloud(
         }
       }
     } catch (e) {}
+
+    // 1b. Fallback to IndexedDB examCache_<ID> (handles large exams that exceeded 5MB localStorage)
+    if (!found && examIdbStore) {
+      try {
+        const idbCached = await examIdbStore.getItem<any>(`examCache_${cleanId}`);
+        if (isValidExamPayload(idbCached)) {
+          found = idbCached;
+        }
+      } catch (e) {}
+    }
 
     // 2. Rehydrate split PDF payload if present
     if (found && !found.pdfBase64) {
@@ -1021,6 +1125,9 @@ export function deleteExamFromLocalStore(examId: string): void {
   try {
     localStorage.removeItem(`examCache_${cleanId}`);
     localStorage.removeItem(`examPdf_${cleanId}`);
+    if (examIdbStore) {
+      examIdbStore.removeItem(`examCache_${cleanId}`).catch(() => {});
+    }
   } catch (e) {}
 
   const historyKeys = [
@@ -1037,7 +1144,7 @@ export function deleteExamFromLocalStore(examId: string): void {
         const filtered = parsed.filter((r: any) =>
           String(r?.code || r?.id || r?.pin || r?.examId || '').trim().toUpperCase() !== cleanId
         );
-        localStorage.setItem(key, JSON.stringify(filtered));
+        safeLocalStorageSetItem(key, JSON.stringify(filtered));
       }
     } catch (e) {}
   }

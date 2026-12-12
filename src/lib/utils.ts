@@ -1,9 +1,9 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { unflattenMarkdownTables, embedBbtSvgsInText } from './bbtRenderer';
-import { normalizeMathText, preprocessMathText, triggerGlobalMathRender, normalizeArithmeticProgressionFormulas, normalizeGeometricProgressionFormulas, formatWorksheetQuestionsAndSections, formatWorksheetSolutionSections, autoWrapNakedMathExpression, sanitizeSvgOrHtmlForReact, fixIncompleteFractions, balanceCasesEnvironments, cleanMathAndUnwrapHeadings } from './globalMath';
+import { normalizeMathText, preprocessMathText, triggerGlobalMathRender, normalizeArithmeticProgressionFormulas, normalizeGeometricProgressionFormulas, formatWorksheetQuestionsAndSections, formatWorksheetSolutionSections, autoWrapNakedMathExpression, sanitizeSvgOrHtmlForReact, fixIncompleteFractions, balanceCasesEnvironments, cleanMathAndUnwrapHeadings, protectHtmlMediaTags, restoreHtmlMediaTags } from './globalMath';
 
-export { unflattenMarkdownTables, embedBbtSvgsInText, normalizeMathText, preprocessMathText, triggerGlobalMathRender, normalizeArithmeticProgressionFormulas, normalizeGeometricProgressionFormulas, formatWorksheetQuestionsAndSections, formatWorksheetSolutionSections, autoWrapNakedMathExpression, sanitizeSvgOrHtmlForReact, fixIncompleteFractions, balanceCasesEnvironments, cleanMathAndUnwrapHeadings };
+export { unflattenMarkdownTables, embedBbtSvgsInText, normalizeMathText, preprocessMathText, triggerGlobalMathRender, normalizeArithmeticProgressionFormulas, normalizeGeometricProgressionFormulas, formatWorksheetQuestionsAndSections, formatWorksheetSolutionSections, autoWrapNakedMathExpression, sanitizeSvgOrHtmlForReact, fixIncompleteFractions, balanceCasesEnvironments, cleanMathAndUnwrapHeadings, protectHtmlMediaTags, restoreHtmlMediaTags };
 
 
 export function cn(...inputs: ClassValue[]) {
@@ -2380,8 +2380,9 @@ export function autoScanAndFixMath(text: string): string {
  */
 export const sanitizeExamQuestion = (rawContent: string): string => {
   if (!rawContent) return '';
+  const { masked: mediaSafeRaw, tokens: mediaSafeTokens } = protectHtmlMediaTags(String(rawContent));
   // Chuẩn hóa y_{CĐ}, y_{CT} thành dạng LaTeX đẹp \text{CĐ}, \text{CT} trên toàn bộ văn bản trước khi bọc
-  rawContent = String(rawContent)
+  rawContent = mediaSafeRaw
     .replace(/y_\{?(?:CĐ|cđ)\}?/g, 'y_{\\text{CĐ}}')
     .replace(/y_\{?(?:CT|ct)\}?/g, 'y_{\\text{CT}}');
   let content = rescueCodeAndNestedText(sanitizeLatexString(rawContent.trim()));
@@ -2588,7 +2589,7 @@ export const sanitizeExamQuestion = (rawContent: string): string => {
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  return content;
+  return restoreHtmlMediaTags(content, mediaSafeTokens);
 };
 
 export const rescueAccidentalFullMathBlock = sanitizeExamQuestion;
@@ -2598,14 +2599,15 @@ export const rescueAccidentalFullMathBlock = sanitizeExamQuestion;
  */
 export const sanitizeAndPolishMath = (content: string): string => {
   if (!content) return '';
-  let text = sanitizeExamQuestion(content);
+  const { masked: mediaSafe, tokens: mediaTokens } = protectHtmlMediaTags(String(content));
+  let text = sanitizeExamQuestion(mediaSafe);
   text = cleanVietnameseUnicode(text);
   text = normalizeLogicAndSetSymbols(text);
   text = polishMathText(text);
   text = sanitizeMathBeforeRender(text);
   text = normalizeLogicAndSetSymbols(text);
   text = sanitizeExamQuestion(text);
-  return text;
+  return restoreHtmlMediaTags(text, mediaTokens);
 };
 
 /**

@@ -168,10 +168,74 @@ const decodePuaIndex = (encoded: string): number =>
 
 export function protectHtmlMediaTags(text: string): { masked: string; tokens: string[] } {
   const tokens: string[] = [];
-  if (!text || (!text.includes('<img') && !text.includes('<svg-wrapper') && !text.includes('<tikz-diagram') && !text.includes('<IMG'))) {
+  if (!text) return { masked: text, tokens };
+  const hasRealWorldFig = /REALWORLD_FIG\s*:/i.test(text);
+  const hasMediaTag = text.includes('<img') || text.includes('<svg-wrapper') || text.includes('<tikz-diagram') || text.includes('<IMG');
+  if (!hasRealWorldFig && !hasMediaTag) {
     return { masked: text, tokens };
   }
-  const masked = text.replace(HTML_MEDIA_TAG_RE, (match) => {
+
+  let working = text;
+
+  // Mask balanced [REALWORLD_FIG:{...}] tags (including optional backticks or stray $ wrappers)
+  if (hasRealWorldFig) {
+    const markerRe = /`?\[REALWORLD_FIG\s*:\s*/gi;
+    let out = '';
+    let cursor = 0;
+    while (cursor < working.length) {
+      markerRe.lastIndex = cursor;
+      const m = markerRe.exec(working);
+      if (!m) {
+        out += working.slice(cursor);
+        break;
+      }
+      out += working.slice(cursor, m.index);
+      let scan = m.index + m[0].length;
+      while (scan < working.length && (working[scan] === '$' || /\s/.test(working[scan]))) scan++;
+      if (working[scan] !== '{') {
+        out += working.slice(m.index, m.index + m[0].length);
+        cursor = m.index + m[0].length;
+        continue;
+      }
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      let endBrace = -1;
+      for (let i = scan; i < working.length; i++) {
+        const ch = working[i];
+        if (esc) { esc = false; continue; }
+        if (ch === '\\' && inStr) { esc = true; continue; }
+        if (ch === '"') { inStr = !inStr; continue; }
+        if (!inStr) {
+          if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) { endBrace = i; break; }
+          }
+        }
+      }
+      if (endBrace === -1) {
+        out += working.slice(m.index);
+        cursor = working.length;
+        break;
+      }
+      let after = endBrace + 1;
+      while (after < working.length && (working[after] === '$' || /\s/.test(working[after]))) after++;
+      if (working[after] === ']') after++;
+      if (working[after] === '`') after++;
+      const idx = tokens.length;
+      tokens.push(working.slice(m.index, after));
+      out += `\uE010${encodePuaIndex(idx)}\uE011`;
+      cursor = after;
+    }
+    working = out;
+  }
+
+  if (!hasMediaTag) {
+    return { masked: working, tokens };
+  }
+
+  const masked = working.replace(HTML_MEDIA_TAG_RE, (match) => {
     const idx = tokens.length;
     tokens.push(match);
     return `\uE010${encodePuaIndex(idx)}\uE011`;

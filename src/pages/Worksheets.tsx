@@ -28,7 +28,7 @@ import { HeaderConfigModal } from "../components/HeaderConfigModal";
 import { HeaderConfig, getHeaderConfig, saveHeaderConfig } from "../lib/headerConfig";
 import { QuestionVisualizerPanel } from "../components/math-tools/QuestionVisualizerPanel";
 import { WorksheetAiInspectorModal } from "../components/WorksheetAiInspectorModal";
-import { fetchExamFromCloud, saveExamToCloud, saveExamToWebhook, deleteExamFromLocalStore, fetchSubmissionsFromGoogleSheets } from "../lib/cloudExamStore";
+import { fetchExamFromCloud, saveExamToCloud, saveExamToWebhook, deleteExamFromLocalStore, fetchSubmissionsFromGoogleSheets, safeLocalStorageSetItem } from "../lib/cloudExamStore";
 import { analyzeFunctionToBbt, generateBbtSvg, convertBbtTableToSvg, autoEnrichTextWithVisuals } from "../lib/bbtRenderer";
 import { renderRealWorldMathFigureSvg, resolveRealWorldFiguresInText } from "../lib/realWorldMathVisuals";
 import { getTikzSvg, embedTikzSvgsInText } from "../components/TikzRenderer";
@@ -929,7 +929,7 @@ export function Worksheets() {
         return h;
       });
       setExamsHistory(updatedHistory);
-      localStorage.setItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
+      safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
 
       window.open(sheet.url, '_blank');
     } catch (err: any) {
@@ -995,7 +995,7 @@ export function Worksheets() {
         return h;
       });
       setExamsHistory(updatedHistory);
-      localStorage.setItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
+      safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
 
       showToast(`✅ Đã liên kết Google Sheet thành công với phòng thi ${code}!`);
     } catch (e: any) {
@@ -1025,7 +1025,7 @@ export function Worksheets() {
         return h;
       });
       setExamsHistory(updatedHistory);
-      localStorage.setItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
+      safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
 
       setManualSheetUrlInput('');
       showToast(`Đã hủy liên kết Google Sheet cho phòng ${code}`);
@@ -1088,7 +1088,7 @@ export function Worksheets() {
           return h;
         });
         setExamsHistory(updatedHistory);
-        localStorage.setItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
+        safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
 
         setManualSheetUrlInput(sheet.url);
         window.open(sheet.url, '_blank');
@@ -1415,8 +1415,8 @@ export function Worksheets() {
       // Clean and sanitize math formulas & embed mathematically exact real-world figures for interactive online worksheet questions
       const sanitizedInteractiveQuestions = (examData.questions || []).map((q: any, idx: number) => {
         const sol = (q.solution || q.explanation || "").trim();
-        let cleanContent = resolveRealWorldFiguresInText(sanitizeExamQuestion(q.content || q.question || ''), false);
-        let cleanSolution = resolveRealWorldFiguresInText(sanitizeAndPolishMath(sol), false);
+        let cleanContent = sanitizeExamQuestion(resolveRealWorldFiguresInText(q.content || q.question || '', false));
+        let cleanSolution = sanitizeAndPolishMath(resolveRealWorldFiguresInText(sol, false));
 
         if (includeRealWorldVisuals && q.figureSpec && typeof q.figureSpec === 'object' && !cleanContent.includes('<svg-wrapper')) {
           const figSvg = renderRealWorldMathFigureSvg(q.figureSpec);
@@ -1512,10 +1512,15 @@ export function Worksheets() {
         linkedSheetId: null,
         linkedSheetUrl: null
       };
-      const updatedHistory = [newRoom, ...examsHistory.filter(h => h.code !== newRoom.code)];
+      const updatedHistory = [newRoom, ...examsHistory.filter(h => h.code !== newRoom.code)].slice(0, 50);
       setExamsHistory(updatedHistory);
-      localStorage.setItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory));
-      localStorage.setItem(`examCache_${roomCode}`, JSON.stringify(payload));
+      if (!safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(updatedHistory))) {
+        const slimHistory = updatedHistory.map((h, idx) =>
+          idx === 0 ? h : { ...h, backupLink: h.shareLink || '' }
+        );
+        safeLocalStorageSetItem("eduplan_worksheet_exams_history", JSON.stringify(slimHistory));
+      }
+      safeLocalStorageSetItem(`examCache_${roomCode}`, JSON.stringify(payload));
       
       // Cập nhật danh sách câu hỏi để giáo viên kiểm tra lời giải chi tiết trực quan
       const formattedQuestions = (sanitizedInteractiveQuestions || []).map((q: any, idx: number) => {
@@ -1720,7 +1725,7 @@ export function Worksheets() {
                 }
               } catch (e) {}
             }
-            const resolvedNonStream = resolveRealWorldFiguresInText(normalizeMathText(resText || ''), false);
+            const resolvedNonStream = normalizeMathText(resolveRealWorldFiguresInText(resText || '', false));
             setSuggestion(resolvedNonStream);
             setStreamProgress({ percentage: 100, text: "Tạo phiếu học tập hoàn tất!" });
             setTimeout(() => setStreamProgress(null), 1000);

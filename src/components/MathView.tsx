@@ -58,12 +58,14 @@ export function preprocessMath(
   options?: { preserveOriginalNumbering?: boolean; disableAutoBbtSvg?: boolean }
 ): string {
   if (!raw) return '';
-  const { masked: mediaSafeRaw, tokens: mediaTokens } = protectHtmlMediaTags(String(raw));
+  // 0. Chuyển đổi các khối [REALWORLD_FIG:{...}] và fenced ```svg``` thành <svg-wrapper> TRƯỚC khi bảo vệ thẻ media và tiền xử lý toán học
+  const preResolved = resolveRealWorldFiguresInText(String(raw), false);
+  const { masked: mediaSafeRaw, tokens: mediaTokens } = protectHtmlMediaTags(preResolved);
   let s = preprocessMathText(mediaSafeRaw, {
     preserveOriginalNumbering: options?.preserveOriginalNumbering,
   });
 
-  // 0. Chuyển đổi các khối [REALWORLD_FIG:{...}] và fenced ```svg``` thành <svg-wrapper> chuẩn toán học
+  // 0b. Chạy lại một lượt dự phòng nếu bước trên sinh thêm thẻ [REALWORLD_FIG:{...}]
   s = resolveRealWorldFiguresInText(s, false);
 
   // 1. Chuyển đổi trực tiếp các BẢNG BIẾN THIÊN (BBT) Markdown table sang <svg-wrapper>

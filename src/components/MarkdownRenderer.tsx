@@ -851,7 +851,8 @@ export const MarkdownRenderer = React.memo(({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const processedContent = useMemo(() => {
-    const { masked: mediaSafeInput, tokens: mediaTokens } = protectHtmlMediaTags(String(content || ''));
+    const preResolvedInput = resolveRealWorldFiguresInText(String(content || ''), false);
+    const { masked: mediaSafeInput, tokens: mediaTokens } = protectHtmlMediaTags(preResolvedInput);
     // Normalize math text without running worksheet-only section manglers when rendering lesson plans or PDF-to-Word
     let res = skipWorksheetFormatting
       ? cleanMathAndUnwrapHeadings(normalizeMathLatex(mediaSafeInput))
