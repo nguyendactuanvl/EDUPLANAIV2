@@ -9,6 +9,8 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH2 } from "./provincialExamTemplates
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH3 } from "./provincialExamTemplates2026_batch3";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH4 } from "./provincialExamTemplates2026_batch4";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH5 } from "./provincialExamTemplates2026_batch5";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH6 } from "./provincialExamTemplates2026_batch6";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH7 } from "./provincialExamTemplates2026_batch7";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -29,7 +31,10 @@ export type ProvincialTemplateId =
   | "prov_ls_2026_toan12_ck1"
   | "prov_cm_2026_toan9_ck1"
   | "prov_dt_2026_toan9_ck1"
-  | "prov_na_2026_toan12_ck1";
+  | "prov_na_2026_toan12_ck1"
+  | "prov_pt_2026_toan12_ck1"
+  | "prov_qt_2026_toan9_ck1"
+  | "prov_qt_2026_toan12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -129,7 +134,8 @@ export interface ProvincialExamTemplate {
     | "Tỉnh Khánh Hòa"
     | "Tỉnh Lạng Sơn"
     | "Tỉnh Đồng Tháp"
-    | "Tỉnh Nghệ An";
+    | "Tỉnh Nghệ An"
+    | "Tỉnh Quảng Trị";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -2194,6 +2200,8 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH3,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH4,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH5,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH6,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH7,
 ];
 
 export function getProvincialTemplateById(
