@@ -5,6 +5,11 @@
 // Isolated Additive-Only Data Module
 // ============================================================================
 
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH2 } from "./provincialExamTemplates2026_batch2";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH3 } from "./provincialExamTemplates2026_batch3";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH4 } from "./provincialExamTemplates2026_batch4";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH5 } from "./provincialExamTemplates2026_batch5";
+
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
   | "prov_hue_2026_toan12_ck1"
@@ -14,12 +19,55 @@ export type ProvincialTemplateId =
   | "prov_pt_2026_toan10_ck1"
   | "prov_pt_2026_toan11_ck1"
   | "prov_cm_2026_toan12_ck1"
-  | "prov_ht_2026_toan12_ck1";
+  | "prov_ht_2026_toan12_ck1"
+  | "prov_lc_2026_toan12_ck1"
+  | "prov_lc_2026_toan9_ck1"
+  | "prov_kh_2026_toan9_ck1"
+  | "prov_kh_2026_toan9_ck2"
+  | "prov_kh_2026_toan12_ck1"
+  | "prov_kh_2026_toan12_ck2"
+  | "prov_ls_2026_toan12_ck1"
+  | "prov_cm_2026_toan9_ck1"
+  | "prov_dt_2026_toan9_ck1"
+  | "prov_na_2026_toan12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
   th?: string;
   vd?: string;
+}
+
+export interface ReferenceExamStyle {
+  codeTitle: string;
+  sections: Array<{
+    partLabel: string;
+    guidance: string;
+  }>;
+}
+
+export interface CompetencyMatrixConfig {
+  enabled: true;
+  specialNotes: string[];
+  footerCommandTotals: {
+    td: MatrixCellSpec;
+    gq: MatrixCellSpec;
+    mh: MatrixCellSpec;
+    totalText: string;
+  };
+  footerPointTotals?: {
+    td: MatrixCellSpec;
+    gq: MatrixCellSpec;
+    mh: MatrixCellSpec;
+    totalText: string;
+  };
+  footerCompetencySummary: {
+    tdText: string;
+    gqText: string;
+    mhText: string;
+    totalText: string;
+  };
+  footerLevelRowLabel?: string;
+  footerLevelSummaryText: string;
 }
 
 export interface ProvincialMatrixUnit {
@@ -40,6 +88,13 @@ export interface ProvincialMatrixUnit {
   specVD?: string;
   /** Ghi chú liên bài hoặc mã năng lực đặc thù */
   competencyNote?: string;
+  /** Ma trận nhóm cột theo 3 Năng lực TD / GQ / MH (Mẫu 16 - Sở GD&ĐT Lạng Sơn) */
+  competencyCells?: {
+    td?: MatrixCellSpec;
+    gq?: MatrixCellSpec;
+    mh?: MatrixCellSpec;
+    commandsText?: string;
+  };
 }
 
 export interface ProvincialStructurePart {
@@ -64,10 +119,21 @@ export interface ProvincialSubSummaryRow {
 export interface ProvincialExamTemplate {
   id: ProvincialTemplateId;
   optionLabel: string; // Exact label for dropdown
-  provinceShort: "TP. Huế" | "TP. Hải Phòng" | "Tỉnh Phú Thọ" | "Tỉnh Cà Mau" | "Tỉnh Hà Tĩnh";
+  provinceShort:
+    | "TP. Huế"
+    | "TP. Hải Phòng"
+    | "Tỉnh Phú Thọ"
+    | "Tỉnh Cà Mau"
+    | "Tỉnh Hà Tĩnh"
+    | "Tỉnh Lào Cai"
+    | "Tỉnh Khánh Hòa"
+    | "Tỉnh Lạng Sơn"
+    | "Tỉnh Đồng Tháp"
+    | "Tỉnh Nghệ An";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
+  semesterLabel?: string; // e.g. "Cuối HK1" | "Cuối HK2"
   schoolYear: string;
   grade: 9 | 10 | 11 | 12;
   subject: "Toán";
@@ -79,12 +145,16 @@ export interface ProvincialExamTemplate {
   hasSA: boolean;
   hasEssay: boolean;
   hasCompetencyCodes?: boolean;
-  saMaxChars?: number; // e.g. 4 for Hải Phòng Toán 12
+  saMaxChars?: number; // e.g. 4 for Hải Phòng / Lạng Sơn Toán 12
   tfScoringRule: string;
   defaultExamCodes: [string, string, string, string];
   parts: ProvincialStructurePart[];
   units: ProvincialMatrixUnit[];
   summarySubTable?: ProvincialSubSummaryRow[];
+  /** Cấu hình hiển thị Ma trận nhóm cột theo 3 Năng lực TD/GQ/MH (Mẫu 16 - Lạng Sơn) */
+  competencyMatrix?: CompetencyMatrixConfig;
+  /** Khuôn mẫu cấu trúc từng câu trích từ Đề tham khảo chính thức của Sở GD&ĐT (VD: Mã đề 1221 Hà Tĩnh) */
+  referenceExamStyle?: ReferenceExamStyle;
   /** Ràng buộc cứng gửi thẳng vào prompt Gemini */
   promptConstraints: string[];
   scoringSummaryNote: string;
@@ -2090,11 +2160,40 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
       { levelLabel: "Vận dụng", detailText: "4 câu TLN (2,0đ) + 1 câu TL (1,0đ)", pointsText: "3,0đ", percentText: "30%" },
       { levelLabel: "Tổng cộng", detailText: "26 lệnh hỏi (21 câu lớn: 12 NLC, 2 Đ/S, 4 TLN, 3 TL)", pointsText: "10,0đ", percentText: "100%" },
     ],
+    referenceExamStyle: {
+      codeTitle: "Đề tham khảo Mã đề 1221 – Sở GD&ĐT tỉnh Hà Tĩnh",
+      sections: [
+        {
+          partLabel: "Phần I (12 câu NLC – Biết)",
+          guidance:
+            "C1 (BBT → khoảng đơn điệu); C2 (Đồ thị → điểm/giá trị cực trị); C3 (Đồ thị → GTNN trên đoạn $[a; b]$); C4–C5 (BBT → tìm TCĐ, TCN); C6 (Đồ thị hàm phân thức bậc nhất/bậc nhất → nhận dạng công thức hàm số); C7 (Hình hộp → quy tắc cộng vectơ/quy tắc hình hộp); C8 (Tìm tọa độ điểm từ biểu diễn $\\vec{i}, \\vec{j}, \\vec{k}$); C9 (Xác định điểm thuộc mặt phẳng tọa độ $(Oxy), (Oyz), (Oxz)$); C10 (Tọa độ tổng/hiệu 2 vectơ); C11 (Bảng tần số ghép nhóm → khoảng biến thiên $R$); C12 (Cho phương sai $s^2$ → tìm độ lệch chuẩn $s$).",
+        },
+        {
+          partLabel: "Phần II (2 câu Đúng – Sai)",
+          guidance:
+            "C1 (Khảo sát hàm số: a) Tập xác định, b) Giá trị hàm số hoặc tiệm cận, c) Đạo hàm và khoảng đơn điệu, d) GTLN của hàm số trên một đoạn); C2 (Tọa độ trong không gian $Oxyz$: a) Tọa độ trung điểm/vectơ, b) Độ dài đoạn thẳng, c) Tích vô hướng hai vectơ, d) Góc hoặc điều kiện vuông góc).",
+        },
+        {
+          partLabel: "Phần III (4 câu Trả lời ngắn – VD)",
+          guidance:
+            "C1 (Bài toán tối ưu lợi nhuận kinh doanh bằng đạo hàm); C2 (Bài toán tối ưu tổng độ dài đường ống hình học); C3 (Tính khoảng tứ phân vị $\\Delta_Q$ từ mẫu số liệu ghép nhóm, làm tròn đến hàng phần trăm); C4 (Bài toán cân bằng lực căng 3 dây cáp trong không gian $Oxyz$, làm tròn đến hàng phần mười).",
+        },
+        {
+          partLabel: "Phần IV (3 câu Tự luận)",
+          guidance:
+            "C1 (Hiểu – 1,0đ: Tìm tọa độ các điểm cực trị của hàm số cho trước); C2 (Hiểu – 1,0đ: Hình học tọa độ $Oxyz$ — chứng minh tam giác vuông, tìm tọa độ đỉnh thứ tư của hình chữ nhật và tính diện tích); C3 (Vận dụng – 1,0đ: Mô hình hóa bài toán thực tế kết hợp đồ thị hàm bậc ba và đường thẳng để tìm khoảng cách ngắn nhất).",
+        },
+      ],
+    },
     promptConstraints: [
       "4 dạng thức chuẩn CV 7991 Sở GD&ĐT Hà Tĩnh: Phần I (12 câu NLC đều mức Biết), Phần II (2 câu Đ/S: Câu 1 Bài 4 Khảo sát hàm số [1a,1b Biết; 1c,1d Hiểu], Câu 2 Bài 7 Hệ trục Oxyz [2a,2b Biết; 2c,2d Hiểu]), Phần III (4 câu TLN đều mức VD: TLN1 & TLN2 Ứng dụng đạo hàm thực tiễn, TLN3 Tọa độ Oxyz, TLN4 Khoảng tứ phân vị), Phần IV (3 câu Tự luận × 1,0đ: TL1 Hiểu khảo sát/vẽ đồ thị, TL2 VD tối ưu thực tế đạo hàm, TL3 Hiểu biểu thức tọa độ vectơ Oxyz).",
     ],
     scoringSummaryNote: "NLC (12 câu): 0,25đ/câu = 3,0đ | Đ/S (2 câu): bậc thang 0,1–0,25–0,5–1,0 = 2,0đ | TLN (4 câu): 0,5đ/câu = 2,0đ | Tự luận (3 câu): 1,0đ/câu = 3,0đ.",
   },
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH2,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH3,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH4,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH5,
 ];
 
 export function getProvincialTemplateById(

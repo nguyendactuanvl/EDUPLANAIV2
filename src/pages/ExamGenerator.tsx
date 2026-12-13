@@ -2307,7 +2307,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
               />
             ) : (
             <div className="space-y-5">
-              {/* BỘ 09 MẪU CHUẨN 05 SỞ GD&ĐT (CUỐI HK1 2026–2027) - ADDITIVE SELECTOR */}
+              {/* BỘ 16 MẪU CHUẨN 08 SỞ GD&ĐT (2026–2027) - ADDITIVE SELECTOR */}
               <div className="bg-gradient-to-r from-emerald-50 via-teal-50/70 to-indigo-50/70 border border-emerald-200 rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -2315,20 +2315,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       Mới • 2026–2027
                     </span>
                     <span className="text-sm font-black text-slate-900">
-                      Bộ 09 Mẫu Kiểm Tra Cuối HK1 Chuẩn 05 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh)
+                      Bộ {PROVINCIAL_EXAM_TEMPLATES_2026.length} Mẫu Kiểm Tra Chuẩn 10 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh • Lào Cai • Khánh Hòa • Lạng Sơn • Đồng Tháp • Nghệ An)
                     </span>
                   </div>
                   <p className="text-xs text-slate-600">
                     Đầy đủ Khung Ma trận + Bảng Đặc tả + Sinh đề theo đặc tả + Trộn 04 mã đề (0 tốn API) + Xuất Word (.docx)
                   </p>
                 </div>
-                <div className="w-full lg:w-[440px] shrink-0">
+                <div className="w-full lg:w-[460px] shrink-0">
                   <select
                     value={selectedProvincialTemplateId}
                     onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
                     className="w-full px-3 py-2.5 border border-emerald-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-2xs cursor-pointer"
                   >
-                    <option value="">-- Chọn mẫu Ma trận 05 Sở GD&amp;ĐT (2026–2027) --</option>
+                    <option value="">-- Chọn mẫu Ma trận 10 Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • 2026–2027) --</option>
                     {PROVINCIAL_EXAM_TEMPLATES_2026.map((tpl) => (
                       <option key={tpl.id} value={tpl.id}>
                         {tpl.optionLabel}

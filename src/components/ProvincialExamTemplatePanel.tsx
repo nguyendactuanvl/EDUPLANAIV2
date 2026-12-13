@@ -76,6 +76,21 @@ function escapeHtml(str: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function formatEssayLabel(
+  num: number,
+  codeLabel: string,
+  points: number,
+  shortPoints = false
+): string {
+  const pts = String(points).replace(".", ",");
+  const unit = shortPoints ? "đ" : " điểm";
+  const clean = (codeLabel || "").trim();
+  if (/^(Câu|Bài)\s+\d+/i.test(clean)) {
+    return `${clean} (${pts}${unit})`;
+  }
+  return `Bài ${num} (${clean} – ${pts}${unit})`;
+}
+
 function extractJsonObjectFromAiText(raw: string): any {
   const trimmed = (raw || "").trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -245,6 +260,22 @@ function buildGeminiSpecPrompt(
       if (u.essay.nb) cells.push(`TL-NB: [${u.essay.nb}]`);
       if (u.essay.th) cells.push(`TL-TH: [${u.essay.th}]`);
       if (u.essay.vd) cells.push(`TL-VD: [${u.essay.vd}]`);
+      if (u.competencyCells) {
+        const ccParts: string[] = [];
+        const fmtCC = (code: string, spec?: { nb?: string; th?: string; vd?: string }) => {
+          if (!spec) return;
+          const items = [
+            spec.nb ? `Biết: ${spec.nb}` : "",
+            spec.th ? `Hiểu: ${spec.th}` : "",
+            spec.vd ? `VD: ${spec.vd}` : "",
+          ].filter(Boolean);
+          if (items.length > 0) ccParts.push(`${code}(${items.join(", ")})`);
+        };
+        fmtCC("TD", u.competencyCells.td);
+        fmtCC("GQ", u.competencyCells.gq);
+        fmtCC("MH", u.competencyCells.mh);
+        if (ccParts.length > 0) cells.push(`Năng lực 3 cột: ${ccParts.join(" | ")}`);
+      }
       if (cells.length === 0) return null;
 
       const specs = [
@@ -268,6 +299,12 @@ QUY TẮC BẮT BUỘC:
 3. Mọi câu hỏi phải chính xác 100% về mặt Toán học, đáp án kiểm chứng chặt chẽ, lời giải chi tiết mạch lạc theo đúng chương trình Toán ${template.grade} GDPT 2018.
 4. KHÔNG tạo câu hỏi yêu cầu "xem hình vẽ bên dưới" nếu không mô tả đầy đủ bằng bảng biến thiên Markdown / số liệu tọa độ / hàm số cụ thể để học sinh giải được hoàn toàn tự lập.`;
 
+  const refStyleBlock = template.referenceExamStyle
+    ? `\nKHUÔN MẪU CẤU TRÚC TỪNG CÂU (${template.referenceExamStyle.codeTitle}) — BẮT BUỘC BÁM SÁT ĐÚNG DẠNG BÀI TỪNG CÂU:\n${template.referenceExamStyle.sections
+        .map((s) => `- ${s.partLabel}: ${s.guidance}`)
+        .join("\n")}\n`
+    : "";
+
   const prompt = `Hãy soạn trọn vẹn 01 ĐỀ KIỂM TRA GỐC + ĐÁP ÁN + LỜI GIẢI CHI TIẾT chuẩn 100% theo mẫu:
 - Đơn vị: ${template.departmentHeader}
 - Kì kiểm tra: ${template.examTitle} (${template.schoolYear}, ${template.durationMinutes} phút)
@@ -282,7 +319,7 @@ RÀNG BUỘC CỨNG CỦA SỞ GD&ĐT:
 ${template.promptConstraints.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 ${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}
 ${teacherCustomNote.trim() ? `- GHI CHÚ BỔ SUNG CỦA GIÁO VIÊN: ${teacherCustomNote.trim()}` : ""}
-
+${refStyleBlock}
 BẢNG ĐẶC TẢ CHI TIẾT TỪNG MÃ CÂU / LỆNH HỎI:
 ${unitLines}
 
@@ -353,6 +390,118 @@ function buildMatrixTableHtml(template: ProvincialExamTemplate): string {
       <p style="margin: 2px 0;"><strong>Quy tắc chấm điểm:</strong> ${escapeHtml(template.scoringSummaryNote)}</p>
     </div>
   `;
+
+  // Special 3-Competency Grouped Matrix HTML (Mẫu 16 - Sở GD&ĐT tỉnh Lạng Sơn)
+  if (template.competencyMatrix?.enabled) {
+    const cm = template.competencyMatrix;
+    const tdCell = (val?: string) =>
+      `<td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(val || "")}</td>`;
+    let bodyRows = "";
+    chapters.forEach((ch, cIdx) => {
+      ch.units.forEach((u, uIdx) => {
+        const cc = u.competencyCells || {};
+        bodyRows += `<tr>`;
+        if (uIdx === 0) {
+          bodyRows += `<td rowspan="${ch.units.length}" style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold;">${cIdx + 1}</td>`;
+          bodyRows += `<td rowspan="${ch.units.length}" style="border:1px solid #000; padding:5px; font-weight:bold;">${escapeHtml(ch.chapterTitle)}</td>`;
+        }
+        bodyRows += `<td style="border:1px solid #000; padding:5px;">${escapeHtml(u.unitTitle)}${u.competencyNote ? `<br/><em>(${escapeHtml(u.competencyNote)})</em>` : ""}</td>`;
+        bodyRows += tdCell(cc.td?.nb) + tdCell(cc.td?.th) + tdCell(cc.td?.vd);
+        bodyRows += tdCell(cc.gq?.nb) + tdCell(cc.gq?.th) + tdCell(cc.gq?.vd);
+        bodyRows += tdCell(cc.mh?.nb) + tdCell(cc.mh?.th) + tdCell(cc.mh?.vd);
+        bodyRows += `<td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold;">${escapeHtml(cc.commandsText || "")}${u.pointsText ? `<br/>${escapeHtml(u.pointsText)}` : ""}<br/>(${escapeHtml(u.percentText)})</td>`;
+        bodyRows += `</tr>`;
+      });
+    });
+
+    const pointTotalsRowHtml = cm.footerPointTotals
+      ? `
+      <tr style="background:#f8fafc; font-weight:bold;">
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Tổng số điểm</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.td.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.td.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.td.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.gq.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.gq.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.gq.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.mh.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.mh.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.mh.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerPointTotals.totalText)}</td>
+      </tr>
+    `
+      : "";
+
+    const footerRowsHtml = `
+      <tr style="background:#f1f5f9; font-weight:bold;">
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Tổng số lệnh</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.td.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.td.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.td.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.gq.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.gq.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.gq.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.mh.nb || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.mh.th || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.mh.vd || "—")}</td>
+        <td style="border:1px solid #000; padding:4px; text-align:center;">${escapeHtml(cm.footerCommandTotals.totalText)}</td>
+      </tr>
+      ${pointTotalsRowHtml}
+      <tr style="background:#eef2ff; font-weight:bold;">
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Tổng theo Năng lực (TD / GQ / MH)</td>
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">TD: ${escapeHtml(cm.footerCompetencySummary.tdText)}</td>
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">GQ: ${escapeHtml(cm.footerCompetencySummary.gqText)}</td>
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">MH: ${escapeHtml(cm.footerCompetencySummary.mhText)}</td>
+        <td style="border:1px solid #000; padding:5px; text-align:center;">${escapeHtml(cm.footerCompetencySummary.totalText)}</td>
+      </tr>
+      <tr style="background:#ecfdf5; font-weight:bold;">
+        <td colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">${escapeHtml(cm.footerLevelRowLabel || "Tổng theo cấp độ tư duy (40–40–20)")}</td>
+        <td colspan="10" style="border:1px solid #000; padding:5px; text-align:center;">${escapeHtml(cm.footerLevelSummaryText)}</td>
+      </tr>
+    `;
+
+    const notesHtml = cm.specialNotes.length
+      ? `<div style="margin-top:10px; padding:8px 10px; border:1px solid #000; font-family:'Times New Roman',serif; font-size:11pt;">
+           <p style="margin:0 0 4px 0; font-weight:bold;">GHI CHÚ ĐẶC THÙ (${escapeHtml(template.departmentHeader)}):</p>
+           ${cm.specialNotes.map((n) => `<p style="margin:2px 0;">• ${escapeHtml(n)}</p>`).join("")}
+         </div>`
+      : "";
+
+    return `
+      <div style="text-align:center; font-family:'Times New Roman',serif; margin-bottom:10px;">
+        <p style="margin:0; font-weight:bold;">${escapeHtml(template.departmentHeader)}</p>
+        <h2 style="margin:6px 0 2px 0; font-size:14pt;">MA TRẬN ĐỀ ${escapeHtml(template.examTitle)}</h2>
+        <p style="margin:0; font-style:italic;">${escapeHtml(template.schoolYear)} – Thời gian làm bài: ${template.durationMinutes} phút</p>
+      </div>
+      ${summaryBannerHtml}
+      <table style="width:100%; border-collapse:collapse; font-family:'Times New Roman',serif; font-size:10pt;">
+        <thead>
+          <tr style="background:#f1f5f9;">
+            <th rowspan="2" style="border:1px solid #000; padding:5px; text-align:center;">TT</th>
+            <th rowspan="2" style="border:1px solid #000; padding:5px; text-align:center;">Chủ đề / Chương</th>
+            <th rowspan="2" style="border:1px solid #000; padding:5px; text-align:center;">Nội dung / Đơn vị kiến thức</th>
+            <th colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Tư duy &amp; Lập luận (TD)</th>
+            <th colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Giải quyết vấn đề (GQ)</th>
+            <th colspan="3" style="border:1px solid #000; padding:5px; text-align:center;">Mô hình hóa Toán học (MH)</th>
+            <th rowspan="2" style="border:1px solid #000; padding:5px; text-align:center;">Tổng lệnh / Điểm (%)</th>
+          </tr>
+          <tr style="background:#f8fafc;">
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Biết</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Hiểu</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">VD</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Biết</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Hiểu</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">VD</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Biết</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">Hiểu</th>
+            <th style="border:1px solid #000; padding:4px; text-align:center;">VD</th>
+          </tr>
+        </thead>
+        <tbody>${bodyRows}${footerRowsHtml}</tbody>
+      </table>
+      ${notesHtml}
+    `;
+  }
 
   let headerRow1 = `
     <th rowspan="2" style="border:1px solid #000; padding:5px; text-align:center;">TT</th>
@@ -478,6 +627,11 @@ function buildSpecTableHtml(template: ProvincialExamTemplate): string {
       if (template.hasTF) addDist("Đ/S", u.tf);
       if (template.hasSA) addDist("TLN", u.sa);
       if (template.hasEssay) addDist("TL", u.essay, Boolean(u.boldEssay));
+      if (u.competencyCells) {
+        addDist("NL-TD", u.competencyCells.td || {});
+        addDist("NL-GQ", u.competencyCells.gq || {});
+        addDist("NL-MH", u.competencyCells.mh || {});
+      }
 
       rows += `<tr>`;
       if (uIdx === 0) {
@@ -490,6 +644,20 @@ function buildSpecTableHtml(template: ProvincialExamTemplate): string {
       rows += `</tr>`;
     });
   });
+
+  const refHtml = template.referenceExamStyle
+    ? `
+      <div style="margin-top:12px; padding:8px 10px; border:1px solid #000; font-family:'Times New Roman',serif; font-size:10.5pt;">
+        <p style="margin:0 0 4px 0; font-weight:bold;">KHUÔN MẪU CẤU TRÚC CÂU HỎI (${escapeHtml(template.referenceExamStyle.codeTitle)}):</p>
+        ${template.referenceExamStyle.sections
+          .map(
+            (s) =>
+              `<p style="margin:3px 0;"><strong>${escapeHtml(s.partLabel)}:</strong> ${s.guidance}</p>`
+          )
+          .join("")}
+      </div>
+    `
+    : "";
 
   return `
     <div style="text-align:center; font-family:'Times New Roman',serif; margin-bottom:10px;">
@@ -508,6 +676,7 @@ function buildSpecTableHtml(template: ProvincialExamTemplate): string {
       </thead>
       <tbody>${rows}</tbody>
     </table>
+    ${refHtml}
   `;
 }
 
@@ -596,7 +765,7 @@ function buildExamPaperHtml(
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
-          <p style="margin:2px 0;"><strong>Bài ${num} (${escapeHtml(q.codeLabel)} – ${String(q.points).replace(".", ",")} điểm).</strong> ${q.stem}</p>
+          <p style="margin:2px 0;"><strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}.</strong> ${q.stem}</p>
         </div>
       `;
     });
@@ -648,7 +817,7 @@ function buildSolutionsHtml(
     html += `<p style="font-weight:bold; font-family:'Times New Roman',serif; margin-top:10px;">PHẦN TỰ LUẬN – HƯỚNG DẪN CHẤM</p>`;
     essay.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
-      html += `<p style="font-family:'Times New Roman',serif; margin:4px 0;"><strong>Bài ${num} (${escapeHtml(q.codeLabel)} – ${String(q.points).replace(".", ",")} điểm):</strong> ${q.solution}</p>`;
+      html += `<p style="font-family:'Times New Roman',serif; margin:4px 0;"><strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}:</strong> ${q.solution}</p>`;
     });
   }
 
@@ -972,7 +1141,7 @@ export function ProvincialExamTemplatePanel({
                 {template.provinceShort}
               </span>
               <span className="px-2.5 py-0.5 rounded-md bg-white/10 text-indigo-200 border border-white/15 text-[11px] font-bold">
-                Toán {template.grade} • Cuối HK1 ({template.schoolYear})
+                Toán {template.grade} • {template.semesterLabel || "Cuối HK1"} ({template.schoolYear})
               </span>
               <span className="px-2.5 py-0.5 rounded-md bg-amber-400/20 text-amber-200 border border-amber-400/30 text-[11px] font-bold">
                 {template.durationMinutes} phút
@@ -985,6 +1154,11 @@ export function ProvincialExamTemplatePanel({
               {template.saMaxChars && (
                 <span className="px-2.5 py-0.5 rounded-md bg-rose-500/20 text-rose-200 border border-rose-400/30 text-[11px] font-bold">
                   P.III tối đa {template.saMaxChars} kí tự
+                </span>
+              )}
+              {template.referenceExamStyle && (
+                <span className="px-2.5 py-0.5 rounded-md bg-emerald-400/20 text-emerald-200 border border-emerald-400/30 text-[11px] font-bold">
+                  Khuôn mẫu {template.referenceExamStyle.codeTitle}
                 </span>
               )}
             </div>
@@ -1008,10 +1182,10 @@ export function ProvincialExamTemplatePanel({
           </div>
         </div>
 
-        {/* Quick Switch Between All 09 Provincial Templates */}
+        {/* Quick Switch Between All Provincial Templates */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2 border-t border-white/10">
           <label className="text-[11px] font-bold text-indigo-200 whitespace-nowrap">
-            Chuyển nhanh 09 mẫu Sở GD&ĐT (2026–2027):
+            Chuyển nhanh {PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu Sở GD&amp;ĐT (2026–2027):
           </label>
           <select
             value={template.id}
@@ -1192,171 +1366,403 @@ export function ProvincialExamTemplatePanel({
             </button>
           </div>
 
-          {/* Merged-cell Matrix Table */}
-          <div className="overflow-x-auto rounded-xl border border-slate-300">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-slate-800">
-                  <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-10">
-                    TT
-                  </th>
-                  <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[170px]">
-                    Chương / Chủ đề
-                  </th>
-                  <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[190px]">
-                    Nội dung / Đơn vị kiến thức
-                  </th>
-                  <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-blue-50/80 text-blue-900">
-                    TNKQ (NLC)
-                  </th>
-                  {template.hasTF && (
-                    <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-purple-50/80 text-purple-900">
-                      Đúng – Sai
-                    </th>
-                  )}
-                  {template.hasSA && (
-                    <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-amber-50/80 text-amber-900">
-                      Trả lời ngắn
-                    </th>
-                  )}
-                  {template.hasEssay && (
-                    <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-emerald-50/80 text-emerald-900">
-                      Tự luận
-                    </th>
-                  )}
-                  <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-20 bg-slate-200/70">
-                    Tỉ lệ %
-                  </th>
-                </tr>
-                <tr className="bg-slate-50 text-[11px] font-bold text-slate-600">
-                  <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
-                  <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
-                  <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
-                  {template.hasTF && (
-                    <>
-                      <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
-                    </>
-                  )}
-                  {template.hasSA && (
-                    <>
-                      <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
-                    </>
-                  )}
-                  {template.hasEssay && (
-                    <>
-                      <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
-                      <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {chapters.map((ch, cIdx) =>
-                  ch.units.map((u, uIdx) => (
-                    <tr key={u.id} className="hover:bg-slate-50/80">
-                      {uIdx === 0 && (
-                        <>
-                          <td
-                            rowSpan={ch.units.length}
-                            className="border border-slate-300 px-2 py-2 text-center font-bold bg-slate-50/50 align-middle"
-                          >
-                            {cIdx + 1}
-                          </td>
-                          <td
-                            rowSpan={ch.units.length}
-                            className="border border-slate-300 px-3 py-2 font-bold text-slate-800 bg-slate-50/50 align-middle"
-                          >
-                            {ch.chapterTitle}
-                          </td>
-                        </>
-                      )}
-                      <td className="border border-slate-300 px-3 py-2 text-slate-700">
-                        <div className="font-semibold">{u.unitTitle}</div>
-                        {u.competencyNote && (
-                          <div className="text-[10.5px] text-indigo-700 mt-0.5 italic">
-                            ★ {u.competencyNote}
-                          </div>
-                        )}
+          {/* Merged-cell Matrix Table (3-Competency Layout for Lang Son OR Standard 4-Format Layout) */}
+          {template.competencyMatrix?.enabled ? (
+            <div className="space-y-4">
+              <div className="overflow-x-auto rounded-xl border border-slate-300">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-800">
+                      <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-10">
+                        TT
+                      </th>
+                      <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[170px]">
+                        Chủ đề / Chương
+                      </th>
+                      <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[180px]">
+                        Nội dung / Đơn vị kiến thức
+                      </th>
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-sky-50 text-sky-900">
+                        Tư duy &amp; Lập luận (TD)
+                      </th>
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-indigo-50 text-indigo-900">
+                        Giải quyết vấn đề (GQ)
+                      </th>
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-emerald-50 text-emerald-900">
+                        Mô hình hóa Toán học (MH)
+                      </th>
+                      <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-24 bg-slate-200/70">
+                        Lệnh / Điểm (%)
+                      </th>
+                    </tr>
+                    <tr className="bg-slate-50 text-[11px] font-bold text-slate-600">
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-sky-50/40">Biết</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-sky-50/40">Hiểu</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-sky-50/40">VD</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-indigo-50/40">Biết</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-indigo-50/40">Hiểu</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-indigo-50/40">VD</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-emerald-50/40">Biết</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-emerald-50/40">Hiểu</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-emerald-50/40">VD</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {chapters.map((ch, cIdx) =>
+                      ch.units.map((u, uIdx) => {
+                        const cc = u.competencyCells || {};
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50/80">
+                            {uIdx === 0 && (
+                              <>
+                                <td
+                                  rowSpan={ch.units.length}
+                                  className="border border-slate-300 px-2 py-2 text-center font-bold bg-slate-50/50 align-middle"
+                                >
+                                  {cIdx + 1}
+                                </td>
+                                <td
+                                  rowSpan={ch.units.length}
+                                  className="border border-slate-300 px-3 py-2 font-bold text-slate-800 bg-slate-50/50 align-middle"
+                                >
+                                  {ch.chapterTitle}
+                                </td>
+                              </>
+                            )}
+                            <td className="border border-slate-300 px-3 py-2 text-slate-700">
+                              <div className="font-semibold">{u.unitTitle}</div>
+                              {u.competencyNote && (
+                                <div className="text-[10.5px] text-amber-800 bg-amber-50/80 px-1.5 py-0.5 rounded mt-1 border border-amber-200/70">
+                                  ★ {u.competencyNote}
+                                </div>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-sky-900">
+                              {cc.td?.nb || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-sky-900">
+                              {cc.td?.th || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-sky-900">
+                              {cc.td?.vd || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-indigo-900">
+                              {cc.gq?.nb || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-indigo-900">
+                              {cc.gq?.th || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-indigo-900">
+                              {cc.gq?.vd || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-emerald-900">
+                              {cc.mh?.nb || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-emerald-900">
+                              {cc.mh?.th || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-emerald-900">
+                              {cc.mh?.vd || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-black text-slate-900 bg-slate-50">
+                              <div>{cc.commandsText || ""}</div>
+                              {u.pointsText && (
+                                <div className="text-[11px] font-bold text-indigo-700">
+                                  {u.pointsText}
+                                </div>
+                              )}
+                              <div className="text-[10px] font-semibold text-slate-500">
+                                ({u.percentText})
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+
+                    {/* 3 Required Total Footer Rows for Lang Son Competency Matrix */}
+                    <tr className="bg-slate-100 font-extrabold text-slate-900">
+                      <td colSpan={3} className="border border-slate-300 px-3 py-2 text-center">
+                        Tổng số lệnh
                       </td>
-                      <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
-                        {u.mc.nb || ""}
+                      <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                        {template.competencyMatrix.footerCommandTotals.td.nb || "—"}
                       </td>
-                      <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
-                        {u.mc.th || ""}
+                      <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                        {template.competencyMatrix.footerCommandTotals.td.th || "—"}
                       </td>
-                      <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
-                        {u.mc.vd || ""}
+                      <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                        {template.competencyMatrix.footerCommandTotals.td.vd || "—"}
                       </td>
-                      {template.hasTF && (
-                        <>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
-                            {u.tf.nb || ""}
-                          </td>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
-                            {u.tf.th || ""}
-                          </td>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
-                            {u.tf.vd || ""}
-                          </td>
-                        </>
-                      )}
-                      {template.hasSA && (
-                        <>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
-                            {u.sa.nb || ""}
-                          </td>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
-                            {u.sa.th || ""}
-                          </td>
-                          <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
-                            {u.sa.vd || ""}
-                          </td>
-                        </>
-                      )}
-                      {template.hasEssay && (
-                        <>
-                          <td
-                            className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
-                              u.boldEssay ? "font-black" : "font-medium"
-                            }`}
-                          >
-                            {u.essay.nb || ""}
-                          </td>
-                          <td
-                            className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
-                              u.boldEssay ? "font-black" : "font-medium"
-                            }`}
-                          >
-                            {u.essay.th || ""}
-                          </td>
-                          <td
-                            className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
-                              u.boldEssay ? "font-black" : "font-medium"
-                            }`}
-                          >
-                            {u.essay.vd || ""}
-                          </td>
-                        </>
-                      )}
-                      <td className="border border-slate-300 px-2 py-2 text-center font-black text-slate-900 bg-slate-50">
-                        {u.percentText}
-                        {u.pointsText && (
-                          <div className="text-[10px] font-semibold text-slate-500">
-                            ({u.pointsText})
-                          </div>
-                        )}
+                      <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                        {template.competencyMatrix.footerCommandTotals.gq.nb || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                        {template.competencyMatrix.footerCommandTotals.gq.th || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                        {template.competencyMatrix.footerCommandTotals.gq.vd || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                        {template.competencyMatrix.footerCommandTotals.mh.nb || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                        {template.competencyMatrix.footerCommandTotals.mh.th || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                        {template.competencyMatrix.footerCommandTotals.mh.vd || "—"}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center bg-slate-200/80">
+                        {template.competencyMatrix.footerCommandTotals.totalText}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                    {template.competencyMatrix.footerPointTotals && (
+                      <tr className="bg-slate-50 font-extrabold text-slate-800">
+                        <td colSpan={3} className="border border-slate-300 px-3 py-2 text-center">
+                          Tổng số điểm
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                          {template.competencyMatrix.footerPointTotals.td.nb || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                          {template.competencyMatrix.footerPointTotals.td.th || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                          {template.competencyMatrix.footerPointTotals.td.vd || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                          {template.competencyMatrix.footerPointTotals.gq.nb || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                          {template.competencyMatrix.footerPointTotals.gq.th || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                          {template.competencyMatrix.footerPointTotals.gq.vd || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                          {template.competencyMatrix.footerPointTotals.mh.nb || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                          {template.competencyMatrix.footerPointTotals.mh.th || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                          {template.competencyMatrix.footerPointTotals.mh.vd || "—"}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center bg-slate-200/70">
+                          {template.competencyMatrix.footerPointTotals.totalText}
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="bg-indigo-50/90 font-black text-slate-900">
+                      <td colSpan={3} className="border border-slate-300 px-3 py-2 text-center">
+                        Tổng theo Năng lực (TD / GQ / MH)
+                      </td>
+                      <td colSpan={3} className="border border-slate-300 px-2 py-2 text-center text-sky-900">
+                        TD: {template.competencyMatrix.footerCompetencySummary.tdText}
+                      </td>
+                      <td colSpan={3} className="border border-slate-300 px-2 py-2 text-center text-indigo-900">
+                        GQ: {template.competencyMatrix.footerCompetencySummary.gqText}
+                      </td>
+                      <td colSpan={3} className="border border-slate-300 px-2 py-2 text-center text-emerald-900">
+                        MH: {template.competencyMatrix.footerCompetencySummary.mhText}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-2 text-center text-indigo-950">
+                        {template.competencyMatrix.footerCompetencySummary.totalText}
+                      </td>
+                    </tr>
+                    <tr className="bg-emerald-50/90 font-black text-emerald-950">
+                      <td colSpan={3} className="border border-slate-300 px-3 py-2 text-center">
+                        {template.competencyMatrix.footerLevelRowLabel || "Tổng theo cấp độ tư duy (40 – 40 – 20)"}
+                      </td>
+                      <td colSpan={10} className="border border-slate-300 px-3 py-2 text-center">
+                        {template.competencyMatrix.footerLevelSummaryText}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Special Notes Box for ĐS* & MH >= 30% */}
+              <div className="p-4 rounded-xl bg-amber-50/90 border border-amber-300 text-xs text-amber-950 space-y-1.5">
+                <div className="font-black text-amber-900 flex items-center gap-1.5 uppercase tracking-wide">
+                  <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Ghi chú đặc thù Ma trận 3 Năng lực ({template.departmentHeader})</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-1 leading-relaxed">
+                  {template.competencyMatrix.specialNotes.map((note, idx) => (
+                    <li key={idx} className="font-medium">
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-300">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-800">
+                    <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-10">
+                      TT
+                    </th>
+                    <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[170px]">
+                      Chương / Chủ đề
+                    </th>
+                    <th rowSpan={2} className="border border-slate-300 px-3 py-2 text-left min-w-[190px]">
+                      Nội dung / Đơn vị kiến thức
+                    </th>
+                    <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-blue-50/80 text-blue-900">
+                      TNKQ (NLC)
+                    </th>
+                    {template.hasTF && (
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-purple-50/80 text-purple-900">
+                        Đúng – Sai
+                      </th>
+                    )}
+                    {template.hasSA && (
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-amber-50/80 text-amber-900">
+                        Trả lời ngắn
+                      </th>
+                    )}
+                    {template.hasEssay && (
+                      <th colSpan={3} className="border border-slate-300 px-2 py-1.5 text-center bg-emerald-50/80 text-emerald-900">
+                        Tự luận
+                      </th>
+                    )}
+                    <th rowSpan={2} className="border border-slate-300 px-2 py-2 text-center w-20 bg-slate-200/70">
+                      Tỉ lệ %
+                    </th>
+                  </tr>
+                  <tr className="bg-slate-50 text-[11px] font-bold text-slate-600">
+                    <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
+                    <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
+                    <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
+                    {template.hasTF && (
+                      <>
+                        <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
+                      </>
+                    )}
+                    {template.hasSA && (
+                      <>
+                        <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
+                      </>
+                    )}
+                    {template.hasEssay && (
+                      <>
+                        <th className="border border-slate-300 px-2 py-1 text-center">NB</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">TH</th>
+                        <th className="border border-slate-300 px-2 py-1 text-center">VD</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {chapters.map((ch, cIdx) =>
+                    ch.units.map((u, uIdx) => (
+                      <tr key={u.id} className="hover:bg-slate-50/80">
+                        {uIdx === 0 && (
+                          <>
+                            <td
+                              rowSpan={ch.units.length}
+                              className="border border-slate-300 px-2 py-2 text-center font-bold bg-slate-50/50 align-middle"
+                            >
+                              {cIdx + 1}
+                            </td>
+                            <td
+                              rowSpan={ch.units.length}
+                              className="border border-slate-300 px-3 py-2 font-bold text-slate-800 bg-slate-50/50 align-middle"
+                            >
+                              {ch.chapterTitle}
+                            </td>
+                          </>
+                        )}
+                        <td className="border border-slate-300 px-3 py-2 text-slate-700">
+                          <div className="font-semibold">{u.unitTitle}</div>
+                          {u.competencyNote && (
+                            <div className="text-[10.5px] text-indigo-700 mt-0.5 italic">
+                              ★ {u.competencyNote}
+                            </div>
+                          )}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
+                          {u.mc.nb || ""}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
+                          {u.mc.th || ""}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2 text-center font-medium text-blue-900">
+                          {u.mc.vd || ""}
+                        </td>
+                        {template.hasTF && (
+                          <>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
+                              {u.tf.nb || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
+                              {u.tf.th || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-purple-900">
+                              {u.tf.vd || ""}
+                            </td>
+                          </>
+                        )}
+                        {template.hasSA && (
+                          <>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
+                              {u.sa.nb || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
+                              {u.sa.th || ""}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-2 text-center font-medium text-amber-900">
+                              {u.sa.vd || ""}
+                            </td>
+                          </>
+                        )}
+                        {template.hasEssay && (
+                          <>
+                            <td
+                              className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
+                                u.boldEssay ? "font-black" : "font-medium"
+                              }`}
+                            >
+                              {u.essay.nb || ""}
+                            </td>
+                            <td
+                              className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
+                                u.boldEssay ? "font-black" : "font-medium"
+                              }`}
+                            >
+                              {u.essay.th || ""}
+                            </td>
+                            <td
+                              className={`border border-slate-300 px-2 py-2 text-center text-emerald-900 ${
+                                u.boldEssay ? "font-black" : "font-medium"
+                              }`}
+                            >
+                              {u.essay.vd || ""}
+                            </td>
+                          </>
+                        )}
+                        <td className="border border-slate-300 px-2 py-2 text-center font-black text-slate-900 bg-slate-50">
+                          {u.percentText}
+                          {u.pointsText && (
+                            <div className="text-[10px] font-semibold text-slate-500">
+                              ({u.pointsText})
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {/* Summary Sub-table at bottom of Matrix */}
           {template.summarySubTable && template.summarySubTable.length > 0 && (
@@ -1479,6 +1885,11 @@ export function ProvincialExamTemplatePanel({
                         "bg-emerald-50 text-emerald-900 border-emerald-300",
                         Boolean(u.boldEssay)
                       );
+                    if (u.competencyCells) {
+                      pushFormat("TD", u.competencyCells.td || {}, "bg-sky-50 text-sky-900 border-sky-200");
+                      pushFormat("GQ", u.competencyCells.gq || {}, "bg-indigo-50 text-indigo-900 border-indigo-200");
+                      pushFormat("MH", u.competencyCells.mh || {}, "bg-emerald-50 text-emerald-900 border-emerald-200");
+                    }
 
                     return (
                       <tr key={u.id} className="hover:bg-slate-50/70">
@@ -1559,6 +1970,28 @@ export function ProvincialExamTemplatePanel({
               </tbody>
             </table>
           </div>
+
+          {template.referenceExamStyle && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-black text-indigo-950 uppercase tracking-wide">
+                <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>Khuôn mẫu cấu trúc từng câu — {template.referenceExamStyle.codeTitle}</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {template.referenceExamStyle.sections.map((sec) => (
+                  <div
+                    key={sec.partLabel}
+                    className="bg-white rounded-lg border border-indigo-200/80 p-3 text-xs space-y-1 shadow-2xs"
+                  >
+                    <div className="font-black text-indigo-900">{sec.partLabel}</div>
+                    <div className="text-slate-700 leading-relaxed">
+                      <MarkdownRenderer content={sec.guidance} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1576,7 +2009,7 @@ export function ProvincialExamTemplatePanel({
                   Sinh Đề gốc &amp; Lời giải chuẩn 100% Đặc tả {template.provinceShort}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Tự động truyền chính xác từng mã câu/lệnh, ràng buộc liên bài Đúng/Sai{template.hasCompetencyCodes ? ", mã Năng lực TD/GQ/MH" : ""}{template.saMaxChars ? `, giới hạn tối đa ${template.saMaxChars} kí tự P.III` : ""} vào Gemini API (BYOK).
+                  Tự động truyền chính xác từng mã câu/lệnh, ràng buộc liên bài Đúng/Sai{template.hasCompetencyCodes ? ", mã Năng lực TD/GQ/MH" : ""}{template.saMaxChars ? `, giới hạn tối đa ${template.saMaxChars} kí tự P.III` : ""}{template.referenceExamStyle ? `, khuôn mẫu ${template.referenceExamStyle.codeTitle}` : ""} vào Gemini API (BYOK).
                 </p>
               </div>
               <button
@@ -1627,6 +2060,27 @@ export function ProvincialExamTemplatePanel({
                 </button>
               )}
             </div>
+
+            {template.referenceExamStyle && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2">
+                <div className="text-[11.5px] font-black text-indigo-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    Bám sát khuôn mẫu {template.referenceExamStyle.codeTitle} (AI tự động áp dụng khi sinh đề):
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11.5px] text-slate-700">
+                  {template.referenceExamStyle.sections.map((sec) => (
+                    <div key={sec.partLabel} className="bg-white/90 rounded-lg border border-indigo-100 p-2.5">
+                      <span className="font-bold text-indigo-900">{sec.partLabel}: </span>
+                      <span className="inline">
+                        <MarkdownRenderer content={sec.guidance} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {!baseExam ? (
@@ -1840,7 +2294,7 @@ export function ProvincialExamTemplatePanel({
                       <div className="flex items-start justify-between gap-2">
                         <div className="text-sm text-slate-900 flex-1">
                           <span className="font-black text-emerald-800 mr-1.5">
-                            Bài {idx + 1} ({q.codeLabel} – {String(q.points).replace(".", ",")}đ):
+                            {formatEssayLabel(idx + 1, q.codeLabel, q.points, true)}:
                           </span>
                           <MarkdownRenderer content={q.stem} />
                         </div>
@@ -2250,7 +2704,7 @@ export function ProvincialExamTemplatePanel({
                             >
                               <div>
                                 <strong className="text-emerald-800 mr-1.5">
-                                  Bài {q.displayNumber} ({q.codeLabel} – {String(q.points).replace(".", ",")}đ):
+                                  {formatEssayLabel(q.displayNumber, q.codeLabel, q.points, true)}:
                                 </strong>
                                 <MarkdownRenderer content={q.stem} />
                               </div>
