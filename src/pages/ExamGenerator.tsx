@@ -2315,7 +2315,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       Mới • 2026–2027
                     </span>
                     <span className="text-sm font-black text-slate-900">
-                      Bộ {PROVINCIAL_EXAM_TEMPLATES_2026.length} Mẫu Kiểm Tra Chuẩn 11 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh • Lào Cai • Khánh Hòa • Lạng Sơn • Đồng Tháp • Nghệ An • Quảng Trị)
+                      Bộ {PROVINCIAL_EXAM_TEMPLATES_2026.length} Mẫu Kiểm Tra Chuẩn 13 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh • Lào Cai • Khánh Hòa • Lạng Sơn • Đồng Tháp • Nghệ An • Quảng Trị • Tuyên Quang • An Giang)
                     </span>
                   </div>
                   <p className="text-xs text-slate-600">
@@ -2328,7 +2328,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                     onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
                     className="w-full px-3 py-2.5 border border-emerald-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-2xs cursor-pointer"
                   >
-                    <option value="">-- Chọn mẫu Ma trận 11 Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • 2026–2027) --</option>
+                    <option value="">-- Chọn mẫu Ma trận 13 Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • 2026–2027) --</option>
                     {PROVINCIAL_EXAM_TEMPLATES_2026.map((tpl) => (
                       <option key={tpl.id} value={tpl.id}>
                         {tpl.optionLabel}
