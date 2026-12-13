@@ -2,7 +2,7 @@ import { apiFetch } from '../lib/apiFetch';
 import { useSubjects } from '../lib/subjects';
 import { exportHtmlToWord, generateDocxBlobFromElement } from '../lib/exportUtils';
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Sparkles, Save, BookOpen, Download, FileText, AlertCircle, Upload, Edit3, Eye, Presentation, TrendingUp, BarChart2, X, Box, BarChart3, Wand2, Cloud, LayoutTemplate, Layers, Cpu, ArrowRight, ShieldCheck } from "lucide-react";
+import { Sparkles, Save, BookOpen, Download, FileText, AlertCircle, Upload, Edit3, Eye, Presentation, TrendingUp, BarChart2, X, Box, BarChart3, Wand2, Cloud, LayoutTemplate, Layers, Cpu, ArrowRight, ShieldCheck, Flag } from "lucide-react";
 import { GoogleDriveSaveModal } from "../components/GoogleDriveSaveModal";
 import { fullPlan, createPeriodicReviewLessons } from "../data/mockData";
 import { MarkdownRenderer, fixMath } from "../components/MarkdownRenderer";
@@ -39,6 +39,9 @@ export function LessonPlan() {
   const [subject, setSubject] = useState("Toán");
   const [includeInclusiveEducation, setIncludeInclusiveEducation] = useState(false);
   const [integrateCyberSafetyNLS, setIntegrateCyberSafetyNLS] = useState(false);
+  const [integratePatriotism, setIntegratePatriotism] = useState(false);
+  const [patriotismLevel, setPatriotismLevel] = useState<"auto" | "lien_he" | "bo_phan" | "toan_phan">("auto");
+  const [patriotismTopic, setPatriotismTopic] = useState<"auto" | "di_san_dia_phuong" | "chu_quyen_thien_nhien" | "thanh_tuu_viet_nam" | "tu_tuong_hcm">("auto");
   const [disabilityType, setDisabilityType] = useState("Khuyết tật trí tuệ nhẹ / Chậm phát triển / Vận động / Tăng động / Ngôn ngữ / Khiếm thị / Khiếm thính");
   const [uploadedFiles, setUploadedFiles] = useState<{data: string, type: string, name: string}[]>([]);
   
@@ -286,6 +289,22 @@ export function LessonPlan() {
       }
       skeleton += `\n\n> **Gợi ý nhiệm vụ tích hợp An toàn mạng (NLS) ở Hoạt động Luyện tập / Vận dụng:** Yêu cầu học sinh kiểm chứng nguồn dữ liệu/kết quả AI, loại bỏ thông tin cá nhân nhạy cảm trước khi chia sẻ sản phẩm học tập trực tuyến và ghi rõ nguồn trích dẫn, bản quyền học liệu phù hợp đặc thù môn ${subject} (Lớp ${selectedGrade}).`;
     }
+    if (integratePatriotism) {
+      const levelLabels: Record<typeof patriotismLevel, string> = {
+        auto: "Tự động đề xuất",
+        lien_he: "Liên hệ",
+        bo_phan: "Bộ phận",
+        toan_phan: "Toàn phần",
+      };
+      const topicLabels: Record<typeof patriotismTopic, string> = {
+        auto: "Tự động theo bài",
+        di_san_dia_phuong: "Di sản & Văn hóa địa phương",
+        chu_quyen_thien_nhien: "Chủ quyền biển đảo & Thiên nhiên",
+        thanh_tuu_viet_nam: "Thành tựu Việt Nam & Khát vọng cống hiến",
+        tu_tuong_hcm: "Tư tưởng, đạo đức Hồ Chí Minh",
+      };
+      skeleton += `\n\n> **[Tích hợp giáo dục lòng yêu nước]** *(TT 32, QĐ 2546/QĐ-BGDĐT & CV 5208/BGDĐT-GDPT — Mức độ: ${levelLabels[patriotismLevel]}; Chủ đề ưu tiên: ${topicLabels[patriotismTopic]})*: Cụ thể hóa biểu hiện phẩm chất **Yêu nước** ở mục I.3 và lồng ghép tự nhiên ngữ liệu/nhiệm vụ gắn với quê hương, đất nước Việt Nam trong Tiến trình dạy học môn ${subject} (Lớp ${selectedGrade}).`;
+    }
     setSuggestion(skeleton);
     setIsEditing(false);
     try {
@@ -336,6 +355,9 @@ export function LessonPlan() {
           textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
           includeInclusiveEducation,
           integrateCyberSafetyNLS,
+          integratePatriotism,
+          patriotismLevel,
+          patriotismTopic,
           ...templatePayloadFields,
         };
       } else if (customLessonName.trim()) {
@@ -352,6 +374,9 @@ export function LessonPlan() {
           textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
           includeInclusiveEducation,
           integrateCyberSafetyNLS,
+          integratePatriotism,
+          patriotismLevel,
+          patriotismTopic,
           ...templatePayloadFields,
         };
       } else {
@@ -377,6 +402,9 @@ export function LessonPlan() {
         files: uploadedFiles,
         includeInclusiveEducation,
         integrateCyberSafetyNLS,
+        integratePatriotism,
+        patriotismLevel,
+        patriotismTopic,
         ...templatePayloadFields,
       };
     } else if (activeTab === "upgrade") {
@@ -398,7 +426,10 @@ export function LessonPlan() {
             ? `${tpl.name} (${tpl.standardRef}): ${tpl.promptDirective}`
             : customTemplateInstructions,
         includeInclusiveEducation,
-        integrateCyberSafetyNLS
+        integrateCyberSafetyNLS,
+        integratePatriotism,
+        patriotismLevel,
+        patriotismTopic
       };
     } else if (activeTab === "inclusive") {
       const activeLesson = selectedLesson?.lesson || customLessonName.trim();
@@ -449,7 +480,10 @@ export function LessonPlan() {
           periods: currentPeriods,
           subject: subject,
           grade: selectedGrade,
-          integrateCyberSafetyNLS
+          integrateCyberSafetyNLS,
+          integratePatriotism,
+          patriotismLevel,
+          patriotismTopic
         })
       });
 
@@ -496,7 +530,10 @@ export function LessonPlan() {
       stem: "Bài toán thực tiễn lập kế hoạch sản xuất kinh doanh đạt lợi nhuận cao nhất",
       textbook: selectedTextbook?.name || "Kết nối tri thức với cuộc sống",
       includeInclusiveEducation,
-      integrateCyberSafetyNLS
+      integrateCyberSafetyNLS,
+      integratePatriotism,
+      patriotismLevel,
+      patriotismTopic
     }, '/api/generate-lesson-plan', "Hệ bất phương trình bậc nhất hai ẩn");
   };
 
@@ -1070,6 +1107,101 @@ export function LessonPlan() {
                   <div className="w-10 h-5.5 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-teal-500 rounded-full peer peer-checked:bg-teal-600 transition-colors after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-[18px]" />
                 </div>
               </label>
+            </div>
+
+            {/* Optional Toggle: Tích hợp giáo dục lòng yêu nước (QĐ 2546 & CV 5208) */}
+            <div
+              className={`p-3 rounded-xl border transition-all ${
+                integratePatriotism
+                  ? 'bg-rose-50/90 border-rose-400 shadow-2xs'
+                  : 'bg-slate-50 border-slate-200 hover:border-rose-300'
+              }`}
+            >
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div
+                    className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
+                      integratePatriotism
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-rose-100 text-rose-700'
+                    }`}
+                  >
+                    <Flag className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-xs font-bold text-slate-900 leading-snug">
+                      Tích hợp giáo dục lòng yêu nước (QĐ 2546 &amp; CV 5208)
+                    </span>
+                    <span className="block text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                      Chuẩn Thông tư 32, QĐ 2546 &amp; CV 5208. Tự động lồng ghép ngữ liệu phù hợp vào Mục tiêu &amp; Tiến trình dạy học, đánh dấu rõ nhãn <b>[Tích hợp giáo dục lòng yêu nước]</b>.
+                    </span>
+                  </div>
+                </div>
+                <div className="relative inline-flex items-center shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={integratePatriotism}
+                    onChange={(e) => setIntegratePatriotism(e.target.checked)}
+                    className="sr-only peer"
+                    aria-label="Tích hợp giáo dục lòng yêu nước (QĐ 2546 & CV 5208)"
+                  />
+                  <div className="w-10 h-5.5 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-rose-500 rounded-full peer peer-checked:bg-rose-600 transition-colors after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-[18px]" />
+                </div>
+              </label>
+
+              {integratePatriotism && (
+                <div className="mt-2.5 pt-2.5 border-t border-rose-200/80 space-y-2.5">
+                  <div>
+                    <span className="block text-[11px] font-semibold text-rose-950 mb-1.5">
+                      Mức độ tích hợp
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: "auto", label: "Tự động đề xuất (Mặc định)" },
+                          { id: "lien_he", label: "Liên hệ" },
+                          { id: "bo_phan", label: "Bộ phận" },
+                          { id: "toan_phan", label: "Toàn phần" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPatriotismLevel(opt.id)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                            patriotismLevel === opt.id
+                              ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+                              : 'bg-white text-slate-700 border-rose-200 hover:border-rose-400 hover:bg-rose-50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="patriotism-topic-select"
+                      className="block text-[11px] font-semibold text-rose-950 mb-1"
+                    >
+                      Chủ đề ngữ liệu ưu tiên <span className="font-normal text-slate-500">(không bắt buộc)</span>
+                    </label>
+                    <select
+                      id="patriotism-topic-select"
+                      value={patriotismTopic}
+                      onChange={(e) => setPatriotismTopic(e.target.value as typeof patriotismTopic)}
+                      className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 focus:outline-none"
+                    >
+                      <option value="auto">Tự động theo bài</option>
+                      <option value="di_san_dia_phuong">Di sản &amp; Văn hóa địa phương</option>
+                      <option value="chu_quyen_thien_nhien">Chủ quyền biển đảo &amp; Thiên nhiên</option>
+                      <option value="thanh_tuu_viet_nam">Thành tựu Việt Nam &amp; Khát vọng cống hiến</option>
+                      <option value="tu_tuong_hcm">Tư tưởng, đạo đức Hồ Chí Minh</option>
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5">

@@ -370,6 +370,34 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     youtubeUrl: ""
   },
   {
+    id: "isomorphic_exam",
+    title: "Mục 5b: Tạo Đề Tương Tự Từ Đề Gốc (Đề Đẳng Cấu)",
+    category: "Kiểm tra & Thi",
+    badge: "Đề Đẳng Cấu 2 Giai Đoạn",
+    iconName: "FileCheck",
+    shortDesc: "Tạo đề kiểm tra tương tự 100% cấu trúc từ đề gốc bất kỳ (15p, Giữa/Cuối kỳ, TS10, TN THPT, HSG)",
+    description: "Tự động phân tích đề gốc (PDF, Word, Ảnh hoặc Văn bản) thành Ma trận & Bản đặc tả (Giai đoạn 1), sau đó sinh đề mới đẳng cấu hoàn toàn về số liệu, hàm số, hình vẽ SVG và Hướng dẫn chấm chi tiết đến 0,25 điểm (Giai đoạn 2).",
+    steps: [
+      {
+        title: "Bước 1: Chọn chế độ đề phù hợp",
+        detail: "Chọn 1 trong 5 chế độ: Kiểm tra 15 phút (thường xuyên), Kiểm tra định kỳ (Giữa/Cuối kỳ CV 7991), Tuyển sinh 10, Tốt nghiệp THPT hoặc Học sinh giỏi."
+      },
+      {
+        title: "Bước 2: Tải lên hoặc dán đề gốc",
+        detail: "Bấm 'Xóa trắng / Nhập đề riêng' rồi tải tệp PDF/Word/Ảnh đề gốc của thầy cô (hoặc dùng ngay đề mẫu có sẵn để thử nghiệm)."
+      },
+      {
+        title: "Bước 3: Chạy AI & Xuất Word 3-in-1",
+        detail: "Chọn mức độ khó mong muốn, bấm 'Chạy Trọn Bộ 2 Giai Đoạn', xem 3 tab (Ma trận – Đề mới – Hướng dẫn chấm) và tải file Word Equation/MathType/Không kẻ bảng."
+      }
+    ],
+    tips: [
+      "Chọn riêng '1. Đề Kiểm tra 15 phút (Thường xuyên)' khi soạn bài kiểm tra ngắn đầu/cuối tiết, và '2. Đề Kiểm tra định kỳ (Giữa kỳ / Cuối kỳ)' cho đề 60–90 phút chuẩn CV 7991.",
+      "Có thể dùng nút 'Chỉ chạy GĐ 1' để xem và chỉnh Ma trận trước khi sinh đề ở Giai đoạn 2."
+    ],
+    youtubeUrl: ""
+  },
+  {
     id: "homeroom",
     title: "Mục 13: Sổ chủ nhiệm & Quản lý học sinh",
     category: "Công tác GV",

@@ -517,6 +517,28 @@ const markdownInlineComponents = {
       />
     );
   },
+  strong: ({ node, children, ...props }: any) => {
+    const extractText = (n: any): string => {
+      if (!n) return '';
+      if (typeof n === 'string' || typeof n === 'number') return String(n);
+      if (Array.isArray(n)) return n.map(extractText).join('');
+      if (React.isValidElement(n)) return extractText((n.props as any)?.children);
+      return '';
+    };
+    const txt = extractText(children).trim();
+    if (/^\s*\[Tích hợp giáo dục lòng yêu nước[^\]]*\]\s*:?\s*$/i.test(txt)) {
+      return (
+        <strong
+          data-patriotism-tag="true"
+          className="inline-block px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold"
+          {...cleanProps(props)}
+        >
+          {children}
+        </strong>
+      );
+    }
+    return <strong {...cleanProps(props)}>{children}</strong>;
+  },
 };
 
 const ChoiceListContext = React.createContext<boolean>(false);
@@ -596,6 +618,21 @@ const markdownFullComponents = {
     return <div {...cleanProps(props)}>{children}</div>;
   },
   span: markdownSpanRenderer,
+  strong: ({ node, children, ...props }: any) => {
+    const txt = getNodePlainText(children).trim();
+    if (/^\s*\[Tích hợp giáo dục lòng yêu nước[^\]]*\]\s*:?\s*$/i.test(txt)) {
+      return (
+        <strong
+          data-patriotism-tag="true"
+          className="inline-block px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold"
+          {...cleanProps(props)}
+        >
+          {children}
+        </strong>
+      );
+    }
+    return <strong {...cleanProps(props)}>{children}</strong>;
+  },
   code: markdownCodeRenderer,
   // @ts-ignore
   'svg-wrapper': ({ node }: any) => {

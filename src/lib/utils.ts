@@ -803,8 +803,8 @@ export function sanitizeLatexString(text: string): string {
   s = s.replace(/(?<=\d)\s*\^\s*circ\b/g, '^\\circ');
   s = s.replace(/\\(sin|cos|tan|cot|lim|ln|log|arcsin|arccos|arctan)(?!h\b)([A-Za-z])(?![a-zA-Z0-9])/g, (_m, fn, arg) => `\\${fn} ${arg}`);
 
-  // 3.5 Sửa lỗi chèn nhầm $$ giữa khối công thức liên tục (vd: \sin B$$ = \frac{c}{\sin C}):
-  s = s.replace(/([^$\n]+)\$\$\s*(=|\+|-|\*|\/|\\ne|\\ge|\\le|<|>|\\in|\\notin|\\frac|\\cdot)\s*/g, "$1 $2 ");
+  // 3.5 Sửa lỗi chèn nhầm $$ giữa khối công thức liên tục trên cùng một dòng (vd: \sin B$$ = \frac{c}{\sin C}), tuyệt đối không nuốt $$ qua dấu xuống dòng hoặc trước gạch đầu dòng / in đậm:
+  s = s.replace(/([^$\n]+)\$\$[ \t]*(=|\+|-(?!\s)|\*(?!\*)|\/|\\ne|\\ge|\\le|<|>|\\in|\\notin|\\frac|\\cdot)[ \t]*/g, "$1 $2 ");
 
   // 4. Chuẩn hóa môi trường bảng số liệu ghép nhóm \begin{array}... \end{array}
   s = normalizeArrayAndTableEnvironments(s);

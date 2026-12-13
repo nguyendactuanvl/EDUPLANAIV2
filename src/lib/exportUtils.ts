@@ -321,7 +321,10 @@ interface RunStyle {
   font?: string;
   superScript?: boolean;
   subScript?: boolean;
+  shadingFill?: string;
 }
+
+const PATRIOTISM_TAG_WORD_RE = /^\s*\[Tích hợp giáo dục lòng yêu nước[^\]]*\]\s*:?\s*$/i;
 
 export interface WordExportLayoutOptions {
   layout?: 'standard' | 'two-column';
@@ -1304,6 +1307,15 @@ function createTextRunsWithMathFont(
         superScript: style.superScript,
         subScript: style.subScript,
         color: style.color,
+        ...(style.shadingFill
+          ? {
+              shading: {
+                fill: style.shadingFill,
+                type: ShadingType.CLEAR,
+                color: 'auto',
+              },
+            }
+          : {}),
       })
     );
   }
@@ -1322,7 +1334,16 @@ function pushMarkdownFormattedTextRuns(
   for (const part of parts) {
     if (!part) continue;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      runs.push(...createTextRunsWithMathFont(part.slice(2, -2), { ...style, bold: true }));
+      const inner = part.slice(2, -2);
+      const isPatriotismTag = PATRIOTISM_TAG_WORD_RE.test(inner);
+      runs.push(
+        ...createTextRunsWithMathFont(
+          inner,
+          isPatriotismTag
+            ? { ...style, bold: true, color: '991B1B', shadingFill: 'FEF2F2' }
+            : { ...style, bold: true }
+        )
+      );
     } else {
       runs.push(...createTextRunsWithMathFont(part.replace(/\*{2,}/g, ''), style));
     }
@@ -1632,7 +1653,16 @@ function parseInlineContent(
     }
 
     if (tagName === 'STRONG' || tagName === 'B') {
-      return parseInlineChildSequence(Array.from(el.childNodes), { ...style, bold: true }, options);
+      const isPatriotismTag =
+        el.getAttribute('data-patriotism-tag') === 'true' ||
+        PATRIOTISM_TAG_WORD_RE.test(el.textContent || '');
+      return parseInlineChildSequence(
+        Array.from(el.childNodes),
+        isPatriotismTag
+          ? { ...style, bold: true, color: '991B1B', shadingFill: 'FEF2F2' }
+          : { ...style, bold: true },
+        options
+      );
     }
 
     if (tagName === 'EM' || tagName === 'I') {

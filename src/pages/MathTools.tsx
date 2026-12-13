@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, Suspense } from "react";
 import { 
   Calculator, BarChart3, ArrowUpDown, Plus, Trash2, Copy, Check, FileSpreadsheet, 
   HelpCircle, RefreshCw, Printer, Download, Sparkles, BookOpen, Layers, CheckCircle2, 
-  Info, AlertTriangle, Cpu, TrendingUp, SlidersHorizontal, ChevronRight, Compass, Wand2, Zap, Sigma, Loader2
+  Info, AlertTriangle, Cpu, TrendingUp, SlidersHorizontal, ChevronRight, Compass, Wand2, Zap, Sigma, Loader2, GitFork, Activity
 } from "lucide-react";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -21,6 +21,8 @@ import { VectorChapterTools } from "../components/math-tools/VectorChapterTools"
 import { FeatureQuickGuideBanner } from "../components/FeatureQuickGuideBanner";
 
 const IntegralCalculusTool = React.lazy(() => import("../components/math-tools/integral/IntegralCalculusTool"));
+const ProbabilityTreeTool = React.lazy(() => import("../components/math-tools/ProbabilityTreeTool"));
+const LimitsContinuityTool = React.lazy(() => import("../components/math-tools/LimitsContinuityTool"));
 
 
 // ==========================================
@@ -109,7 +111,7 @@ export function MathTools() {
   const [showCalculator, setShowCalculator] = useState(false);
   const [showGeoGebra, setShowGeoGebra] = useState(false);
 
-  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "sim_3d" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors" | "integral_calculus">("graphing");
+  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "sim_3d" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors" | "integral_calculus" | "probability_tree" | "limits_continuity">("probability_tree");
 
   // Main module view: Grade 10 (Ungrouped) or Grade 11-12 (Grouped)
   const [activeModule, setActiveModule] = useState<"grade10" | "grade11_12">("grade10");
@@ -799,7 +801,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
         <div className="max-w-7xl mx-auto mb-2">
           <FeatureQuickGuideBanner sectionId={mainSubsystem === 'statistics' ? 'statistics_grouped' : 'kshs_graphing'} />
         </div>
-        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="max-w-7xl mx-auto flex flex-col gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
               <Calculator className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -814,17 +816,17 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
                 </span>
               </div>
               <p className="text-[11px] sm:text-xs text-slate-500 hidden sm:block">
-                Thống kê số liệu rời rạc & ghép nhóm • Hỗ trợ vẽ hình 2D/3D & Khảo sát sự biến thiên hàm số (KSHS)
+                Thống kê số liệu rời rạc & ghép nhóm • Hỗ trợ vẽ hình 2D/3D, Sơ đồ cây Xác suất & Giới hạn – Liên tục 11
               </p>
             </div>
           </div>
 
-          {/* Sub-system Navigation Tabs (Tabs chính phân hệ - Nằm ngang vuốt trượt trên mobile) */}
-          <div className="flex overflow-x-auto no-scrollbar items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 gap-1 max-w-full">
+          {/* Sub-system Navigation Tabs (Hiển thị đầy đủ trên màn hình lớn, vuốt ngang trên mobile) */}
+          <div className="flex overflow-x-auto sm:flex-wrap no-scrollbar items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 gap-1 w-full">
             <button
               onClick={() => setMainSubsystem("graphing")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
                 mainSubsystem === "graphing"
                   ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/60"
                   : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
@@ -832,6 +834,45 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             >
               <Compass className="w-4 h-4 text-blue-600 shrink-0" />
               <span>1. Hỗ trợ Vẽ hình & KSHS</span>
+            </button>
+
+            <button
+              onClick={() => setMainSubsystem("integral_calculus")}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                mainSubsystem === "integral_calculus"
+                  ? "bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/60"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+              )}
+            >
+              <Sigma className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>2. ∫ Nguyên hàm - Tích phân 12</span>
+            </button>
+
+            <button
+              onClick={() => setMainSubsystem("probability_tree")}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                mainSubsystem === "probability_tree"
+                  ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/60"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+              )}
+            >
+              <GitFork className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>3. Sơ đồ cây Xác suất (10–11–12)</span>
+            </button>
+
+            <button
+              onClick={() => setMainSubsystem("limits_continuity")}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                mainSubsystem === "limits_continuity"
+                  ? "bg-white text-teal-700 shadow-xs ring-1 ring-teal-300"
+                  : "text-teal-800 bg-teal-50/70 hover:text-teal-950 hover:bg-teal-100/80 ring-1 ring-teal-200/70"
+              )}
+            >
+              <Activity className="w-4 h-4 text-teal-600 shrink-0" />
+              <span>4. Giới hạn &amp; Hàm số liên tục (Toán 11)</span>
             </button>
 
             <button
@@ -844,7 +885,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Sparkles className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
-              <span>2. Vẽ mô phỏng (AI)</span>
+              <span>5. Vẽ mô phỏng (AI)</span>
             </button>
 
             <button
@@ -857,7 +898,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>3. BBT AI</span>
+              <span>6. BBT AI</span>
             </button>
 
             <button
@@ -870,7 +911,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <BarChart3 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>4. Thống kê 10-11-12</span>
+              <span>7. Thống kê 10-11-12</span>
             </button>
 
             <button
@@ -883,7 +924,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Compass className="w-4 h-4 text-purple-600 shrink-0" />
-              <span>5. Minh họa Toán 10</span>
+              <span>8. Minh họa Toán 10</span>
             </button>
 
             <button
@@ -896,7 +937,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Layers className="w-4 h-4 text-teal-600 shrink-0" />
-              <span>6. Kho Mô Phỏng 3D Cắt Ghép & Tối Ưu</span>
+              <span>9. Kho Mô Phỏng 3D Cắt Ghép & Tối Ưu</span>
             </button>
 
             <button
@@ -909,7 +950,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Wand2 className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>7. ⚡ Sửa lỗi Toán 1-Click</span>
+              <span>10. ⚡ Sửa lỗi Toán 1-Click</span>
             </button>
 
             <button
@@ -922,20 +963,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>8. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
-            </button>
-
-            <button
-              onClick={() => setMainSubsystem("integral_calculus")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
-                mainSubsystem === "integral_calculus"
-                  ? "bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              )}
-            >
-              <Sigma className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>9. ∫ Nguyên hàm - Tích phân 12</span>
+              <span>11. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
             </button>
           </div>
         </div>
@@ -954,6 +982,20 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             </p>
           </div>
           <div className="flex overflow-x-auto no-scrollbar items-center gap-2 pb-0.5 sm:pb-0">
+            <button
+              onClick={() => setMainSubsystem("limits_continuity")}
+              className="px-3 py-1.5 bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-teal-400/50 shrink-0 whitespace-nowrap"
+              title="Mở công cụ Giới hạn & Hàm số liên tục (Toán 11)"
+            >
+              <Activity className="w-3.5 h-3.5 text-white shrink-0" /> Giới hạn &amp; Liên tục 11
+            </button>
+            <button
+              onClick={() => setMainSubsystem("probability_tree")}
+              className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-indigo-400/50 shrink-0 whitespace-nowrap"
+              title="Mở công cụ Sơ đồ cây Xác suất (Lớp 10–11–12, Toàn phần & Bayes)"
+            >
+              <GitFork className="w-3.5 h-3.5 text-white shrink-0" /> Sơ đồ cây Xác suất (10–11–12)
+            </button>
             <button
               onClick={() => setMainSubsystem("integral_calculus")}
               className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-emerald-400/50 shrink-0 whitespace-nowrap"
@@ -1095,6 +1137,46 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               }
             >
               <IntegralCalculusTool />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {/* RENDER PHÂN HỆ 10: SƠ ĐỒ CÂY XÁC SUẤT (TOÁN 10 – 11 – 12) */}
+      {mainSubsystem === "probability_tree" && (
+        <div className="flex-1 flex flex-col p-3 sm:p-5 max-w-7xl mx-auto w-full">
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 flex flex-col items-center justify-center gap-3 text-slate-600">
+                  <Loader2 className="w-7 h-7 animate-spin text-indigo-600" />
+                  <span className="text-sm font-bold text-slate-800">
+                    Đang tải công cụ Sơ đồ cây Xác suất (10–11–12)...
+                  </span>
+                </div>
+              }
+            >
+              <ProbabilityTreeTool />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {/* RENDER PHÂN HỆ 11: GIỚI HẠN & HÀM SỐ LIÊN TỤC (TOÁN 11) */}
+      {mainSubsystem === "limits_continuity" && (
+        <div className="flex-1 flex flex-col p-3 sm:p-5 max-w-7xl mx-auto w-full">
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 flex flex-col items-center justify-center gap-3 text-slate-600">
+                  <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
+                  <span className="text-sm font-bold text-slate-800">
+                    Đang tải công cụ Giới hạn &amp; Hàm số liên tục (Toán 11)...
+                  </span>
+                </div>
+              }
+            >
+              <LimitsContinuityTool />
             </Suspense>
           </ErrorBoundary>
         </div>

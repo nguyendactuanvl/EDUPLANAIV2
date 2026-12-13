@@ -5,6 +5,7 @@ export type {
 export { ISOMORPHIC_DIFFICULTY_OPTIONS } from "./isomorphicQualityHelpers";
 
 export type IsomorphicPresetId =
+  | "regular_15min"
   | "periodic_7991"
   | "grade10_entrance"
   | "thpt_graduation"
@@ -141,7 +142,7 @@ const PERIODIC_7991_BLUEPRINT: ExamBlueprint = {
     total_points: 10,
     exam_format: "Kết hợp Trắc nghiệm 3 phần (7,0 điểm) + Tự luận (3,0 điểm)",
     preset_id: "periodic_7991",
-    preset_name: "Đề Kiểm tra định kỳ (15p / Giữa kỳ / Cuối kỳ) - Chuẩn Công văn 7991/BGDĐT"
+    preset_name: "Đề Kiểm tra định kỳ (Giữa kỳ / Cuối kỳ) - Chuẩn Công văn 7991/BGDĐT"
   },
   sections: [
     {
@@ -1674,16 +1675,254 @@ const GIFTED_STUDENT_BLUEPRINT: ExamBlueprint = {
 const GIFTED_STUDENT_MATRIX_MD = buildMatrixMarkdownFromBlueprint(GIFTED_STUDENT_BLUEPRINT);
 
 // ============================================================================
-// DANH SÁCH 4 CHẾ ĐỘ PRESET CHÍNH THỨC KÈM ĐỀ MẪU CHUẨN 100% TỪ FILE GỐC
+// 0. BLUEPRINT MẪU: ĐỀ KIỂM TRA 15 PHÚT (KIỂM TRA THƯỜNG XUYÊN) - CHUẨN GDPT 2018
+// ============================================================================
+const REGULAR_15MIN_BLUEPRINT: ExamBlueprint = {
+  metadata: {
+    exam_title: "KIỂM TRA THƯỜNG XUYÊN 15 PHÚT - MÔN TOÁN 11",
+    grade: "Lớp 11",
+    subject: "Toán học",
+    duration: "15 phút",
+    total_points: 10,
+    exam_format: "Trắc nghiệm 3 phần ngắn gọn (7,0 điểm) + Tự luận ngắn (3,0 điểm)",
+    preset_id: "regular_15min",
+    preset_name: "Đề Kiểm tra 15 phút (Kiểm tra thường xuyên) - Chuẩn GDPT 2018"
+  },
+  sections: [
+    {
+      section_id: "PHẦN I",
+      title: "PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn",
+      format_type: "multiple_choice",
+      question_count: 6,
+      total_points: 3.0,
+      description: "6 câu trắc nghiệm 4 phương án A, B, C, D (0,5 điểm/câu)"
+    },
+    {
+      section_id: "PHẦN II",
+      title: "PHẦN II. Câu trắc nghiệm đúng sai",
+      format_type: "true_false",
+      question_count: 1,
+      total_points: 2.0,
+      description: "1 câu đúng/sai gồm 4 ý a, b, c, d (2,0 điểm)"
+    },
+    {
+      section_id: "PHẦN III",
+      title: "PHẦN III. Câu trắc nghiệm trả lời ngắn",
+      format_type: "short_answer",
+      question_count: 2,
+      total_points: 2.0,
+      description: "2 câu trả lời ngắn (1,0 điểm/câu)"
+    },
+    {
+      section_id: "PHẦN IV",
+      title: "PHẦN IV. Tự luận ngắn",
+      format_type: "essay",
+      question_count: 1,
+      total_points: 3.0,
+      description: "1 bài tự luận ngắn vận dụng trọng tâm bài học (3,0 điểm)"
+    }
+  ],
+  cognitive_ratio: {
+    nhan_biet_percent: 40,
+    thong_hieu_percent: 30,
+    van_dung_percent: 20,
+    van_dung_cao_percent: 10,
+    nhan_biet_points: 4.0,
+    thong_hieu_points: 3.0,
+    van_dung_points: 2.0,
+    van_dung_cao_points: 1.0
+  },
+  items: [
+    {
+      id: "I.1",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Hàm số lượng giác",
+      subtopic: "Tập xác định",
+      cognitive_level: "Nhận biết",
+      core_technique: "Xác định điều kiện có nghĩa của hàm tan/cot cơ bản",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "I.2",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Hàm số lượng giác",
+      subtopic: "Tính chẵn lẻ / Chu kỳ",
+      cognitive_level: "Nhận biết",
+      core_technique: "Nhận biết chu kỳ tuần hoàn của hàm sin(ax) hoặc cos(ax)",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "I.3",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Phương trình lượng giác cơ bản",
+      subtopic: "Nghiệm phương trình sin x = m",
+      cognitive_level: "Nhận biết",
+      core_technique: "Áp dụng trực tiếp công thức nghiệm phương trình lượng giác cơ bản",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "I.4",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Cấp số cộng",
+      subtopic: "Số hạng tổng quát",
+      cognitive_level: "Nhận biết",
+      core_technique: "Tính số hạng u_n từ u_1 và công sai d",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "I.5",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Cấp số cộng",
+      subtopic: "Tổng n số hạng đầu",
+      cognitive_level: "Thông hiểu",
+      core_technique: "Áp dụng công thức S_n với điều kiện cho trước",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "I.6",
+      section: "PHẦN I",
+      question_type: "multiple_choice",
+      points: 0.5,
+      topic: "Phương trình lượng giác",
+      subtopic: "Tìm số nghiệm trên đoạn",
+      cognitive_level: "Thông hiểu",
+      core_technique: "Giải phương trình lượng giác cơ bản và đếm nghiệm thuộc khoảng cho trước",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "II.1",
+      section: "PHẦN II",
+      question_type: "true_false",
+      points: 2.0,
+      topic: "Cấp số cộng",
+      subtopic: "Xác định u_1, d, số hạng tổng quát và tổng S_n",
+      cognitive_level: "Nhận biết - Thông hiểu - Vận dụng",
+      core_technique: "Giải hệ 2 phương trình tìm u_1, d và kiểm tra 4 mệnh đề a, b, c, d",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "III.1",
+      section: "PHẦN III",
+      question_type: "short_answer",
+      points: 1.0,
+      topic: "Phương trình lượng giác",
+      subtopic: "Tổng các nghiệm trên đoạn",
+      cognitive_level: "Thông hiểu",
+      core_technique: "Tìm tất cả nghiệm thuộc [0; 2pi] và tính tổng",
+      real_world_context: "",
+      visual_description: ""
+    },
+    {
+      id: "III.2",
+      section: "PHẦN III",
+      question_type: "short_answer",
+      points: 1.0,
+      topic: "Cấp số cộng thực tế",
+      subtopic: "Bài toán tăng đều theo chu kỳ",
+      cognitive_level: "Vận dụng",
+      core_technique: "Mô hình hóa tình huống thực tế thành cấp số cộng và tính tổng",
+      real_world_context: "Xếp ghế khán đài hoặc tiết kiệm tăng đều hàng tháng",
+      visual_description: ""
+    },
+    {
+      id: "IV.1",
+      section: "PHẦN IV",
+      question_type: "essay",
+      points: 3.0,
+      topic: "Phương trình lượng giác & Ứng dụng",
+      subtopic: "Giải phương trình lượng giác đưa về phương trình cơ bản",
+      cognitive_level: "Vận dụng - Vận dụng cao",
+      core_technique: "Biến đổi công thức lượng giác, giải nghiệm tổng quát và chọn nghiệm thỏa điều kiện",
+      real_world_context: "",
+      visual_description: ""
+    }
+  ]
+};
+
+const REGULAR_15MIN_MATRIX_MD = buildMatrixMarkdownFromBlueprint(REGULAR_15MIN_BLUEPRINT);
+
+// ============================================================================
+// DANH SÁCH 5 CHẾ ĐỘ PRESET CHÍNH THỨC KÈM ĐỀ MẪU CHUẨN 100%
 // ============================================================================
 export const ISOMORPHIC_PRESETS: IsomorphicPresetConfig[] = [
   {
+    id: "regular_15min",
+    shortTitle: "1. Đề Kiểm tra 15 phút (Thường xuyên)",
+    fullTitle: "Đề Kiểm tra 15 phút (Kiểm tra thường xuyên) - Chuẩn GDPT 2018",
+    badge: "KT Thường xuyên",
+    description:
+      "Kiểm tra nhanh 15 phút đánh giá thường xuyên theo từng bài/chủ đề (6 câu ABCD + 1 câu Đúng/Sai + 2 câu Trả lời ngắn + 1 bài Tự luận ngắn, hoặc bám sát đúng cấu trúc đề 15p gốc bạn tải lên).",
+    standardsNote: "40% NB - 30% TH - 20% VD - 10% VDC | 15 phút • 10đ",
+    defaultDuration: "15 phút",
+    defaultTotalPoints: 10,
+    defaultSchoolName: "TRƯỜNG THPT NGUYỄN HUỆ",
+    defaultSchoolSubName: "TỔ TOÁN - KIỂM TRA THƯỜNG XUYÊN",
+    defaultExamCode: "151",
+    sampleBlueprint: REGULAR_15MIN_BLUEPRINT,
+    sampleMatrixMarkdown: REGULAR_15MIN_MATRIX_MD,
+    sampleSourceExamText: `TRƯỜNG THPT NGUYỄN HUỆ — TỔ TOÁN
+KIỂM TRA THƯỜNG XUYÊN (15 PHÚT) - NĂM HỌC 2026 - 2027
+Môn: TOÁN, Lớp 11 | Thời gian: 15 phút (Không kể thời gian phát đề)
+Mã đề: 151
+
+PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (3,0 điểm). Thí sinh trả lời từ câu 1 đến câu 6. Mỗi câu hỏi thí sinh chỉ chọn một phương án.
+Câu 1. Tập xác định của hàm số $y = \\tan x$ là
+A. $\\mathbb{R} \\setminus \\{k\\pi \\mid k \\in \\mathbb{Z}\\}$.
+B. $\\mathbb{R} \\setminus \\{\\frac{\\pi}{2} + k\\pi \\mid k \\in \\mathbb{Z}\\}$.
+C. $\\mathbb{R}$.
+D. $\\mathbb{R} \\setminus \\{2k\\pi \\mid k \\in \\mathbb{Z}\\}$.
+Câu 2. Chu kì của hàm số $y = \\sin 2x$ là
+A. $\\frac{\\pi}{2}$.   B. $4\\pi$.   C. $\\pi$.   D. $2\\pi$.
+Câu 3. Nghiệm của phương trình $\\sin x = \\frac{1}{2}$ là
+A. $x = \\frac{\\pi}{6} + k2\\pi$ hoặc $x = \\frac{5\\pi}{6} + k2\\pi$ ($k \\in \\mathbb{Z}$).
+B. $x = \\frac{\\pi}{3} + k2\\pi$ hoặc $x = \\frac{2\\pi}{3} + k2\\pi$ ($k \\in \\mathbb{Z}$).
+C. $x = \\pm\\frac{\\pi}{6} + k2\\pi$ ($k \\in \\mathbb{Z}$).
+D. $x = \\frac{\\pi}{6} + k\\pi$ ($k \\in \\mathbb{Z}$).
+Câu 4. Cho cấp số cộng $(u_n)$ có $u_1 = 4$ và công sai $d = 3$. Số hạng $u_8$ bằng
+A. $25$.   B. $21$.   C. $28$.   D. $24$.
+Câu 5. Cho cấp số cộng $(u_n)$ có $u_1 = 2$ và $d = 5$. Tổng $10$ số hạng đầu tiên của cấp số cộng này bằng
+A. $245$.   B. $250$.   C. $235$.   D. $220$.
+Câu 6. Số nghiệm của phương trình $\\cos x = 0$ trên đoạn $[0; 2\\pi]$ là
+A. $1$.   B. $2$.   C. $3$.   D. $4$.
+
+PHẦN II. Câu trắc nghiệm đúng sai (2,0 điểm). Thí sinh trả lời Câu 1. Trong mỗi ý a), b), c), d), thí sinh chọn đúng hoặc sai.
+Câu 1. Cho cấp số cộng $(u_n)$ thỏa mãn $\\begin{cases} u_2 + u_4 = 14 \\\\ u_3 + u_5 = 20 \\end{cases}$. Khi đó:
+a) Công sai của cấp số cộng là $d = 3$.
+b) Số hạng đầu của cấp số cộng là $u_1 = 1$.
+c) Số hạng thứ $10$ của cấp số cộng là $u_{10} = 28$.
+d) Tổng $15$ số hạng đầu của cấp số cộng là $S_{15} = 330$.
+
+PHẦN III. Câu trắc nghiệm trả lời ngắn (2,0 điểm). Thí sinh trả lời từ câu 1 đến câu 2.
+Câu 1. Tìm số nghiệm của phương trình $2\\sin x - \\sqrt{3} = 0$ trên đoạn $[0; 3\\pi]$.
+Câu 2. Một rạp hát có hàng ghế đầu gồm $18$ ghế, mỗi hàng ghế sau nhiều hơn hàng ghế ngay trước nó $2$ ghế. Hỏi $10$ hàng ghế đầu tiên của rạp hát có tổng cộng bao nhiêu ghế?
+
+PHẦN IV. Tự luận (3,0 điểm).
+Bài 1. Giải phương trình lượng giác $\\cos\\left(2x - \\frac{\\pi}{3}\\right) = \\frac{1}{2}$ và tìm các nghiệm của phương trình thuộc khoảng $(0; \\pi)$.`
+  },
+  {
     id: "periodic_7991",
-    shortTitle: "1. Đề Kiểm tra định kỳ (15p / Giữa kỳ / Cuối kỳ)",
-    fullTitle: "Đề Kiểm tra định kỳ (15p / Giữa kỳ / Cuối kỳ) - Chuẩn Công văn 7991/BGDĐT",
+    shortTitle: "2. Đề Kiểm tra định kỳ (Giữa kỳ / Cuối kỳ)",
+    fullTitle: "Đề Kiểm tra định kỳ (Giữa kỳ / Cuối kỳ) - Chuẩn Công văn 7991/BGDĐT",
     badge: "CV 7991/BGDĐT",
     description:
-      "Chuẩn ma trận & bản đặc tả Công văn 7991/BGDĐT (Mẫu Giữa kỳ 1 Toán 11 THPT Nguyễn Huệ Huế 2026-2027: 12 câu ABCD + 2 câu Đúng/Sai + 4 câu Trả lời ngắn + 3 bài Tự luận).",
+      "Chuẩn ma trận & bản đặc tả Công văn 7991/BGDĐT dành riêng cho kiểm tra Giữa kỳ & Cuối kỳ (Mẫu Giữa kỳ 1 Toán 11 THPT Nguyễn Huệ Huế 2026-2027: 12 câu ABCD + 2 câu Đúng/Sai + 4 câu Trả lời ngắn + 3 bài Tự luận).",
     standardsNote: "40% NB - 30% TH - 20% VD - 10% VDC | 12+2+4 TN & 3 TL",
     defaultDuration: "90 phút",
     defaultTotalPoints: 10,
@@ -1770,7 +2009,7 @@ b) Chủ cửa hàng đặt mục tiêu bán được tổng cộng $7000$ sản
   },
   {
     id: "grade10_entrance",
-    shortTitle: "2. Đề Tuyển sinh lớp 10",
+    shortTitle: "3. Đề Tuyển sinh lớp 10",
     fullTitle: "Đề Thi Tuyển sinh vào lớp 10 THPT - Sở GD&ĐT TP Huế (Thang điểm 10)",
     badge: "Tuyển sinh 10",
     description:
@@ -1824,7 +2063,7 @@ Bạn Bình có hai ly thủy tinh. Biết rằng phần chứa nước của ha
   },
   {
     id: "thpt_graduation",
-    shortTitle: "3. Đề Tốt nghiệp THPT",
+    shortTitle: "4. Đề Tốt nghiệp THPT",
     fullTitle: "Đề Thi Tốt nghiệp THPT 2026 - Đề Chính thức Bộ GD&ĐT (Mã 0101)",
     badge: "TN THPT 2026",
     description:
@@ -1925,7 +2164,7 @@ Câu 6. Một công ty nông sản có công suất chế biến không quá $20
   },
   {
     id: "gifted_student",
-    shortTitle: "4. Đề Học sinh giỏi (THCS / THPT)",
+    shortTitle: "5. Đề Học sinh giỏi (THCS / THPT)",
     fullTitle: "Đề Thi Chọn Học sinh giỏi THPT Cấp Thành phố - Sở GD&ĐT TP Huế (Thang 20đ)",
     badge: "Đề HSG 20đ",
     description:

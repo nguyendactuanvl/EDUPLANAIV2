@@ -29,6 +29,7 @@ import {
 import mammoth from "mammoth";
 import { apiFetch } from "../../lib/apiFetch";
 import { MarkdownRenderer, typesetMathJax } from "../../components/MarkdownRenderer";
+import { FeatureQuickGuideBanner } from "../../components/FeatureQuickGuideBanner";
 import { exportHtmlToWord } from "../../lib/exportUtils";
 import { printElement } from "../../lib/print";
 import { unflattenMarkdownTables } from "../../lib/bbtRenderer";
@@ -230,23 +231,21 @@ function shuffleExamMarkdownForNewCode(
 }
 
 export function IsomorphicExamGenerator() {
-  // 1. Selected Preset (4 Core Modes)
-  const [selectedPreset, setSelectedPreset] = useState<IsomorphicPresetId>("periodic_7991");
+  // 1. Selected Preset (5 Core Modes: 15p Thường xuyên, Định kỳ GK/CK, TS10, TN THPT, HSG)
+  const initialPreset =
+    ISOMORPHIC_PRESETS.find((p) => p.id === "periodic_7991") || ISOMORPHIC_PRESETS[0];
+  const [selectedPreset, setSelectedPreset] = useState<IsomorphicPresetId>(initialPreset.id);
 
   // 2. Source Input (Upload PDF / Word / Image or Paste Text)
   const [sourceOrigin, setSourceOrigin] = useState<"sample" | "custom">("sample");
-  const [sourceText, setSourceText] = useState<string>(
-    ISOMORPHIC_PRESETS[0].sampleSourceExamText
-  );
+  const [sourceText, setSourceText] = useState<string>(initialPreset.sampleSourceExamText);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedSourceFile[]>([]);
   const [isReadingFile, setIsReadingFile] = useState<boolean>(false);
 
   // 3. School / Header customization
-  const [schoolName, setSchoolName] = useState<string>(ISOMORPHIC_PRESETS[0].defaultSchoolName);
-  const [schoolSubName, setSchoolSubName] = useState<string>(
-    ISOMORPHIC_PRESETS[0].defaultSchoolSubName
-  );
-  const [examCode, setExamCode] = useState<string>(ISOMORPHIC_PRESETS[0].defaultExamCode);
+  const [schoolName, setSchoolName] = useState<string>(initialPreset.defaultSchoolName);
+  const [schoolSubName, setSchoolSubName] = useState<string>(initialPreset.defaultSchoolSubName);
+  const [examCode, setExamCode] = useState<string>(initialPreset.defaultExamCode);
   const [difficultyMode, setDifficultyMode] = useState<IsomorphicDifficultyMode>("same_as_original");
   const [customNotes, setCustomNotes] = useState<string>("");
 
@@ -686,6 +685,13 @@ export function IsomorphicExamGenerator() {
         </div>
       )}
 
+      {/* Hướng dẫn sử dụng nhanh ngay trên cùng - dễ quan sát và thao tác */}
+      <FeatureQuickGuideBanner
+        sectionId="isomorphic_exam"
+        titleOverride="Hướng dẫn sử dụng Mục 5b: Tạo Đề Tương Tự (Đề Đẳng Cấu)"
+        className="!mb-0"
+      />
+
       {/* Header Banner */}
       <div className="rounded-2xl bg-gradient-to-r from-indigo-950 via-slate-900 to-emerald-950 border border-indigo-700/50 p-6 shadow-2xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -756,19 +762,19 @@ export function IsomorphicExamGenerator() {
           </div>
         </div>
 
-        {/* QUICK-SELECT 4 PRESETS BAR */}
+        {/* QUICK-SELECT 5 PRESETS BAR */}
         <div className="mt-6 pt-5 border-t border-slate-800">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-emerald-400" />
-              Chọn nhanh 4 Chế độ Ra đề Đẳng cấu (Preset chuẩn Bộ/Sở GD&ĐT):
+              Chọn nhanh 5 Chế độ Ra đề Đẳng cấu (Preset chuẩn Bộ/Sở GD&ĐT):
             </span>
             <span className="text-xs text-slate-400">
               Đang chọn: <strong className="text-emerald-400">{currentPresetConfig.fullTitle}</strong>
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {ISOMORPHIC_PRESETS.map((preset) => {
               const isSelected = selectedPreset === preset.id;
               return (

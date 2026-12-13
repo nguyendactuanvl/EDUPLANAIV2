@@ -101,6 +101,9 @@ async function startServer() {
       if (req.path.startsWith("/api/") || req.path === "/api") {
         return next();
       }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
       try {
         const vite = await getVite();
         return vite.middlewares(req, res, next);
@@ -116,7 +119,10 @@ async function startServer() {
         const vite = await getVite();
         let template = fs.readFileSync(indexPath, "utf-8");
         template = await vite.transformIndexHtml(url, template);
-        res.status(200).set({ "Content-Type": "text/html" }).end(template);
+        res.status(200).set({
+          "Content-Type": "text/html",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        }).end(template);
       } catch (e) {
         try {
           const vite = await getVite();

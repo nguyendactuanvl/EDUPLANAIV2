@@ -2771,6 +2771,75 @@ ${exampleBlocks.join(',\n')}
   });
 });
 
+const PATRIOTISM_LEVEL_DESCRIPTIONS: Record<string, { label: string; guidance: string }> = {
+  auto: {
+    label: "Tự động đề xuất phù hợp đặc thù bài học",
+    guidance: "Tự đánh giá đặc thù bài học để lựa chọn mức độ tích hợp (Liên hệ, Bộ phận hoặc Toàn phần) tự nhiên, hợp lý, không gượng ép và ghi rõ mức độ đề xuất ngay tại mục Mục tiêu/Phẩm chất."
+  },
+  lien_he: {
+    label: "Mức độ Liên hệ",
+    guidance: "Lồng ghép tự nhiên thông qua ngữ liệu, ví dụ thực tiễn, bài toán ứng dụng, tình huống khởi động hoặc thông điệp ngắn gọn (khoảng 3–5 phút) ở Hoạt động Khởi động, Luyện tập hoặc Vận dụng mà không làm thay đổi cấu trúc kiến thức chính."
+  },
+  bo_phan: {
+    label: "Mức độ Bộ phận",
+    guidance: "Thiết kế một tiểu mục kiến thức hoặc ít nhất 01 nhiệm vụ/hoạt động học tập trọn vẹn (có đủ a) Mục tiêu, b) Nội dung, c) Sản phẩm có lời giải/tiêu chí chi tiết, d) 4 bước Tổ chức thực hiện) gắn trực tiếp với nội dung giáo dục lòng yêu nước và yêu cầu cần đạt chuyên môn."
+  },
+  toan_phan: {
+    label: "Mức độ Toàn phần",
+    guidance: "Xây dựng mạch ngữ liệu, bối cảnh thực tiễn và hệ thống nhiệm vụ xuyên suốt các hoạt động của tiết học xoay quanh chủ đề giáo dục lòng yêu nước, đồng thời vẫn đảm bảo đạt 100% yêu cầu cần đạt kiến thức/kỹ năng chuyên môn của bài học."
+  }
+};
+
+const PATRIOTISM_TOPIC_DESCRIPTIONS: Record<string, { label: string; guidance: string }> = {
+  auto: {
+    label: "Tự động chọn ngữ liệu phù hợp bài học",
+    guidance: "Tự lựa chọn bối cảnh/ngữ liệu Việt Nam tiêu biểu, xác thực và sát nhất với nội dung chuyên môn của bài học (văn hóa, lịch sử, thiên nhiên, kinh tế - khoa học kỹ thuật hoặc gương sáng Việt Nam)."
+  },
+  di_san_dia_phuong: {
+    label: "Di sản & Văn hóa địa phương",
+    guidance: "Ưu tiên sử dụng ngữ liệu về di sản văn hóa vật thể/phi vật thể, kiến trúc truyền thống, lễ hội, làng nghề, danh thắng và bản sắc địa phương của Việt Nam."
+  },
+  chu_quyen_thien_nhien: {
+    label: "Chủ quyền biển đảo & Thiên nhiên",
+    guidance: "Ưu tiên sử dụng ngữ liệu về chủ quyền biển đảo thiêng liêng của Tổ quốc (Hoàng Sa, Trường Sa, vùng biển Việt Nam), cảnh quan thiên nhiên, tài nguyên và bảo vệ môi trường sinh thái đất nước."
+  },
+  thanh_tuu_viet_nam: {
+    label: "Thành tựu Việt Nam & Khát vọng cống hiến",
+    guidance: "Ưu tiên sử dụng ngữ liệu về các thành tựu phát triển kinh tế, khoa học - công nghệ, hạ tầng, chuyển đổi số, đổi mới sáng tạo của Việt Nam và khát vọng cống hiến xây dựng đất nước của thế hệ trẻ."
+  },
+  tu_tuong_hcm: {
+    label: "Tư tưởng, đạo đức Hồ Chí Minh",
+    guidance: "Ưu tiên lồng ghép tự nhiên những câu chuyện, lời dạy, tấm gương học tập, lao động, rèn luyện và tinh thần yêu nước của Chủ tịch Hồ Chí Minh phù hợp với nội dung bài học."
+  }
+};
+
+function buildPatriotismIntegrationBlock(opts: {
+  enabled: boolean;
+  level?: string;
+  topic?: string;
+  subject?: string;
+  grade?: string | number;
+  lesson?: string;
+}): string {
+  if (!opts.enabled) return "";
+  const levelKey = typeof opts.level === "string" && PATRIOTISM_LEVEL_DESCRIPTIONS[opts.level] ? opts.level : "auto";
+  const topicKey = typeof opts.topic === "string" && PATRIOTISM_TOPIC_DESCRIPTIONS[opts.topic] ? opts.topic : "auto";
+  const levelInfo = PATRIOTISM_LEVEL_DESCRIPTIONS[levelKey];
+  const topicInfo = PATRIOTISM_TOPIC_DESCRIPTIONS[topicKey];
+  const subjectText = opts.subject || "học";
+  const gradeText = opts.grade || "10";
+  const lessonText = opts.lesson || "bài học";
+
+  return `
+TÍCH HỢP BẮT BUỘC GIÁO DỤC LÒNG YÊU NƯỚC (CHUẨN THÔNG TƯ 32/2018/TT-BGDĐT, QUYẾT ĐỊNH 2546/QĐ-BGDĐT & CÔNG VĂN 5208/BGDĐT-GDPT):
+- **Mức độ tích hợp áp dụng:** ${levelInfo.label} — ${levelInfo.guidance}
+- **Chủ đề ngữ liệu ưu tiên:** ${topicInfo.label} — ${topicInfo.guidance}
+- **Trong phần "I. MỤC TIÊU" -> mục "3. Phẩm chất":** BẮT BUỘC cụ thể hóa rõ ràng biểu hiện của phẩm chất **Yêu nước** (tình yêu quê hương, đất nước, niềm tự hào dân tộc, ý thức giữ gìn bản sắc/chủ quyền và trách nhiệm công dân xây dựng Tổ quốc) gắn sát với bài "${lessonText}" môn ${subjectText} (Lớp ${gradeText}), nêu rõ mức độ tích hợp áp dụng.
+- **Trong phần "III. TIẾN TRÌNH DẠY HỌC":** Lồng ghép ngữ liệu, tình huống thực tiễn, bài toán ứng dụng hoặc nhiệm vụ học tập giáo dục lòng yêu nước một cách tự nhiên, chuẩn xác khoa học và sư phạm, tuyệt đối không gượng ép, không làm vỡ cấu trúc 4 hoạt động/4 bước chuẩn Công văn 5512 hay định dạng công thức toán học LaTeX ($...$, $$...$$).
+- **QUY ĐỊNH ĐÁNH DẤU BẮT BUỘC ĐỂ NHẬN DIỆN VÀ XUẤT WORD:** Tại MỌI vị trí có lồng ghép nội dung giáo dục lòng yêu nước trong tiến trình dạy học (và trong Mục tiêu phẩm chất nếu phù hợp), BẮT BUỘC đặt chính xác nhãn Markdown in đậm: **[Tích hợp giáo dục lòng yêu nước]** ngay đầu ý/nhiệm vụ hoặc câu dẫn tích hợp (ví dụ: "**[Tích hợp giáo dục lòng yêu nước]** Tình huống thực tế về..."). TUYỆT ĐỐI KHÔNG dùng mã HTML inline như <mark>, <span> hay style nội tuyến.
+`;
+}
+
 app.all("/api/upgrade-lesson-plan", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -2783,7 +2852,18 @@ app.all("/api/upgrade-lesson-plan", async (req, res) => {
   }
   
   try {
-    const { lesson, subject, grade = "10", templateMode = 'uploaded', customTemplateInstructions = '', includeInclusiveEducation = false, integrateCyberSafetyNLS = false } = req.body || {};
+    const {
+      lesson,
+      subject,
+      grade = "10",
+      templateMode = 'uploaded',
+      customTemplateInstructions = '',
+      includeInclusiveEducation = false,
+      integrateCyberSafetyNLS = false,
+      integratePatriotism = false,
+      patriotismLevel = 'auto',
+      patriotismTopic = 'auto'
+    } = req.body || {};
     const files = resolveFiles(req.body);
 
     const cyberSafetyNlsBlock = integrateCyberSafetyNLS === true ? `
@@ -2791,6 +2871,15 @@ TÍCH HỢP BẮT BUỘC NĂNG LỰC AN TOÀN MẠNG (KHUNG NĂNG LỰC SỐ - T
 - Trong phần **I. MỤC TIÊU** (mục Năng lực): BẮT BUỘC bổ sung tiểu mục riêng mang tên **Năng lực số & An toàn mạng**, nêu cụ thể năng lực bảo mật dữ liệu cá nhân/học tập, nhận diện rủi ro số (liên kết độc hại, dữ liệu sai lệch/ảo giác AI, lừa đảo trực tuyến), và tuân thủ bản quyền/đạo đức số phù hợp đặc thù môn ${subject || "học"} (Lớp ${grade}, lứa tuổi THPT).
 - Trong phần **Tiến trình dạy học** (tại **Hoạt động Luyện tập** hoặc **Hoạt động Vận dụng**): BẮT BUỘC thiết kế **ít nhất 01 nhiệm vụ học tập thực hành cụ thể** (có đủ Mục tiêu, Nội dung, Sản phẩm/đáp án chi tiết và 4 bước Tổ chức thực hiện) yêu cầu học sinh trực tiếp thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, kiểm chứng nguồn tin/AI, hoặc bản quyền và đạo đức số) gắn tự nhiên, logic với nội dung chuyên môn của bài học "${lesson}".
 ` : '';
+
+    const patriotismBlock = buildPatriotismIntegrationBlock({
+      enabled: integratePatriotism === true,
+      level: patriotismLevel,
+      topic: patriotismTopic,
+      subject,
+      grade,
+      lesson
+    });
 
     const inclusiveEducationBlock = includeInclusiveEducation === true ? `
 ĐIỀU CHỈNH KẾ HOẠCH DẠY HỌC CHO HỌC SINH KHUYẾT TẬT HÒA NHẬP (BẮT BUỘC BỔ SUNG THÀNH MỤC IV HOẶC MỤC RIÊNG CUỐI GIÁO ÁN CHO MỌI MÔN HỌC/HOẠT ĐỘNG):
@@ -2846,6 +2935,7 @@ HƯỚNG DẪN CHI TIẾT:
 4. **Nổi bật Năng lực số và Năng lực AI**: Khi nhắc đến bất kỳ phần mềm, công cụ thiết bị số, Năng lực số hoặc công cụ AI nào (đặc biệt là những cái bạn vừa bổ sung), BẮT BUỘC định dạng bằng Markdown in đậm chuẩn: **[Tên công cụ / NLS / AI]** (TUYỆT ĐỐI CẤM dùng mã HTML inline như <mark style="..."> hay <span>).
 ${templateDirective}
 ${cyberSafetyNlsBlock}
+${patriotismBlock}
 ${inclusiveEducationBlock}
 ${MATH_FORMATTING_RULES}
 ${EXACT_MATH_VISUAL_DIRECTIVE}
@@ -3237,6 +3327,9 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
     const textbook = req.body.textbook || "Kết nối tri thức với cuộc sống";
     const includeInclusiveEducation = req.body.includeInclusiveEducation === true;
     const integrateCyberSafetyNLS = req.body.integrateCyberSafetyNLS === true;
+    const integratePatriotism = req.body.integratePatriotism === true;
+    const patriotismLevel = typeof req.body.patriotismLevel === "string" ? req.body.patriotismLevel : "auto";
+    const patriotismTopic = typeof req.body.patriotismTopic === "string" ? req.body.patriotismTopic : "auto";
     const templateName = typeof req.body.templateName === "string" ? req.body.templateName.trim() : "";
     const templateStandardRef = typeof req.body.templateStandardRef === "string" ? req.body.templateStandardRef.trim() : "";
     const templatePromptDirective = typeof req.body.templatePromptDirective === "string" ? req.body.templatePromptDirective.trim() : "";
@@ -3253,6 +3346,19 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
 - **Trong phần "III. TIẾN TRÌNH DẠY HỌC" (tại Hoạt động 3: Luyện tập hoặc Hoạt động 4: Vận dụng)**: BẮT BUỘC thiết kế **ít nhất 01 nhiệm vụ học tập thực hành cụ thể** (trình bày đầy đủ 4 mục a, b, c có đáp án/tiêu chí cụ thể, d đủ 4 bước Tổ chức thực hiện) yêu cầu học sinh trực tiếp thực hành kỹ năng an toàn thông tin (ví dụ: ẩn danh/bảo mật dữ liệu cá nhân khi xử lý số liệu hay chia sẻ sản phẩm số, nhận diện rủi ro lừa đảo/dữ liệu sai lệch hoặc ảo giác AI, tuân thủ bản quyền, trích dẫn nguồn và ứng xử có đạo đức trên không gian mạng).
 - **Tính tự nhiên & sư phạm**: Nhiệm vụ an toàn mạng PHẢI lồng ghép tự nhiên, gắn liền chặt chẽ với kiến thức chuyên môn bài "${lesson}" môn ${subject} (Lớp ${grade}), tuyệt đối không viết gượng ép hoặc tách rời mục tiêu bài học.`
       : "";
+
+    const patriotismSystemBlock = integratePatriotism
+      ? `\n\n${integrateCyberSafetyNLS ? "7" : "6"}. ${buildPatriotismIntegrationBlock({
+          enabled: true,
+          level: patriotismLevel,
+          topic: patriotismTopic,
+          subject,
+          grade,
+          lesson
+        }).trim()}`
+      : "";
+    const patriotismLevelLabel = PATRIOTISM_LEVEL_DESCRIPTIONS[patriotismLevel]?.label || PATRIOTISM_LEVEL_DESCRIPTIONS.auto.label;
+    const patriotismTopicLabel = PATRIOTISM_TOPIC_DESCRIPTIONS[patriotismTopic]?.label || PATRIOTISM_TOPIC_DESCRIPTIONS.auto.label;
 
     const inclusiveEducationBlock = includeInclusiveEducation ? `
 
@@ -3324,7 +3430,7 @@ CÁC NGUYÊN TẮC CỐT LÕI BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT:
 - Soạn đầy đủ, chi tiết từ đầu đến cuối cho tất cả các tiết (từ Tiết 1 đến Tiết ${periods}).
 - Tuyệt đối KHÔNG viết tóm tắt, KHÔNG để dấu ba chấm (...), KHÔNG ghi "(tương tự tiết 1)".
 - Đảm bảo công thức toán học dùng chuẩn LaTeX kẹp trong $...$ hoặc $$...$$.
-- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}${cyberSafetyNlsSystemBlock}`;
+- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}${cyberSafetyNlsSystemBlock}${patriotismSystemBlock}`;
 
     const prompt = `Hãy biên soạn toàn diện KẾ HOẠCH BÀI DẠY chuẩn Công văn 5512/BGDĐT-GDTrH${templateName ? ` theo khung mẫu "${templateName}"` : ''} và bộ sách "${textbook}" cho bài học sau:
 
@@ -3340,6 +3446,7 @@ ${digitalComp ? `- Năng lực số (NLS) cần lồng ghép: ${digitalComp}` : 
 ${aiComp ? `- Năng lực Trí tuệ nhân tạo (AI) cần lồng ghép: ${aiComp}` : ''}
 ${stem ? `- Định hướng STEM/STEAM: ${stem}` : ''}
 ${integrateCyberSafetyNLS ? `- Tích hợp Năng lực an toàn mạng (NLS): BẬT — BẮT BUỘC có tiểu mục **Năng lực số & An toàn mạng** trong phần I. Mục tiêu và thiết kế ít nhất 01 nhiệm vụ thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) ở Hoạt động Luyện tập hoặc Vận dụng phù hợp đặc thù môn ${subject} (Lớp ${grade}).` : ''}
+${integratePatriotism ? `- Tích hợp giáo dục lòng yêu nước (Thông tư 32, QĐ 2546/QĐ-BGDĐT & CV 5208/BGDĐT-GDPT): BẬT — Mức độ: ${patriotismLevelLabel}; Chủ đề ngữ liệu ưu tiên: ${patriotismTopicLabel}. BẮT BUỘC làm rõ phẩm chất **Yêu nước** ở mục I.3 và đánh dấu mọi vị trí tích hợp trong tiến trình dạy học bằng nhãn in đậm chuẩn **[Tích hợp giáo dục lòng yêu nước]**.` : ''}
 ${templateDirectiveBlock}
 
 CẤU TRÚC KẾ HOẠCH BÀI DẠY BẮT BUỘC (VIẾT CHI TIẾT TOÀN DIỆN TỪ TIẾT 1 ĐẾN TIẾT ${periods}):
@@ -3357,7 +3464,7 @@ ${templateName ? `**Khung mẫu:** ${templateName}${templateStandardRef ? ` (${t
    - **Năng lực đặc thù (${subject}):** Nêu rõ các năng lực thành phần chuyên môn môn học.
    - **Năng lực số (NLS):** Chỉ báo và thao tác số học sinh vận dụng.
 ${integrateCyberSafetyNLS ? `   - **Năng lực số & An toàn mạng:** Chỉ báo cụ thể về bảo mật dữ liệu, nhận diện rủi ro số, kiểm chứng thông tin và tuân thủ bản quyền/đạo đức số gắn với môn ${subject} (Lớp ${grade}).\n` : ''}   - **Năng lực AI:** Năng lực xây dựng câu lệnh prompt, kiểm chứng, phản biện kết quả của AI.
-3. **Phẩm chất:** Chăm chỉ, trung thực, trách nhiệm, nhân ái.
+3. **Phẩm chất:** ${integratePatriotism ? `**Yêu nước** (nêu rõ biểu hiện cụ thể theo TT 32, QĐ 2546 & CV 5208 và mức độ tích hợp: ${patriotismLevelLabel}; chủ đề: ${patriotismTopicLabel}), chăm chỉ, trung thực, trách nhiệm, nhân ái.` : `Chăm chỉ, trung thực, trách nhiệm, nhân ái.` }
 
 ## II. THIẾT BỊ DẠY HỌC VÀ HỌC LIỆU
 1. **Giáo viên:** Máy chiếu/ti vi tương tác, bài giảng điện tử, phiếu học tập số (Google Forms/Quizizz), máy tính kết nối mạng, câu lệnh mẫu (prompts) cho AI, phần mềm dạy học (GeoGebra/Desmos).
@@ -3527,13 +3634,26 @@ app.all("/api/continue-lesson-plan", async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   return keepAliveExecute(req, res, async () => {
-    const { existingContent = "", lesson = "Bài học", periods = 4, subject = "Toán", grade = "10", integrateCyberSafetyNLS = false } = req.body || {};
+    const {
+      existingContent = "",
+      lesson = "Bài học",
+      periods = 4,
+      subject = "Toán",
+      grade = "10",
+      integrateCyberSafetyNLS = false,
+      integratePatriotism = false,
+      patriotismLevel = "auto",
+      patriotismTopic = "auto"
+    } = req.body || {};
 
     if (!existingContent) {
       return res.status(400).json({ error: "Thiếu nội dung giáo án dở dang để viết tiếp." });
     }
 
     const lastChunk = existingContent.slice(-1500);
+    const patriotismContinueHint = integratePatriotism
+      ? `\n${integrateCyberSafetyNLS ? "6" : "5"}. **Tích hợp giáo dục lòng yêu nước (TT 32, QĐ 2546 & CV 5208):** Tiếp tục duy trì mạch tích hợp giáo dục lòng yêu nước theo mức độ "${PATRIOTISM_LEVEL_DESCRIPTIONS[patriotismLevel]?.label || PATRIOTISM_LEVEL_DESCRIPTIONS.auto.label}" và chủ đề "${PATRIOTISM_TOPIC_DESCRIPTIONS[patriotismTopic]?.label || PATRIOTISM_TOPIC_DESCRIPTIONS.auto.label}" vào các hoạt động còn lại một cách tự nhiên, đánh dấu rõ mọi điểm tích hợp bằng nhãn Markdown in đậm **[Tích hợp giáo dục lòng yêu nước]** (tuyệt đối không dùng thẻ HTML inline).`
+      : "";
 
     const prompt = `Bạn là Chuyên gia Sư phạm cao cấp. Bạn đang hỗ trợ giáo viên biên soạn Kế hoạch bài dạy (Giáo án CV 5512) môn ${subject} Lớp ${grade}, bài học "${lesson}" tổng cộng ${periods} tiết.
 
@@ -3546,7 +3666,7 @@ NHIỆM VỤ CỦA BẠN:
 1. Đọc và nhận biết chính xác vị trí/tiết học đang viết dở dang ở trên.
 2. TIẾP TỤC VIẾT TIẾP ĐẦY ĐỦ CÁC TIẾT CÒN LẠI (từ vị trí dở dang cho đến hết TIẾT ${periods} và Mục IV/Phụ lục).
 3. KHÔNG LẶP LẠI phần tiêu đề đầu bài hay các mục I, II đã viết. Chỉ nối tiếp tự nhiên từ câu/hoạt động/tiết đang dở dang.
-4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.${integrateCyberSafetyNLS ? `\n5. **Tích hợp Năng lực an toàn mạng (NLS):** Đảm bảo trong các hoạt động Luyện tập hoặc Vận dụng còn lại có ít nhất 01 nhiệm vụ học tập thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) phù hợp tự nhiên với đặc thù môn ${subject} Lớp ${grade} nếu các tiết trước chưa có.` : ''}
+4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.${integrateCyberSafetyNLS ? `\n5. **Tích hợp Năng lực an toàn mạng (NLS):** Đảm bảo trong các hoạt động Luyện tập hoặc Vận dụng còn lại có ít nhất 01 nhiệm vụ học tập thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) phù hợp tự nhiên với đặc thù môn ${subject} Lớp ${grade} nếu các tiết trước chưa có.` : ''}${patriotismContinueHint}
 
 ${MATH_FORMATTING_RULES}`;
 

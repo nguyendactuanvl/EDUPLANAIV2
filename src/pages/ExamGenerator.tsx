@@ -92,6 +92,8 @@ import * as XLSX from 'xlsx';
 import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { OriginalExamFullDossierExport } from "../components/OriginalExamFullDossierExport";
+import { PROVINCIAL_EXAM_TEMPLATES_2026 } from "../data/provincialExamTemplates2026";
+import { ProvincialExamTemplatePanel } from "../components/ProvincialExamTemplatePanel";
 
 interface Question {
   type?: "mc" | "tf" | "sa" | "essay" | "MULTIPLE_CHOICE" | "TRUE_FALSE" | "SHORT_ANSWER" | "ESSAY";
@@ -197,6 +199,7 @@ export function ExamGenerator() {
   const [matrixViewMode, setMatrixViewMode] = useState<'competency' | 'standard'>('standard');
   const [competencyMatrixRows, setCompetencyMatrixRows] = useState<MatrixRowItem[]>(SAMPLE_COMPETENCY_MATRIX_11);
   const [competencySpecRows, setCompetencySpecRows] = useState<SpecUnitItem[]>(SAMPLE_SPEC_LIST_11);
+  const [selectedProvincialTemplateId, setSelectedProvincialTemplateId] = useState<string>("");
 
   // Lọc kết quả thi theo THÁNG HIỆN TẠI và sắp xếp theo THỜI GIAN GẦN NHẤT (mới nhất trước)
   const currentMonthLabel = useMemo(() => formatCurrentMonthLabel(), []);
@@ -2296,6 +2299,45 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
           </div>
 
                     {activeTab === "matrix" && (
+            selectedProvincialTemplateId.startsWith("prov_") ? (
+              <ProvincialExamTemplatePanel
+                templateId={selectedProvincialTemplateId}
+                onChangeTemplate={(id) => setSelectedProvincialTemplateId(id)}
+                onBackToDefault={() => setSelectedProvincialTemplateId("")}
+              />
+            ) : (
+            <div className="space-y-5">
+              {/* BỘ 09 MẪU CHUẨN 05 SỞ GD&ĐT (CUỐI HK1 2026–2027) - ADDITIVE SELECTOR */}
+              <div className="bg-gradient-to-r from-emerald-50 via-teal-50/70 to-indigo-50/70 border border-emerald-200 rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">
+                      Mới • 2026–2027
+                    </span>
+                    <span className="text-sm font-black text-slate-900">
+                      Bộ 09 Mẫu Kiểm Tra Cuối HK1 Chuẩn 05 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Đầy đủ Khung Ma trận + Bảng Đặc tả + Sinh đề theo đặc tả + Trộn 04 mã đề (0 tốn API) + Xuất Word (.docx)
+                  </p>
+                </div>
+                <div className="w-full lg:w-[440px] shrink-0">
+                  <select
+                    value={selectedProvincialTemplateId}
+                    onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
+                    className="w-full px-3 py-2.5 border border-emerald-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-2xs cursor-pointer"
+                  >
+                    <option value="">-- Chọn mẫu Ma trận 05 Sở GD&amp;ĐT (2026–2027) --</option>
+                    {PROVINCIAL_EXAM_TEMPLATES_2026.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.optionLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
             <div className="flex flex-col lg:flex-row gap-6 items-start">
               <div className="flex-1 space-y-6 w-full">
                 <FeatureQuickGuideBanner sectionId="exam_generator" />
@@ -3026,6 +3068,8 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                  </div>
               </div>
             </div>
+            </div>
+            )
           )}
 
 
