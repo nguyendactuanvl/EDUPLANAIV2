@@ -1493,11 +1493,36 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
   // =========================================================================
   // TRUE 3D OBLIQUE PROJECTION + MATHEMATICAL BACK-FACE VISIBILITY ENGINE
   // Guarantees 100% exact solid (visible) vs. dashed (hidden) edge rendering
-  // for every convex 3D polyhedron (pyramids, tetrahedra, prisms, boxes, cubes, Oxyz).
+  // for every convex 3D polyhedron (pyramids, tetrahedra, prisms, boxes, cubes, Oxyz),
+  // plus mathematically exact derived points (midpoints, centroids, ratios, intersections)
+  // and auto-visibility internal/surface segments.
   // =========================================================================
+  type DerivedPointSpec = {
+    name: string;
+    kind: 'midpoint' | 'centroid' | 'lerp' | 'intersect' | 'coord';
+    of?: string[];
+    t?: number;
+    line1?: [string, string];
+    line2?: [string, string];
+    pos?: [number, number, number];
+    showMedian?: boolean;
+    showTicks?: boolean;
+    color?: string;
+  };
+  type AutoSegmentSpec = {
+    from: string;
+    to: string;
+    style?: 'auto' | 'solid' | 'dashed';
+    color?: string;
+    label?: string;
+    width?: number;
+  };
+
   const renderConvexPolyhedron3D = (cfg: {
     vertices: Record<string, [number, number, number]>;
     faces: string[][];
+    extraPoints?: DerivedPointSpec[];
+    autoSegments?: AutoSegmentSpec[];
     extraDashed?: Array<{ from: string; to: string; color?: string; label?: string }>;
     extraSolid?: Array<{ from: string; to: string; color?: string; label?: string }>;
     rightAngles?: Array<[string, string, string]>;
@@ -1513,12 +1538,115 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
     // Camera look vector pointing FROM object TOWARD viewer in (+x right, +y back-into-page, +z up)
     const camV: [number, number, number] = [alpha, -1, beta];
 
-    const vEntries = Object.entries(cfg.vertices);
+    // Clone vertices so we can resolve declarative extraPoints in order
+    const allVertices: Record<string, [number, number, number]> = { ...cfg.vertices };
+    const derivedPointNames = new Set<string>();
+    const tickPairs: Array<[string, string, string]> = []; // [A, M, B] for midpoint ticks
+    const medianHelpers: Array<{ from: string; to: [number, number, number]; facePts: [string, string, string] }> = [];
+
+    const solveLineIntersect3D = (
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      p4: [number, number, number]
+    ): [number, number, number] | null => {
+      // Pick the 2D projection plane with largest determinant for numerical stability
+      const pairs: Array<[number, number]> = [[0, 1], [0, 2], [1, 2]];
+      let bestDet = 0;
+      let bestPair: [number, number] = [0, 1];
+      for (const [i, j] of pairs) {
+        const dx1 = p2[i] - p1[i];
+        const dy1 = p2[j] - p1[j];
+        const dx2 = p4[i] - p3[i];
+        const dy2 = p4[j] - p3[j];
+        const det = Math.abs(dx1 * dy2 - dy1 * dx2);
+        if (det > bestDet) {
+          bestDet = det;
+          bestPair = [i, j];
+        }
+      }
+      if (bestDet < 1e-7) return null;
+      const [i, j] = bestPair;
+      const dx1 = p2[i] - p1[i];
+      const dy1 = p2[j] - p1[j];
+      const dx2 = p4[i] - p3[i];
+      const dy2 = p4[j] - p3[j];
+      const det = dx1 * dy2 - dy1 * dx2;
+      const t = ((p3[i] - p1[i]) * dy2 - (p3[j] - p1[j]) * dx2) / det;
+      return [
+        p1[0] + t * (p2[0] - p1[0]),
+        p1[1] + t * (p2[1] - p1[1]),
+        p1[2] + t * (p2[2] - p1[2]),
+      ];
+    };
+
+    for (const ep of cfg.extraPoints || []) {
+      if (!ep || !ep.name) continue;
+      const nm = String(ep.name).trim();
+      if (!nm) continue;
+      if (ep.kind === 'coord' && Array.isArray(ep.pos) && ep.pos.length >= 3) {
+        allVertices[nm] = [Number(ep.pos[0]), Number(ep.pos[1]), Number(ep.pos[2])];
+        derivedPointNames.add(nm);
+      } else if (ep.kind === 'midpoint' && Array.isArray(ep.of) && ep.of.length >= 2) {
+        const A = allVertices[ep.of[0]];
+        const B = allVertices[ep.of[1]];
+        if (A && B) {
+          allVertices[nm] = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
+          derivedPointNames.add(nm);
+          if (ep.showTicks !== false) tickPairs.push([ep.of[0], nm, ep.of[1]]);
+        }
+      } else if (ep.kind === 'lerp' && Array.isArray(ep.of) && ep.of.length >= 2) {
+        const A = allVertices[ep.of[0]];
+        const B = allVertices[ep.of[1]];
+        const t = Number.isFinite(Number(ep.t)) ? Number(ep.t) : 0.5;
+        if (A && B) {
+          allVertices[nm] = [
+            A[0] + t * (B[0] - A[0]),
+            A[1] + t * (B[1] - A[1]),
+            A[2] + t * (B[2] - A[2]),
+          ];
+          derivedPointNames.add(nm);
+        }
+      } else if (ep.kind === 'centroid' && Array.isArray(ep.of) && ep.of.length >= 3) {
+        const A = allVertices[ep.of[0]];
+        const B = allVertices[ep.of[1]];
+        const C = allVertices[ep.of[2]];
+        if (A && B && C) {
+          allVertices[nm] = [
+            (A[0] + B[0] + C[0]) / 3,
+            (A[1] + B[1] + C[1]) / 3,
+            (A[2] + B[2] + C[2]) / 3,
+          ];
+          derivedPointNames.add(nm);
+          if (ep.showMedian !== false) {
+            medianHelpers.push({
+              from: ep.of[0],
+              to: [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2, (B[2] + C[2]) / 2],
+              facePts: [ep.of[0], ep.of[1], ep.of[2]],
+            });
+          }
+        }
+      } else if (ep.kind === 'intersect' && ep.line1 && ep.line2) {
+        const p1 = allVertices[ep.line1[0]];
+        const p2 = allVertices[ep.line1[1]];
+        const p3 = allVertices[ep.line2[0]];
+        const p4 = allVertices[ep.line2[1]];
+        if (p1 && p2 && p3 && p4) {
+          const inter = solveLineIntersect3D(p1, p2, p3, p4);
+          if (inter) {
+            allVertices[nm] = inter;
+            derivedPointNames.add(nm);
+          }
+        }
+      }
+    }
+
+    const vEntries = Object.entries(allVertices);
     // Compute 3D centroid of all face vertices so face normals are 100% guaranteed outward
     const faceVertexSet = new Set<string>();
     for (const f of cfg.faces) f.forEach((v) => faceVertexSet.add(v));
     const coreVerts = Array.from(faceVertexSet)
-      .map((name) => cfg.vertices[name])
+      .map((name) => allVertices[name])
       .filter(Boolean);
     const centroid: [number, number, number] = coreVerts.length > 0
       ? [
@@ -1545,8 +1673,8 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
     }
 
     const padX = 76;
-    const padTop = 52;
-    const padBot = 58;
+    const padTop = 50;
+    const padBot = 56;
     const spanU = Math.max(maxU - minU, 1e-3);
     const spanV = Math.max(maxV - minV, 1e-3);
     const sc = Math.min((width - 2 * padX) / spanU, (height - padTop - padBot) / spanV);
@@ -1559,16 +1687,26 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
     for (const [name, [u, v]] of Object.entries(rawPts)) {
       pt2D[name] = [offX + u * sc, offY - v * sc];
     }
+    const projectPoint3D = (p3: [number, number, number]): [number, number] => {
+      const [u, v] = projRaw(p3);
+      return [offX + u * sc, offY - v * sc];
+    };
 
     // Determine exact front/back visibility of every face via outward normal dot camV
     const edgeVis = new Map<string, { u: string; v: string; visible: boolean }>();
     const visibleFaces: Array<{ face: string[]; depth: number }> = [];
+    const faceInfos: Array<{
+      face: string[];
+      p0: [number, number, number];
+      unitN: [number, number, number];
+      isFront: boolean;
+    }> = [];
 
     for (const face of cfg.faces) {
       if (face.length < 3) continue;
-      const p0 = cfg.vertices[face[0]];
-      const p1 = cfg.vertices[face[1]];
-      const p2 = cfg.vertices[face[2]];
+      const p0 = allVertices[face[0]];
+      const p1 = allVertices[face[1]];
+      const p2 = allVertices[face[2]];
       if (!p0 || !p1 || !p2) continue;
 
       const e1: [number, number, number] = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -1585,9 +1723,13 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         nz = -nz;
       }
 
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      const unitN: [number, number, number] = [nx / nLen, ny / nLen, nz / nLen];
       const isFront = nx * camV[0] + ny * camV[1] + nz * camV[2] > 1e-6;
+      faceInfos.push({ face, p0, unitN, isFront });
+
       if (isFront) {
-        const avgY = face.reduce((s, nm) => s + (cfg.vertices[nm]?.[1] ?? 0), 0) / face.length;
+        const avgY = face.reduce((s, nm) => s + (allVertices[nm]?.[1] ?? 0), 0) / face.length;
         visibleFaces.push({ face, depth: avgY });
       }
 
@@ -1605,13 +1747,27 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       }
     }
 
+    // Exact convex geometry visibility test: segment PQ is visible iff BOTH P and Q lie on a common front-facing face!
+    const polyScale = Math.max(spanU, spanV, 1);
+    const isPointOnFacePlane = (pt: [number, number, number], fi: { p0: [number, number, number]; unitN: [number, number, number] }): boolean => {
+      const dist = Math.abs(
+        (pt[0] - fi.p0[0]) * fi.unitN[0] +
+        (pt[1] - fi.p0[1]) * fi.unitN[1] +
+        (pt[2] - fi.p0[2]) * fi.unitN[2]
+      );
+      return dist <= 1e-3 * polyScale;
+    };
+    const isSegmentVisibleOnConvexSolid = (pA: [number, number, number], pB: [number, number, number]): boolean => {
+      return faceInfos.some((fi) => fi.isFront && isPointOnFacePlane(pA, fi) && isPointOnFacePlane(pB, fi));
+    };
+
     // Subtle shading on visible faces (painter's order: deepest first)
     visibleFaces.sort((a, b) => b.depth - a.depth);
     const faceFills = ['#eff6ff', '#dbeafe', '#bfdbfe'];
     visibleFaces.forEach((vf, idx) => {
       const polyPts = vf.face.map((nm) => pt2D[nm]).filter(Boolean).map(([x, y]) => `${fmtNum(x)},${fmtNum(y)}`).join(' ');
       if (polyPts) {
-        parts.push(`<polygon points="${polyPts}" fill="${faceFills[idx % faceFills.length]}" fill-opacity="0.48" stroke="none"/>`);
+        parts.push(`<polygon points="${polyPts}" fill="${faceFills[idx % faceFills.length]}" fill-opacity="0.46" stroke="none"/>`);
       }
     });
 
@@ -1636,7 +1792,19 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="#475569" stroke-width="1.55" stroke-dasharray="6,4"/>`);
     }
 
-    // 2) Draw extra internal dashed lines (altitudes, base diagonals, projections)
+    // 2) Draw subtle centroid medians so centroid G is unmistakably located on its triangle
+    for (const mh of medianHelpers) {
+      const pFrom3 = allVertices[mh.from];
+      if (!pFrom3) continue;
+      const pA2 = pt2D[mh.from];
+      const pB2 = projectPoint3D(mh.to);
+      if (!pA2) continue;
+      const vis = isSegmentVisibleOnConvexSolid(pFrom3, mh.to);
+      parts.push(`<line x1="${fmtNum(pA2[0])}" y1="${fmtNum(pA2[1])}" x2="${fmtNum(pB2[0])}" y2="${fmtNum(pB2[1])}" stroke="#94a3b8" stroke-width="1.25"${vis ? ' stroke-dasharray="4,3"' : ' stroke-dasharray="4,4"'}/>`);
+      parts.push(`<circle cx="${fmtNum(pB2[0])}" cy="${fmtNum(pB2[1])}" r="2.1" fill="#64748b"/>`);
+    }
+
+    // 3) Draw extra internal dashed lines (altitudes, base diagonals, projections)
     for (const seg of cfg.extraDashed || []) {
       const pA = pt2D[seg.from];
       const pB = pt2D[seg.to];
@@ -1650,7 +1818,7 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       }
     }
 
-    // 3) Draw right-angle marks in projected 2D oblique coordinates (parallelogram corner!)
+    // 4) Draw right-angle marks in projected 2D oblique coordinates (parallelogram corner!)
     for (const [aName, bName, cName] of cfg.rightAngles || []) {
       const A = pt2D[aName];
       const B = pt2D[bName];
@@ -1660,7 +1828,7 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       }
     }
 
-    // 4) Draw VISIBLE polyhedron edges (100% solid!)
+    // 5) Draw VISIBLE polyhedron edges (100% solid!)
     for (const e of edgeVis.values()) {
       if (!e.visible) continue;
       const pA = pt2D[e.u];
@@ -1669,7 +1837,32 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       parts.push(`<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="#0f172a" stroke-width="2.1" stroke-linecap="round"/>`);
     }
 
-    // 5) Draw extra solid lines (visible cross-sections, highlighted segments)
+    // 6) Draw auto-visibility segments (connecting derived points like MN, MG, MP...)
+    for (const seg of cfg.autoSegments || []) {
+      const pA3 = allVertices[seg.from];
+      const pB3 = allVertices[seg.to];
+      const pA = pt2D[seg.from];
+      const pB = pt2D[seg.to];
+      if (!pA3 || !pB3 || !pA || !pB) continue;
+      const isSolid =
+        seg.style === 'solid'
+          ? true
+          : seg.style === 'dashed'
+            ? false
+            : isSegmentVisibleOnConvexSolid(pA3, pB3);
+      const col = seg.color || '#1d4ed8';
+      const sw = seg.width ?? (isSolid ? 2.1 : 1.85);
+      parts.push(
+        `<line x1="${fmtNum(pA[0])}" y1="${fmtNum(pA[1])}" x2="${fmtNum(pB[0])}" y2="${fmtNum(pB[1])}" stroke="${escapeXml(col)}" stroke-width="${sw}"${isSolid ? ' stroke-linecap="round"' : ' stroke-dasharray="6,4"'}/>`
+      );
+      if (seg.label) {
+        const mx = (pA[0] + pB[0]) / 2;
+        const my = (pA[1] + pB[1]) / 2 - 7;
+        parts.push(`<text x="${fmtNum(mx)}" y="${fmtNum(my)}" text-anchor="middle" font-size="12" font-weight="700" fill="${escapeXml(col)}">${escapeXml(seg.label)}</text>`);
+      }
+    }
+
+    // 7) Draw extra solid lines (visible cross-sections, highlighted segments)
     for (const seg of cfg.extraSolid || []) {
       const pA = pt2D[seg.from];
       const pB = pt2D[seg.to];
@@ -1683,7 +1876,27 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       }
     }
 
-    // 6) Edge / dimension labels
+    // 8) Draw subtle equal-length tick marks for midpoint constructions
+    for (const [aName, mName, bName] of tickPairs) {
+      const pA = pt2D[aName];
+      const pM = pt2D[mName];
+      const pB = pt2D[bName];
+      if (!pA || !pM || !pB) continue;
+      const dx = pB[0] - pA[0];
+      const dy = pB[1] - pA[1];
+      const len = Math.hypot(dx, dy);
+      if (len < 28) continue;
+      const nx = (-dy / len) * 4.2;
+      const ny = (dx / len) * 4.2;
+      const m1x = (pA[0] + pM[0]) / 2;
+      const m1y = (pA[1] + pM[1]) / 2;
+      const m2x = (pM[0] + pB[0]) / 2;
+      const m2y = (pM[1] + pB[1]) / 2;
+      parts.push(`<line x1="${fmtNum(m1x - nx)}" y1="${fmtNum(m1y - ny)}" x2="${fmtNum(m1x + nx)}" y2="${fmtNum(m1y + ny)}" stroke="#475569" stroke-width="1.25"/>`);
+      parts.push(`<line x1="${fmtNum(m2x - nx)}" y1="${fmtNum(m2y - ny)}" x2="${fmtNum(m2x + nx)}" y2="${fmtNum(m2y + ny)}" stroke="#475569" stroke-width="1.25"/>`);
+    }
+
+    // 9) Edge / dimension labels
     for (const dim of cfg.dims || []) {
       const A = pt2D[dim.from];
       const B = pt2D[dim.to];
@@ -1701,13 +1914,19 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       }
     }
 
-    // 7) Vertex dots & smart outward labels
+    // 10) Vertex dots & smart outward labels
     const c2d = Object.values(pt2D);
     const meanX = c2d.reduce((s, q) => s + q[0], 0) / Math.max(1, c2d.length);
     const meanY = c2d.reduce((s, q) => s + q[1], 0) / Math.max(1, c2d.length);
+    const placedLabels: Array<[number, number]> = [];
 
     for (const [name, [sx, sy]] of Object.entries(pt2D)) {
-      parts.push(`<circle cx="${fmtNum(sx)}" cy="${fmtNum(sy)}" r="2.8" fill="#0f172a"/>`);
+      const isDerived = derivedPointNames.has(name);
+      if (isDerived) {
+        parts.push(`<circle cx="${fmtNum(sx)}" cy="${fmtNum(sy)}" r="3.4" fill="#1d4ed8" stroke="#ffffff" stroke-width="1.2"/>`);
+      } else {
+        parts.push(`<circle cx="${fmtNum(sx)}" cy="${fmtNum(sy)}" r="2.8" fill="#0f172a"/>`);
+      }
       const ov = cfg.hiddenLabelOverrides?.[name];
       let dx: number;
       let dy: number;
@@ -1718,14 +1937,34 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         const vx = sx - meanX;
         const vy = sy - meanY;
         const len = Math.hypot(vx, vy) || 1;
-        dx = (vx / len) * 15;
-        dy = (vy / len) * 15 + 4;
+        dx = (vx / len) * (isDerived ? 16 : 15);
+        dy = (vy / len) * (isDerived ? 16 : 15) + 4;
       }
-      parts.push(`<text x="${fmtNum(sx + dx)}" y="${fmtNum(sy + dy)}" text-anchor="middle" font-family="'Times New Roman', serif" font-size="14" font-weight="700" font-style="italic" fill="#0f172a">${escapeXml(name)}</text>`);
+      let lx = sx + dx;
+      let ly = sy + dy;
+      // Gentle collision nudge against already-placed labels
+      for (const [px, py] of placedLabels) {
+        if (Math.hypot(lx - px, ly - py) < 16) {
+          ly += ly >= py ? 12 : -12;
+          lx += lx >= px ? 8 : -8;
+        }
+      }
+      placedLabels.push([lx, ly]);
+      parts.push(
+        `<text x="${fmtNum(lx)}" y="${fmtNum(ly)}" text-anchor="middle" font-family="'Times New Roman', serif" font-size="14" font-weight="700" font-style="italic" fill="${isDerived ? '#1d4ed8' : '#0f172a'}">${escapeXml(name)}</text>`
+      );
     }
 
     return wrapSvgContainer(width, height, parts.join('\n'), spec.title, spec.caption);
   };
+
+  const parsedExtraPoints: DerivedPointSpec[] = Array.isArray(p.extraPoints) ? p.extraPoints : [];
+  const parsedAutoSegments: AutoSegmentSpec[] = Array.isArray(p.extraSegments)
+    ? p.extraSegments
+    : Array.isArray(p.autoSegments)
+      ? p.autoSegments
+      : [];
+  const shouldShowDims = p.showDims !== false;
 
   // Custom general 3D polyhedron / Oxyz solid (AI specifies vertices & faces, engine computes 100% exact dashed hidden edges!)
   if (shape === 'custom_3d' && p.vertices && Array.isArray(p.faces) && p.faces.length >= 4) {
@@ -1747,11 +1986,13 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       return renderConvexPolyhedron3D({
         vertices: verts,
         faces: p.faces,
+        extraPoints: parsedExtraPoints,
+        autoSegments: parsedAutoSegments,
         extraDashed: Array.isArray(p.extraDashed) ? p.extraDashed : [],
         extraSolid: Array.isArray(p.extraSolid) ? p.extraSolid : [],
         rightAngles: Array.isArray(p.rightAngles) ? p.rightAngles : [],
-        dims: Array.isArray(p.dims) ? p.dims : [],
-        edgeLabels: Array.isArray(p.edgeLabels) ? p.edgeLabels : [],
+        dims: shouldShowDims && Array.isArray(p.dims) ? p.dims : [],
+        edgeLabels: shouldShowDims && Array.isArray(p.edgeLabels) ? p.edgeLabels : [],
         showOxyz: Boolean(p.showOxyz),
       });
     }
@@ -1788,13 +2029,25 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nC, nD, nD1, nC1],     // back (hidden)
         [nD, nA, nA1, nD1],     // left (hidden)
       ],
-      dims: [
-        { from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
-        ...(isCube ? [] : [
-          { from: nB, to: nC, label: String(p.bLabel || `${fmtNum(b)}${unit}`), offset: 20, color: '#1d4ed8' },
-          { from: nA1, to: nA, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: 24, color: '#dc2626' },
-        ]),
-      ],
+      extraPoints: parsedExtraPoints,
+      autoSegments: parsedAutoSegments,
+      dims: shouldShowDims
+        ? [
+            ...(p.aLabel || p.a !== undefined || p.length !== undefined
+              ? [{ from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' }]
+              : []),
+            ...(isCube
+              ? []
+              : [
+                  ...(p.bLabel || p.b !== undefined || p.width !== undefined
+                    ? [{ from: nB, to: nC, label: String(p.bLabel || `${fmtNum(b)}${unit}`), offset: 20, color: '#1d4ed8' }]
+                    : []),
+                  ...(p.hLabel || p.h !== undefined || p.height !== undefined
+                    ? [{ from: nA1, to: nA, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: 24, color: '#dc2626' }]
+                    : []),
+                ]),
+          ]
+        : [],
       hiddenLabelOverrides: {
         [nA]: { dx: -14, dy: 14 },
         [nB]: { dx: 12, dy: 15 },
@@ -1817,8 +2070,6 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       ? p.labels.map(String)
       : ['A', 'B', 'C', "A'", "B'", "C'"];
     const [nA, nB, nC, nA1, nB1, nC1] = vNames;
-    // A back-left (0, a*0.7, 0), B front-center (a*0.38, 0, 0), C back-right (a, a*0.7, 0)
-    // Back face (A,C,C',A') & bottom face (A,B,C) are hidden -> AC is 100% DASHED, all other 8 edges SOLID!
     return renderConvexPolyhedron3D({
       vertices: {
         [nA]: [0, a * 0.72, 0],
@@ -1835,12 +2086,20 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nB, nC, nC1, nB1],
         [nC, nA, nA1, nC1],
       ],
+      extraPoints: parsedExtraPoints,
+      autoSegments: parsedAutoSegments,
       alpha: 0.42,
       beta: 0.34,
-      dims: [
-        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
-        { from: nC1, to: nC, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: -26, color: '#dc2626' },
-      ],
+      dims: shouldShowDims
+        ? [
+            ...(p.aLabel || p.a !== undefined || p.baseSide !== undefined
+              ? [{ from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' }]
+              : []),
+            ...(p.hLabel || p.h !== undefined || p.height !== undefined
+              ? [{ from: nC1, to: nC, label: String(p.hLabel || `${fmtNum(h)}${unit}`), offset: -26, color: '#dc2626' }]
+              : []),
+          ]
+        : [],
       hiddenLabelOverrides: {
         [nA]: { dx: -15, dy: 4 },
         [nB]: { dx: -4, dy: 18 },
@@ -1849,6 +2108,141 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nB1]: { dx: -6, dy: -10 },
         [nC1]: { dx: 15, dy: -6 },
       },
+    });
+  }
+
+  // General Quadrilateral Pyramid S.ABCD (Parallelogram / Trapezoid / Quad base, NO fake SO ⊥ (ABCD), NO fake dims!)
+  if (shape === 'pyramid_general' || shape === 'pyramid_parallelogram' || shape === 'pyramid_trapezoid' || shape === 'pyramid_quad') {
+    const a = Math.max(2, Number(p.a ?? p.baseSide ?? 8));
+    const b = Math.max(2, Number(p.b ?? a * 0.72));
+    const h = Math.max(3, Number(p.h ?? p.height ?? a * 1.18));
+    const unit = p.unit ? ` ${p.unit}` : '';
+    const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 5
+      ? p.labels.map(String)
+      : ['S', 'A', 'B', 'C', 'D'];
+    const [nS, nA, nB, nC, nD] = vNames;
+    const isTrapezoid = shape === 'pyramid_trapezoid' || String(p.baseType || '').toLowerCase() === 'trapezoid';
+    const isGeneralQuad = shape === 'pyramid_quad' || String(p.baseType || '').toLowerCase() === 'quad';
+
+    let verts: Record<string, [number, number, number]>;
+    let alpha = 0.54;
+    let beta = 0.35;
+    let labelOverrides: Record<string, { dx: number; dy: number }>;
+
+    if (isTrapezoid) {
+      const ratio = Math.max(1.5, Math.min(2.6, Number(p.baseRatio ?? 2)));
+      const shortLen = a;
+      const longLen = shortLen * ratio;
+      // Place the LONGER parallel base cleanly in the back (dashed) and SHORTER parallel base in front (solid)
+      // P0 (back-left), P1 (front-left), P2 (front-right), P3 (back-right) in cyclic order!
+      const P0: [number, number, number] = [0, b, 0];
+      const P1: [number, number, number] = [shortLen * 0.32, 0, 0];
+      const P2: [number, number, number] = [shortLen * 1.32, 0, 0];
+      const P3: [number, number, number] = [longLen, b, 0];
+      const pS: [number, number, number] = [longLen * 0.36, b * 0.58, h * 1.15];
+
+      const longBase = String(
+        Array.isArray(p.parallelBases) && p.parallelBases.length > 0 ? p.parallelBases[0] : `${nA}${nD}`
+      ).toUpperCase().replace(/[^A-Z]/g, '');
+
+      // Preserve cyclic vertex order A -> B -> C -> D while placing longBase on back edge P0-P3
+      if (longBase === `${nA}${nB}` || longBase === `${nB}${nA}`) {
+        verts = { [nS]: pS, [nA]: P0, [nB]: P3, [nC]: P2, [nD]: P1 };
+        labelOverrides = {
+          [nS]: { dx: 0, dy: -12 },
+          [nA]: { dx: -15, dy: 2 },
+          [nB]: { dx: 16, dy: 2 },
+          [nC]: { dx: 12, dy: 16 },
+          [nD]: { dx: -12, dy: 16 },
+        };
+      } else if (longBase === `${nB}${nC}` || longBase === `${nC}${nB}`) {
+        verts = { [nS]: pS, [nB]: P0, [nC]: P3, [nD]: P2, [nA]: P1 };
+        labelOverrides = {
+          [nS]: { dx: 0, dy: -12 },
+          [nB]: { dx: -15, dy: 2 },
+          [nC]: { dx: 16, dy: 2 },
+          [nD]: { dx: 12, dy: 16 },
+          [nA]: { dx: -12, dy: 16 },
+        };
+      } else if (longBase === `${nC}${nD}` || longBase === `${nD}${nC}`) {
+        verts = { [nS]: pS, [nD]: P0, [nC]: P3, [nB]: P2, [nA]: P1 };
+        labelOverrides = {
+          [nS]: { dx: 0, dy: -12 },
+          [nD]: { dx: -15, dy: 2 },
+          [nC]: { dx: 16, dy: 2 },
+          [nB]: { dx: 12, dy: 16 },
+          [nA]: { dx: -12, dy: 16 },
+        };
+      } else {
+        // Default: AD || BC with AD = ratio * BC
+        verts = { [nS]: pS, [nA]: P0, [nB]: P1, [nC]: P2, [nD]: P3 };
+        labelOverrides = {
+          [nS]: { dx: 0, dy: -12 },
+          [nA]: { dx: -15, dy: 2 },
+          [nB]: { dx: -12, dy: 16 },
+          [nC]: { dx: 12, dy: 16 },
+          [nD]: { dx: 16, dy: 2 },
+        };
+      }
+      alpha = 0.34;
+      beta = 0.32;
+    } else {
+      // Parallelogram / Rectangle / Square / Rhombus / General convex quad base
+      // A front-left, B front-right, C back-right, D back-left; apex S naturally tilted (NOT above O!)
+      verts = {
+        [nA]: [0, 0, 0],
+        [nB]: [a, 0, 0],
+        [nC]: isGeneralQuad ? [a * 0.92, b * 0.86, 0] : [a, b, 0],
+        [nD]: [0, b, 0],
+        [nS]: [a * 0.36, b * 0.62, h],
+      };
+      labelOverrides = {
+        [nS]: { dx: 0, dy: -12 },
+        [nA]: { dx: -14, dy: 15 },
+        [nB]: { dx: 12, dy: 16 },
+        [nC]: { dx: 16, dy: 2 },
+        [nD]: { dx: -14, dy: -4 },
+      };
+    }
+
+    const extraDashed: Array<{ from: string; to: string; color?: string; label?: string }> = [];
+    const extraPts: DerivedPointSpec[] = [];
+
+    if (p.showDiagonals) {
+      const centerLbl = String(p.centerLabel || 'O');
+      extraPts.push({ name: centerLbl, kind: 'intersect', line1: [nA, nC], line2: [nB, nD] });
+      extraDashed.push(
+        { from: nA, to: nC, color: '#94a3b8' },
+        { from: nB, to: nD, color: '#94a3b8' }
+      );
+      labelOverrides[centerLbl] = { dx: -2, dy: 16 };
+    }
+    extraPts.push(...parsedExtraPoints);
+
+    const dims: Array<{ from: string; to: string; label: string; offset?: number; color?: string }> = [];
+    if (shouldShowDims && p.aLabel) {
+      dims.push({ from: nA, to: nB, label: String(p.aLabel), offset: 22, color: '#0f172a' });
+    }
+    if (shouldShowDims && p.bLabel) {
+      dims.push({ from: nB, to: nC, label: String(p.bLabel), offset: 20, color: '#1d4ed8' });
+    }
+
+    return renderConvexPolyhedron3D({
+      vertices: verts,
+      faces: [
+        [nA, nB, nC, nD],
+        [nS, nA, nB],
+        [nS, nB, nC],
+        [nS, nC, nD],
+        [nS, nD, nA],
+      ],
+      extraPoints: extraPts,
+      autoSegments: parsedAutoSegments,
+      extraDashed,
+      dims,
+      alpha,
+      beta,
+      hiddenLabelOverrides: labelOverrides,
     });
   }
 
@@ -1862,16 +2256,26 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       ? p.labels.map(String)
       : ['S', 'A', 'B', 'C', 'D'];
     const [nS, nA, nB, nC, nD] = vNames;
-    // Standard VN SGK layout for SA ⊥ (ABCD):
-    // A at back-left (0, b, 0), B at front-left (0, 0, 0), C at front-right (a, 0, 0), D at back-right (a, b, 0), S directly above A (0, b, h).
-    // With alpha = 0.55, beta = 0.36: back faces (S,A,D) & (S,C,D) & base (A,B,C,D) + left face (S,A,B) check:
-    // Let's use alpha = -0.38, beta = 0.36 OR place A at back-left-interior so SA, AB, AD are cleanly dashed OR place A on left silhouette so AD, CD are dashed.
-    // Standard SGK: A(0, b, 0) back-left, D(a, b, 0) back-right, C(a, 0, 0) front-right, B(0, 0, 0) front-left with alpha = 0.45, beta = 0.32 ->
-    // Wait: let's check face (S,A,B): p0=S(0,b,h), p1=A(0,b,0), p2=B(0,0,0) -> normal = (-1, 0, 0), dot camV(0.45, -1, 0.32) = -0.45 < 0 (HIDDEN!)
-    // Face (S,A,D): normal = (0, +1, 0), dot camV = -1 < 0 (HIDDEN!)
-    // Base (A,B,C,D): normal = (0, 0, -1), dot camV = -0.32 < 0 (HIDDEN!)
-    // Face (S,B,C): front-facing (VISIBLE!) and Face (S,C,D): right-facing (VISIBLE!)
-    // Result: SA, AB, AD are 100% HIDDEN (DASHED!), and SB, SC, SD, BC, CD are 100% VISIBLE (SOLID!) — exact classic VN SGK textbook drawing!
+    const extraDashed: Array<{ from: string; to: string; color?: string; label?: string }> = [];
+    const extraPts: DerivedPointSpec[] = [];
+    const labelOverrides: Record<string, { dx: number; dy: number }> = {
+      [nS]: { dx: 0, dy: -12 },
+      [nA]: { dx: -15, dy: -2 },
+      [nB]: { dx: -14, dy: 14 },
+      [nC]: { dx: 12, dy: 15 },
+      [nD]: { dx: 16, dy: 2 },
+    };
+    if (p.showDiagonals) {
+      const centerLbl = String(p.centerLabel || 'O');
+      extraPts.push({ name: centerLbl, kind: 'intersect', line1: [nA, nC], line2: [nB, nD] });
+      extraDashed.push(
+        { from: nA, to: nC, color: '#94a3b8' },
+        { from: nB, to: nD, color: '#94a3b8' }
+      );
+      labelOverrides[centerLbl] = { dx: -2, dy: 16 };
+    }
+    extraPts.push(...parsedExtraPoints);
+
     return renderConvexPolyhedron3D({
       vertices: {
         [nS]: [0, b, h],
@@ -1887,41 +2291,37 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nS, nC, nD],
         [nS, nD, nA],
       ],
+      extraPoints: extraPts,
+      autoSegments: parsedAutoSegments,
+      extraDashed,
       alpha: 0.48,
       beta: 0.34,
       rightAngles: [
         [nS, nA, nD],
         [nS, nA, nB],
       ],
-      edgeLabels: [
-        { from: nS, to: nA, label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`), color: '#dc2626' },
-      ],
-      dims: [
-        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
-      ],
-      hiddenLabelOverrides: {
-        [nS]: { dx: 0, dy: -12 },
-        [nA]: { dx: -15, dy: -2 },
-        [nB]: { dx: -14, dy: 14 },
-        [nC]: { dx: 12, dy: 15 },
-        [nD]: { dx: 16, dy: 2 },
-      },
+      edgeLabels: shouldShowDims && (p.hLabel || p.h !== undefined || p.height !== undefined)
+        ? [{ from: nS, to: nA, label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`), color: '#dc2626' }]
+        : [],
+      dims: shouldShowDims && (p.aLabel || p.a !== undefined || p.baseSide !== undefined)
+        ? [{ from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' }]
+        : [],
+      hiddenLabelOverrides: labelOverrides,
     });
   }
 
-  // Triangular Pyramid / Tetrahedron S.ABC (either regular SO ⊥ (ABC) or SA ⊥ (ABC))
+  // Triangular Pyramid / Tetrahedron S.ABC (either regular SH ⊥ (ABC), SA ⊥ (ABC), or general tetrahedron)
   if (shape === 'tetrahedron' || shape === 'pyramid_tri' || shape === 'pyramid_tri_sa') {
     const a = Math.max(1, Number(p.a ?? p.baseSide ?? 8));
     const h = Math.max(1, Number(p.h ?? p.height ?? 10));
     const unit = p.unit ? ` ${p.unit}` : '';
     const isSaPerp = shape === 'pyramid_tri_sa' || Boolean(p.saPerp);
+    const showAlt = !isSaPerp && p.showAltitude !== false && shape !== 'tetrahedron';
     const vNames: string[] = Array.isArray(p.labels) && p.labels.length >= 4
       ? p.labels.map(String)
       : ['S', 'A', 'B', 'C'];
     const [nS, nA, nB, nC] = vNames;
 
-    // Base triangle: A left-back (0, a*0.7, 0), B front-bottom (a*0.36, 0, 0), C right-back (a, a*0.7, 0)
-    // Back face (S,A,C) & base (A,B,C) are hidden -> AC is 100% DASHED!
     const pA: [number, number, number] = [0, a * 0.7, 0];
     const pB: [number, number, number] = [a * 0.36, 0, 0];
     const pC: [number, number, number] = [a, a * 0.7, 0];
@@ -1930,7 +2330,11 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       (pA[1] + pB[1] + pC[1]) / 3,
       0,
     ];
-    const pS: [number, number, number] = isSaPerp ? [pA[0], pA[1], h] : [pG[0], pG[1], h];
+    const pS: [number, number, number] = isSaPerp
+      ? [pA[0], pA[1], h]
+      : showAlt
+        ? [pG[0], pG[1], h]
+        : [pG[0] * 0.82, pG[1] * 1.15, h];
 
     const verts: Record<string, [number, number, number]> = {
       [nS]: pS,
@@ -1943,14 +2347,16 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
 
     if (isSaPerp) {
       rightAngles.push([nS, nA, nC], [nS, nA, nB]);
-    } else if (p.showAltitude !== false) {
+    } else if (showAlt) {
       const footName = String(p.footLabel || 'H');
       verts[footName] = pG;
       extraDashed.push({
         from: nS,
         to: footName,
         color: '#dc2626',
-        label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`),
+        label: shouldShowDims && (p.hLabel || p.h !== undefined || p.height !== undefined)
+          ? String(p.hLabel || `h = ${fmtNum(h)}${unit}`)
+          : undefined,
       });
       rightAngles.push([nS, footName, nB]);
     }
@@ -1963,14 +2369,16 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nS, nB, nC],
         [nS, nC, nA],
       ],
+      extraPoints: parsedExtraPoints,
+      autoSegments: parsedAutoSegments,
       alpha: 0.42,
       beta: 0.34,
       extraDashed,
       rightAngles,
-      dims: [
-        { from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
-      ],
-      edgeLabels: isSaPerp
+      dims: shouldShowDims && (p.aLabel || p.a !== undefined || p.baseSide !== undefined)
+        ? [{ from: nB, to: nC, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' }]
+        : [],
+      edgeLabels: isSaPerp && shouldShowDims && (p.hLabel || p.h !== undefined || p.height !== undefined)
         ? [{ from: nS, to: nA, label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`), color: '#dc2626' }]
         : [],
       hiddenLabelOverrides: {
@@ -1993,16 +2401,35 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
       : ['S', 'A', 'B', 'C', 'D'];
     const [nS, nA, nB, nC, nD] = vNames;
     const nO = String(p.centerLabel || 'O');
+    const showAlt = p.showAltitude !== false;
+
+    const verts: Record<string, [number, number, number]> = {
+      [nA]: [0, 0, 0],
+      [nB]: [a, 0, 0],
+      [nC]: [a, a, 0],
+      [nD]: [0, a, 0],
+      [nO]: [a / 2, a / 2, 0],
+      [nS]: [a / 2, a / 2, h],
+    };
+    const extraDashed: Array<{ from: string; to: string; color?: string; label?: string }> = [
+      { from: nA, to: nC, color: '#94a3b8' },
+      { from: nB, to: nD, color: '#94a3b8' },
+    ];
+    const rightAngles: Array<[string, string, string]> = [];
+    if (showAlt) {
+      extraDashed.push({
+        from: nS,
+        to: nO,
+        color: '#dc2626',
+        label: shouldShowDims && (p.hLabel || p.h !== undefined || p.height !== undefined)
+          ? String(p.hLabel || `h = ${fmtNum(h)}${unit}`)
+          : undefined,
+      });
+      rightAngles.push([nS, nO, nB]);
+    }
 
     return renderConvexPolyhedron3D({
-      vertices: {
-        [nA]: [0, 0, 0],
-        [nB]: [a, 0, 0],
-        [nC]: [a, a, 0],
-        [nD]: [0, a, 0],
-        [nO]: [a / 2, a / 2, 0],
-        [nS]: [a / 2, a / 2, h],
-      },
+      vertices: verts,
       faces: [
         [nA, nB, nC, nD],
         [nS, nA, nB],
@@ -2010,17 +2437,15 @@ function renderSolid3D(spec: RealWorldFigureSpec): string {
         [nS, nC, nD],
         [nS, nD, nA],
       ],
+      extraPoints: parsedExtraPoints,
+      autoSegments: parsedAutoSegments,
       alpha: 0.52,
       beta: 0.34,
-      extraDashed: [
-        { from: nA, to: nC, color: '#94a3b8' },
-        { from: nB, to: nD, color: '#94a3b8' },
-        { from: nS, to: nO, color: '#dc2626', label: String(p.hLabel || `h = ${fmtNum(h)}${unit}`) },
-      ],
-      rightAngles: [[nS, nO, nB]],
-      dims: [
-        { from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' },
-      ],
+      extraDashed,
+      rightAngles,
+      dims: shouldShowDims && (p.aLabel || p.a !== undefined || p.baseSide !== undefined)
+        ? [{ from: nA, to: nB, label: String(p.aLabel || `${fmtNum(a)}${unit}`), offset: 22, color: '#0f172a' }]
+        : [],
       hiddenLabelOverrides: {
         [nS]: { dx: 0, dy: -12 },
         [nA]: { dx: -14, dy: 14 },
@@ -2449,47 +2874,543 @@ function renderProbabilityTree(spec: RealWorldFigureSpec): string {
 }
 
 // ============================================================================
-// MAIN DISPATCHER + RESILIENT TAG PARSER
+// CONTEXT-AWARE 3D SPATIAL GEOMETRY RECONCILER & VALIDATOR
+// Guarantees 100% mathematical fidelity between question text and 3D figure:
+// - Rejects misplaced solid_3d tags on non-3D / abstract theory questions
+// - Detects exact base shape (trapezoid AD||BC AD=2BC, parallelogram, SA⊥base, regular, tetrahedron, prism, box)
+// - Extracts derived points (midpoints M,N; centroids G; ratio points K; center O) & target segments (MN, MG...)
+// - Purges hallucinated/copy-pasted numeric dimensions (e.g. fake "6 cm", "h = 8 cm")
 // ============================================================================
-export function renderRealWorldMathFigureSvg(spec: RealWorldFigureSpec): string | null {
+const SOLID_3D_CONTEXT_CUE_RE =
+  /(?:hình\s*chóp|khối\s*chóp|tứ\s*diện|lăng\s*trụ|hình\s*hộp|lập\s*phương|hình\s*nón|khối\s*nón|nón\s*cụt|hình\s*trụ|khối\s*trụ|mặt\s*cầu|khối\s*cầu|hình\s*cầu|bát\s*diện|đa\s*diện|oxyz|[A-Z]\.[A-Z]{3,4}\b|[A-Z]{3,4}\.[A-Z]'[A-Z]'[A-Z]'|cắt\s*(?:bốn|4)\s*góc|hộp\s*không\s*nắp|thùng|bể\s*nước|bể\s*cá|mái\s*nhà|lều\s*trại|kim\s*tự\s*tháp|hình\s*khối)/i;
+
+function normalizeMathTextFor3DParser(raw: string): string {
+  return String(raw || '')
+    .replace(/\[REALWORLD_FIG\s*:[\s\S]*?\]/gi, ' ')
+    .replace(/<svg-wrapper[\s\S]*?<\/svg-wrapper>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\\sqrt\s*\{([^{}]+)\}/g, '√$1')
+    .replace(/\\parallel|\/\/|\u2225/g, ' || ')
+    .replace(/\\perp|\u22a5/g, ' ⊥ ')
+    .replace(/\\triangle|\\Delta|\u25b3/g, ' tam giác ')
+    .replace(/\\cap|\u2229/g, ' ∩ ')
+    .replace(/\\text\s*\{([^{}]+)\}/g, ' $1 ')
+    .replace(/\\mathrm\s*\{([^{}]+)\}/g, ' $1 ')
+    .replace(/\\left|\\right|\\cdot|\\times/g, ' ')
+    .replace(/\$+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractQuestionContextAroundIndex(fullText: string, markerIndex: number): string {
+  // Find nearest preceding question start (Câu N / Bài N) and nearest following question start
+  const headerRe = /(?:^|\n)\s*(?:#{1,3}\s*|\*{0,2})(?:Câu|Bài)\s*\d+[\s:.)]/gi;
+  let start = 0;
+  let end = fullText.length;
+  let m: RegExpExecArray | null;
+  while ((m = headerRe.exec(fullText)) !== null) {
+    if (m.index <= markerIndex) {
+      start = m.index;
+    } else {
+      end = m.index;
+      break;
+    }
+  }
+  return fullText.slice(start, end);
+}
+
+export function reconcileSolid3DSpecWithQuestionContext(
+  spec: RealWorldFigureSpec,
+  questionContext?: string
+): RealWorldFigureSpec | null {
   if (!spec || typeof spec !== 'object') return null;
   const type = String(spec.type || '').toLowerCase().trim();
+  if (type !== 'solid_3d' && type !== '3d' && type !== 'solid') {
+    return spec;
+  }
+
+  const cleanQ = normalizeMathTextFor3DParser(questionContext || '');
+  if (cleanQ.length < 20) {
+    return spec;
+  }
+
+  // 1. Guard against misplaced 3D figures on unrelated or pure theory questions
+  if (!SOLID_3D_CONTEXT_CUE_RE.test(cleanQ)) {
+    return null;
+  }
+
+  const p: Record<string, any> = { ...(spec.params || {}) };
+  // Merge any flat properties into p so we inspect one unified parameter object
+  for (const [k, v] of Object.entries(spec)) {
+    if (k !== 'type' && k !== 'title' && k !== 'caption' && k !== 'params' && p[k] === undefined) {
+      p[k] = v;
+    }
+  }
+
+  const rawShape = String(p.shape || '').toLowerCase().trim();
+  // Keep explicit custom_3d or curved/real-world containers intact unless totally contradicted
+  if (rawShape === 'custom_3d' && p.vertices && Array.isArray(p.faces) && p.faces.length >= 4) {
+    return spec;
+  }
+  if (
+    rawShape === 'open_box_cut' ||
+    (rawShape === 'cone' && /nón/i.test(cleanQ)) ||
+    (rawShape === 'frustum' && /cụt|chậu|xô|ly|cốc/i.test(cleanQ)) ||
+    (rawShape === 'cylinder' && /trụ|bể\s*tròn|lon|ống/i.test(cleanQ)) ||
+    (rawShape === 'sphere' && /cầu/i.test(cleanQ))
+  ) {
+    return spec;
+  }
+
+  // 2. Detect EXACT polyhedron solid type & vertices from question text
+  let detectedShape = rawShape;
+  let labels: string[] = Array.isArray(p.labels) ? p.labels.map(String) : [];
+  let polyEdges = new Set<string>();
+  const addPolyEdge = (u: string, v: string) => {
+    polyEdges.add(u < v ? `${u}__${v}` : `${v}__${u}`);
+  };
+
+  const quadPyrMatch = cleanQ.match(
+    /(?:hình|khối)\s*chóp(?:\s+(?:tứ\s*giác(?:\s+đều)?|đều))?\s+([A-Z])\s*\.\s*([A-Z])\s*([A-Z])\s*([A-Z])\s*([A-Z])\b/
+  );
+  const triPyrMatch = !quadPyrMatch
+    ? cleanQ.match(
+        /(?:hình|khối)\s*chóp(?:\s+(?:tam\s*giác(?:\s+đều)?|đều))?\s+([A-Z])\s*\.\s*([A-Z])\s*([A-Z])\s*([A-Z])\b/
+      )
+    : null;
+  const tetraMatch = !quadPyrMatch && !triPyrMatch
+    ? cleanQ.match(/tứ\s*diện(?:\s+đều)?\s+([A-Z])\s*([A-Z])\s*([A-Z])\s*([A-Z])\b/)
+    : null;
+  const triPrismMatch = cleanQ.match(
+    /lăng\s*trụ(?:\s+(?:đứng|đều|tam\s*giác(?:\s+(?:đứng|đều))?))?\s+([A-Z])([A-Z])([A-Z])\s*\.\s*([A-Z]'?)([A-Z]'?)([A-Z]'?)/
+  );
+  const boxMatch = cleanQ.match(
+    /(?:hình\s*lập\s*phương|hình\s*hộp(?:\s*chữ\s*nhật)?)\s+([A-Z])([A-Z])([A-Z])([A-Z])\s*\.\s*([A-Z]'?)([A-Z]'?)([A-Z]'?)([A-Z]'?)/
+  );
+
+  let titleHint = spec.title || '';
+
+  if (quadPyrMatch) {
+    const [, vS, vA, vB, vC, vD] = quadPyrMatch;
+    labels = [vS, vA, vB, vC, vD];
+    [
+      [vA, vB], [vB, vC], [vC, vD], [vD, vA],
+      [vS, vA], [vS, vB], [vS, vC], [vS, vD],
+    ].forEach(([u, v]) => addPolyEdge(u, v));
+
+    const isTrapezoid = /hình\s*thang/i.test(cleanQ);
+    const isRegularQuadPyr =
+      /chóp\s*tứ\s*giác\s*đều/i.test(cleanQ) ||
+      new RegExp(`\\b${vS}O\\s*(?:⊥|vuông\\s*góc\\s*với\\s*(?:mặt\\s*phẳng\\s*)?(?:đáy|\\(${vA}${vB}${vC}${vD}\\)))`, 'i').test(cleanQ);
+    const isSaPerp = new RegExp(
+      `\\b${vS}${vA}\\s*(?:⊥|vuông\\s*góc\\s*với\\s*(?:mặt\\s*phẳng\\s*)?(?:đáy|\\(${vA}${vB}${vC}${vD}\\)))`,
+      'i'
+    ).test(cleanQ);
+
+    if (isTrapezoid) {
+      detectedShape = 'pyramid_trapezoid';
+      p.baseType = 'trapezoid';
+      p.showAltitude = false;
+
+      // Detect parallel bases & exact ratio (e.g. AD || BC, AD = 2BC, đáy lớn AD, AB = 2CD...)
+      let longBase = `${vA}${vD}`;
+      let shortBase = `${vB}${vC}`;
+      let baseRatio = 2;
+
+      const ratioRe = new RegExp(
+        `\\b([${vA}${vB}${vC}${vD}]{2})\\s*=\\s*(\\d+(?:[.,]\\d+)?)\\s*([${vA}${vB}${vC}${vD}]{2})\\b`
+      );
+      const rm = cleanQ.match(ratioRe);
+      if (rm) {
+        const val = parseFloat(rm[2].replace(',', '.'));
+        if (val > 1.05 && val <= 4) {
+          longBase = rm[1];
+          shortBase = rm[3];
+          baseRatio = val;
+        }
+      } else {
+        const bigBaseMatch = cleanQ.match(new RegExp(`đáy\\s*lớn\\s*([${vA}${vB}${vC}${vD}]{2})\\b`, 'i'));
+        if (bigBaseMatch) {
+          longBase = bigBaseMatch[1];
+        } else {
+          const parMatch = cleanQ.match(
+            new RegExp(`\\b([${vA}${vB}${vC}${vD}]{2})\\s*(?:\\|\\||song\\s*song\\s*với)\\s*([${vA}${vB}${vC}${vD}]{2})\\b`, 'i')
+          );
+          if (parMatch) {
+            longBase = parMatch[1];
+            shortBase = parMatch[2];
+          }
+        }
+      }
+      p.parallelBases = [longBase, shortBase];
+      p.baseRatio = baseRatio;
+      titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (đáy hình thang)`;
+    } else if (isSaPerp) {
+      detectedShape = 'pyramid_sa';
+      titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (${vS}${vA} ⊥ (${vA}${vB}${vC}${vD}))`;
+    } else if (isRegularQuadPyr) {
+      detectedShape = 'pyramid';
+      p.showAltitude = true;
+      p.showDiagonals = true;
+      titleHint = `Hình chóp tứ giác đều ${vS}.${vA}${vB}${vC}${vD}`;
+    } else {
+      detectedShape = 'pyramid_general';
+      p.showAltitude = false;
+      if (/hình\s*bình\s*hành/i.test(cleanQ)) {
+        p.baseType = 'parallelogram';
+        titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (đáy hình bình hành)`;
+      } else if (/hình\s*chữ\s*nhật/i.test(cleanQ)) {
+        p.baseType = 'rectangle';
+        titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (đáy hình chữ nhật)`;
+      } else if (/hình\s*vuông/i.test(cleanQ)) {
+        p.baseType = 'square';
+        titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (đáy hình vuông)`;
+      } else if (/hình\s*thoi/i.test(cleanQ)) {
+        p.baseType = 'rhombus';
+        titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD} (đáy hình thoi)`;
+      } else {
+        p.baseType = 'quad';
+        titleHint = `Hình chóp ${vS}.${vA}${vB}${vC}${vD}`;
+      }
+    }
+
+    // Detect center O / diagonal intersection if mentioned in question
+    const centerMatch =
+      cleanQ.match(/tâm\s+([A-Z])\b/i) ||
+      cleanQ.match(/giao\s*điểm\s+([A-Z])\s+của\s+(?:hai\s+đường\s+chéo|[A-Z]{2}\s+và\s+[A-Z]{2})/i) ||
+      cleanQ.match(/\b([A-Z])\s*=\s*[A-Z]{2}\s*∩\s*[A-Z]{2}/);
+    if (centerMatch) {
+      p.showDiagonals = true;
+      p.centerLabel = centerMatch[1].toUpperCase();
+    } else if (!isRegularQuadPyr) {
+      p.showDiagonals = Boolean(p.showDiagonals && /đường\s*chéo|tâm/i.test(cleanQ));
+    }
+  } else if (triPyrMatch || tetraMatch) {
+    const m = triPyrMatch || tetraMatch!;
+    const [, vS, vA, vB, vC] = m;
+    labels = [vS, vA, vB, vC];
+    [[vA, vB], [vB, vC], [vC, vA], [vS, vA], [vS, vB], [vS, vC]].forEach(([u, v]) => addPolyEdge(u, v));
+
+    const isSaPerp = new RegExp(
+      `\\b${vS}${vA}\\s*(?:⊥|vuông\\s*góc\\s*với\\s*(?:mặt\\s*phẳng\\s*)?(?:đáy|\\(${vA}${vB}${vC}\\)))`,
+      'i'
+    ).test(cleanQ);
+    const isRegularTri =
+      /(?:chóp\s*tam\s*giác\s*đều|tứ\s*diện\s*đều)/i.test(cleanQ) ||
+      new RegExp(`\\b${vS}[HG]\\s*(?:⊥|vuông\\s*góc)`, 'i').test(cleanQ);
+
+    if (isSaPerp) {
+      detectedShape = 'pyramid_tri_sa';
+      titleHint = `Hình chóp ${vS}.${vA}${vB}${vC} (${vS}${vA} ⊥ (${vA}${vB}${vC}))`;
+    } else if (isRegularTri) {
+      detectedShape = 'pyramid_tri';
+      p.showAltitude = true;
+      titleHint = tetraMatch ? `Tứ diện đều ${vS}${vA}${vB}${vC}` : `Hình chóp tam giác đều ${vS}.${vA}${vB}${vC}`;
+    } else {
+      detectedShape = 'tetrahedron';
+      p.showAltitude = false;
+      titleHint = tetraMatch ? `Tứ diện ${vS}${vA}${vB}${vC}` : `Hình chóp ${vS}.${vA}${vB}${vC}`;
+    }
+  } else if (triPrismMatch) {
+    const [, a1, b1, c1, a2, b2, c2] = triPrismMatch;
+    detectedShape = 'prism_tri';
+    labels = [a1, b1, c1, a2, b2, c2];
+    [
+      [a1, b1], [b1, c1], [c1, a1],
+      [a2, b2], [b2, c2], [c2, a2],
+      [a1, a2], [b1, b2], [c1, c2],
+    ].forEach(([u, v]) => addPolyEdge(u, v));
+    titleHint = `Lăng trụ ${a1}${b1}${c1}.${a2}${b2}${c2}`;
+  } else if (boxMatch) {
+    const [, a1, b1, c1, d1, a2, b2, c2, d2] = boxMatch;
+    detectedShape = /lập\s*phương/i.test(cleanQ) ? 'cube' : 'box';
+    labels = [a1, b1, c1, d1, a2, b2, c2, d2];
+    [
+      [a1, b1], [b1, c1], [c1, d1], [d1, a1],
+      [a2, b2], [b2, c2], [c2, d2], [d2, a2],
+      [a1, a2], [b1, b2], [c1, c2], [d1, d2],
+    ].forEach(([u, v]) => addPolyEdge(u, v));
+    titleHint = /lập\s*phương/i.test(cleanQ)
+      ? `Hình lập phương ${a1}${b1}${c1}${d1}.${a2}${b2}${c2}${d2}`
+      : `Hình hộp ${a1}${b1}${c1}${d1}.${a2}${b2}${c2}${d2}`;
+  }
+
+  p.shape = detectedShape || rawShape;
+  if (labels.length > 0) {
+    p.labels = labels;
+  }
+
+  // 3. Extract derived geometric points (midpoints, centroids, ratio points) from question text
+  const knownPoints = new Set<string>(labels);
+  if (p.showDiagonals && p.centerLabel) knownPoints.add(String(p.centerLabel));
+
+  const existingExtraPts: any[] = Array.isArray(p.extraPoints) ? [...p.extraPoints] : [];
+  const addedNames = new Set<string>(existingExtraPts.map((ep) => String(ep?.name || '')));
+  const derivedNames: string[] = existingExtraPts.map((ep) => String(ep?.name || '')).filter(Boolean);
+
+  const registerDerivedPoint = (pt: any) => {
+    if (!pt?.name || addedNames.has(pt.name) || knownPoints.has(pt.name)) return;
+    existingExtraPts.push(pt);
+    addedNames.add(pt.name);
+    knownPoints.add(pt.name);
+    derivedNames.push(pt.name);
+  };
+
+  // Helper to split a 2-vertex edge token like "SA" or "AA'" into [v1, v2]
+  const splitEdgeToken = (tok: string): [string, string] | null => {
+    const verts = Array.from(knownPoints).sort((x, y) => y.length - x.length);
+    for (const v1 of verts) {
+      if (tok.startsWith(v1)) {
+        const rest = tok.slice(v1.length);
+        if (knownPoints.has(rest) && rest !== v1) return [v1, rest];
+      }
+    }
+    return null;
+  };
+  const splitTriToken = (tok: string): [string, string, string] | null => {
+    const verts = Array.from(knownPoints).sort((x, y) => y.length - x.length);
+    for (const v1 of verts) {
+      if (!tok.startsWith(v1)) continue;
+      const r1 = tok.slice(v1.length);
+      for (const v2 of verts) {
+        if (v2 === v1 || !r1.startsWith(v2)) continue;
+        const r2 = r1.slice(v2.length);
+        if (knownPoints.has(r2) && r2 !== v1 && r2 !== v2) return [v1, v2, r2];
+      }
+    }
+    return null;
+  };
+
+  // 3a) Paired / triple midpoints: "M, N lần lượt là trung điểm của SA và SD"
+  const multiMidRe =
+    /\b([A-Z][0-9']?)\s*,\s*([A-Z][0-9']?)(?:\s*,\s*([A-Z][0-9']?))?\s+(?:lần\s*lượt\s+)?là\s+(?:các\s+)?trung\s*điểm\s+(?:của\s+)?(?:các\s+cạnh\s+|cạnh\s+|các\s+đoạn\s+thẳng\s+|đoạn\s+thẳng\s+)?([A-Z][A-Z']{1,3})\s*(?:,|và)\s*([A-Z][A-Z']{1,3})(?:\s*(?:,|và)\s*([A-Z][A-Z']{1,3}))?\b/gi;
+  for (const mm of cleanQ.matchAll(multiMidRe)) {
+    const pNames = [mm[1], mm[2], mm[3]].filter(Boolean);
+    const eTokens = [mm[4], mm[5], mm[6]].filter(Boolean);
+    const count = Math.min(pNames.length, eTokens.length);
+    for (let i = 0; i < count; i++) {
+      const pair = splitEdgeToken(eTokens[i]);
+      if (pair) {
+        registerDerivedPoint({ name: pNames[i], kind: 'midpoint', of: pair, showTicks: true });
+      }
+    }
+  }
+
+  // 3b) Single midpoint: "M là trung điểm của SA" / "M là trung điểm cạnh CD"
+  const singleMidRe =
+    /\b([A-Z][0-9']?)\s+là\s+trung\s*điểm\s+(?:của\s+)?(?:cạnh\s+|đoạn\s+thẳng\s+|đường\s+chéo\s+)?([A-Z][A-Z']{1,3})\b/gi;
+  for (const sm of cleanQ.matchAll(singleMidRe)) {
+    const pair = splitEdgeToken(sm[2]);
+    if (pair) {
+      registerDerivedPoint({ name: sm[1], kind: 'midpoint', of: pair, showTicks: true });
+    }
+  }
+
+  // 3c) Paired centroids: "G1, G2 lần lượt là trọng tâm (các)? tam giác SAB và SCD"
+  const multiCentroidRe =
+    /\b([A-Z][0-9']?)\s*,\s*([A-Z][0-9']?)\s+(?:lần\s*lượt\s+)?là\s+trọng\s*tâm\s+(?:của\s+)?(?:các\s+)?(?:tam\s*giác\s+)?([A-Z]{3})\s*(?:,|và)\s*(?:tam\s*giác\s+)?([A-Z]{3})\b/gi;
+  for (const mc of cleanQ.matchAll(multiCentroidRe)) {
+    const tri1 = splitTriToken(mc[3]);
+    const tri2 = splitTriToken(mc[4]);
+    if (tri1) registerDerivedPoint({ name: mc[1], kind: 'centroid', of: tri1, showMedian: true });
+    if (tri2) registerDerivedPoint({ name: mc[2], kind: 'centroid', of: tri2, showMedian: true });
+  }
+
+  // 3d) Single centroid: "G là trọng tâm tam giác SCD"
+  const singleCentroidRe =
+    /\b([A-Z][0-9']?)\s+là\s+trọng\s*tâm\s+(?:của\s+)?(?:tam\s*giác\s+)?([A-Z]{3})\b/gi;
+  for (const sc of cleanQ.matchAll(singleCentroidRe)) {
+    const tri = splitTriToken(sc[2]);
+    if (tri) {
+      registerDerivedPoint({ name: sc[1], kind: 'centroid', of: tri, showMedian: true });
+    }
+  }
+
+  // 3e) Ratio point on an edge: "SM = 2/3 SA" or "SA = 3SM"
+  const ratioFracRe = /\b([A-Z])([A-Z])\s*=\s*(\d+)\s*\/\s*(\d+)\s*([A-Z])([A-Z])\b/g;
+  for (const rf of cleanQ.matchAll(ratioFracRe)) {
+    const [, a1, b1, numS, denS, a2, b2] = rf;
+    const t = Number(numS) / Number(denS);
+    if (t > 0.05 && t < 0.95 && a1 === a2 && knownPoints.has(a2) && knownPoints.has(b2) && !knownPoints.has(b1)) {
+      registerDerivedPoint({ name: b1, kind: 'lerp', of: [a2, b2], t });
+    }
+  }
+  const ratioIntRe = /\b([A-Z])([A-Z])\s*=\s*(\d+)\s*([A-Z])([A-Z])\b/g;
+  for (const ri of cleanQ.matchAll(ratioIntRe)) {
+    const [, a1, b1, multS, a2, b2] = ri;
+    const k = Number(multS);
+    if (k >= 2 && k <= 6 && a1 === a2 && knownPoints.has(a1) && knownPoints.has(b1) && !knownPoints.has(b2)) {
+      registerDerivedPoint({ name: b2, kind: 'lerp', of: [a1, b1], t: 1 / k });
+    }
+  }
+
+  if (existingExtraPts.length > 0) {
+    p.extraPoints = existingExtraPts;
+  }
+
+  // 4. Extract target segments involving derived points (MN, MG, (MNP)...)
+  const existingSegs: any[] = Array.isArray(p.extraSegments) ? [...p.extraSegments] : [];
+  const segKeys = new Set<string>(
+    existingSegs.map((s) => {
+      const a = String(s?.from || '');
+      const b = String(s?.to || '');
+      return a < b ? `${a}__${b}` : `${b}__${a}`;
+    })
+  );
+  const addAutoSeg = (u: string, v: string, color = '#1d4ed8') => {
+    if (!u || !v || u === v || !knownPoints.has(u) || !knownPoints.has(v)) return;
+    const key = u < v ? `${u}__${v}` : `${v}__${u}`;
+    if (polyEdges.has(key) || segKeys.has(key)) return;
+    segKeys.add(key);
+    existingSegs.push({ from: u, to: v, style: 'auto', color });
+  };
+
+  if (derivedNames.length > 0) {
+    const derivedSet = new Set(derivedNames);
+    // Match explicit line/segment references: "đường thẳng MN", "đoạn thẳng MG", "MG || (ABCD)", "MN song song"
+    const segMentionRe =
+      /(?:đường\s*thẳng|đoạn\s*thẳng|độ\s*dài|khoảng\s*cách[^.;]*?)\s+([A-Z][0-9']?)([A-Z][0-9']?)\b|\b([A-Z][0-9']?)([A-Z][0-9']?)\s*(?:\|\||song\s*song|⊥|vuông\s*góc)/gi;
+    for (const sm of cleanQ.matchAll(segMentionRe)) {
+      const u = sm[1] || sm[3];
+      const v = sm[2] || sm[4];
+      if (u && v && (derivedSet.has(u) || derivedSet.has(v)) && knownPoints.has(u) && knownPoints.has(v)) {
+        addAutoSeg(u, v, '#1d4ed8');
+      }
+    }
+    // Match 3-point planes containing derived points, e.g. "(MNP)" or "(MNG)"
+    const planeRe = /\(([A-Z][0-9']?)([A-Z][0-9']?)([A-Z][0-9']?)\)/g;
+    for (const pm of cleanQ.matchAll(planeRe)) {
+      const [, u, v, w] = pm;
+      if (
+        (derivedSet.has(u) || derivedSet.has(v) || derivedSet.has(w)) &&
+        knownPoints.has(u) && knownPoints.has(v) && knownPoints.has(w)
+      ) {
+        addAutoSeg(u, v, '#1d4ed8');
+        addAutoSeg(v, w, '#1d4ed8');
+        addAutoSeg(w, u, '#1d4ed8');
+      }
+    }
+    // Fallback: if exactly 2 derived points exist and no segment was drawn yet, connect them!
+    if (existingSegs.length === 0 && derivedNames.length === 2) {
+      addAutoSeg(derivedNames[0], derivedNames[1], '#1d4ed8');
+    }
+  }
+
+  if (existingSegs.length > 0) {
+    p.extraSegments = existingSegs;
+  }
+
+  // 5. Purge hallucinated / copy-pasted dimensions (e.g. fake "a":6, "h":8, "unit":"cm")
+  // Keep numeric dimensions ONLY if the numbers actually appear in the question text!
+  const hasNumInQuestion = (val: any): boolean => {
+    if (val === undefined || val === null || val === '') return false;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return false;
+    const s1 = String(n);
+    const s2 = s1.replace('.', ',');
+    const escaped = s1.replace('.', '[.,]');
+    return new RegExp(`(?:^|[^0-9])${escaped}(?:$|[^0-9])`).test(cleanQ) || cleanQ.includes(s2);
+  };
+
+  const aExistsInQ = hasNumInQuestion(p.a ?? p.baseSide);
+  const bExistsInQ = hasNumInQuestion(p.b ?? p.width);
+  const hExistsInQ = hasNumInQuestion(p.h ?? p.height);
+  const unitExistsInQ = p.unit ? new RegExp(`\\b${String(p.unit).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cleanQ) : false;
+
+  const isQualitativeQuestion =
+    !aExistsInQ && !bExistsInQ && !hExistsInQ &&
+    !/\b\d+\s*(?:cm|mm|dm|m|km)\b/i.test(cleanQ);
+
+  if (isQualitativeQuestion) {
+    // Check if symbolic lengths (e.g. AB = 2a, SA = a√2) are explicitly stated
+    const symBaseMatch = cleanQ.match(/(?:cạnh\s*đáy\s*(?:bằng|=)\s*|AB\s*=\s*|BC\s*=\s*)(\d*a(?:√\d+|\/\d+)?)\b/);
+    const symHeightMatch = cleanQ.match(/(?:SA\s*=\s*|SO\s*=\s*|SH\s*=\s*|chiều\s*cao\s*(?:bằng|=)\s*)(\d*a(?:√\d+|\/\d+)?)\b/);
+
+    delete p.aLabel;
+    delete p.bLabel;
+    delete p.hLabel;
+    delete p.unit;
+
+    if (symBaseMatch || symHeightMatch) {
+      p.showDims = true;
+      if (symBaseMatch) p.aLabel = symBaseMatch[1];
+      if (symHeightMatch) p.hLabel = symHeightMatch[1];
+    } else {
+      p.showDims = false;
+    }
+  } else {
+    if (!unitExistsInQ) {
+      delete p.unit;
+    }
+    if (!aExistsInQ && p.aLabel && /\d/.test(String(p.aLabel))) {
+      delete p.aLabel;
+    }
+    if (!hExistsInQ && p.hLabel && /\d/.test(String(p.hLabel))) {
+      delete p.hLabel;
+    }
+    if (!aExistsInQ && !hExistsInQ && !bExistsInQ) {
+      p.showDims = false;
+    }
+  }
+
+  return {
+    ...spec,
+    title: titleHint || spec.title,
+    params: p,
+  };
+}
+
+// ============================================================================
+// MAIN DISPATCHER + RESILIENT TAG PARSER
+// ============================================================================
+export function renderRealWorldMathFigureSvg(
+  spec: RealWorldFigureSpec,
+  questionContext?: string
+): string | null {
+  if (!spec || typeof spec !== 'object') return null;
+  const reconciled = questionContext
+    ? reconcileSolid3DSpecWithQuestionContext(spec, questionContext)
+    : spec;
+  if (!reconciled) return null;
+
+  const type = String(reconciled.type || '').toLowerCase().trim();
   try {
     switch (type) {
       case 'function_plot':
       case 'parabola':
       case 'graph':
       case 'curve':
-        return renderFunctionPlot(spec);
+        return renderFunctionPlot(reconciled);
       case 'triangle_survey':
       case 'triangle':
       case 'survey':
-        return renderTriangleSurvey(spec);
+        return renderTriangleSurvey(reconciled);
       case 'geometry_2d':
       case 'polygon':
       case 'circle':
       case 'plane':
-        return renderGeometry2D(spec);
+        return renderGeometry2D(reconciled);
       case 'solid_3d':
       case '3d':
       case 'solid':
-        return renderSolid3D(spec);
+        return renderSolid3D(reconciled);
       case 'sequence_chart':
       case 'sequence':
       case 'progression':
-        return renderSequenceChart(spec);
+        return renderSequenceChart(reconciled);
       case 'vector_physics':
       case 'vector':
       case 'vectors':
-        return renderVectorPhysics(spec);
+        return renderVectorPhysics(reconciled);
       case 'statistics_chart':
       case 'statistics':
       case 'histogram':
-        return renderStatisticsChart(spec);
+        return renderStatisticsChart(reconciled);
       case 'probability_tree':
       case 'probability':
       case 'tree':
-        return renderProbabilityTree(spec);
+        return renderProbabilityTree(reconciled);
       default:
         return null;
     }
@@ -2529,6 +3450,8 @@ function tryParseSpecJson(rawJson: string): RealWorldFigureSpec | null {
 /**
  * Finds balanced `[REALWORLD_FIG:{...}]` markers (even with nested arrays/objects)
  * and replaces them with crisp, mathematically exact `<svg-wrapper data-svg="..."></svg-wrapper>` blocks.
+ * Reconciles every `solid_3d` tag against its surrounding question text so each question gets
+ * a 100% mathematically accurate, distinct figure (and misplaced figures are cleanly dropped).
  */
 export function resolveRealWorldFiguresInText(input: string, isStreaming = false): string {
   if (!input) return input;
@@ -2628,7 +3551,8 @@ export function resolveRealWorldFiguresInText(input: string, isStreaming = false
     if (text[afterEnd] === '`') afterEnd++;
 
     const spec = tryParseSpecJson(rawJson);
-    const svg = spec ? renderRealWorldMathFigureSvg(spec) : null;
+    const questionContext = extractQuestionContextAroundIndex(text, startIdx);
+    const svg = spec ? renderRealWorldMathFigureSvg(spec, questionContext) : null;
     if (svg && !isEmptyCoordinateAxesSvg(svg)) {
       out += encodeSvgToWrapper(svg);
     }
@@ -2653,28 +3577,31 @@ Mọi câu hỏi, bài tập, ví dụ hoặc hoạt động dạy học có li�
      + Bài toán diện tích hình phẳng/tích phân khai báo thêm \`"shadeFrom":0,"shadeTo":2\`; nếu hình phẳng giới hạn bởi **HAI ĐƯỜNG** $y = f(x)$ và $y = g(x)$ (ví dụ $y = x^2$ và $y = 2x$) thì BẮT BUỘC khai báo đầy đủ CẢ HAI đường \`"fn":"x^2","fnLabel":"y = x²","fn2":"2*x","fn2Label":"y = 2x","shadeFrom":0,"shadeTo":2\` để hệ thống vẽ cả 2 đường và tô đậm đúng phần giao nhau!
      + Bài toán thực tế (cổng chào parabol, cầu vòm, quỹ đạo bóng) khai báo \`"theme":"gate"\` hoặc \`"theme":"bridge"\`, \`"xLabel":"x (m)"\`, \`"yLabel":"h (m)"\`.
      + BẮT BUỘC: Biểu thức \`"fn"\` phải là công thức tường minh hợp lệ (dùng \`*\`, \`^\`, \`/\`, \`sin(x)\`, \`cos(x)\`, \`ln(x)\`, \`exp(x)\`, \`sqrt(x)\`), KHÔNG dùng chữ tham số chưa gán giá trị (như \`m\`, \`a\`), mọi điểm trong \`"points"\` PHẢI thỏa đúng $y = f(x)$ của đúng câu hỏi đó!
-   - **Hình học không gian 3D (TỰ ĐỘNG TÍNH CHÍNH XÁC 100% NÉT ĐỨT CHO MỌI CẠNH KHUẤT, ĐƯỜNG CHÉO ĐÁY VÀ ĐƯỜNG CAO BÊN TRONG)**:
-     + Chóp tứ giác đều $S.ABCD$ ($SO \\perp (ABCD)$): \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid","a":6,"h":8,"unit":"cm","labels":["S","A","B","C","D"]}]\`
-     + Chóp $S.ABCD$ có $SA \\perp (ABCD)$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid_sa","a":6,"b":4,"h":8,"unit":"cm","labels":["S","A","B","C","D"]}]\`
-     + Chóp tam giác / Tứ diện $S.ABC$ ($SH \\perp (ABC)$ hoặc $SA \\perp (ABC)$): \`[REALWORLD_FIG:{"type":"solid_3d","shape":"pyramid_tri","a":6,"h":8,"unit":"cm","labels":["S","A","B","C"]}]\` (dùng \`"shape":"pyramid_tri_sa"\` khi $SA \\perp (ABC)$)
-     + Lăng trụ tam giác $ABC.A'B'C'$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"prism_tri","a":6,"h":9,"unit":"cm","labels":["A","B","C","A'","B'","C'"]}]\`
-     + Hình hộp chữ nhật / Hình lập phương $ABCD.A'B'C'D'$: \`[REALWORLD_FIG:{"type":"solid_3d","shape":"box","a":6,"b":4,"h":5,"unit":"cm","labels":["A","B","C","D","A'","B'","C'","D'"]}]\` (dùng \`"shape":"cube"\` cho hình lập phương)
+   - **Hình học không gian 3D (MỖI CÂU PHẢI CÓ HÌNH RIÊNG KHỚP 100% GIẢ THIẾT — CẤM COPY MỘT MẪU CHÓP ĐỀU CHO MỌI CÂU, CẤM BỊA SỐ ĐO \`6 cm\` / \`h = 8 cm\` KHI ĐỀ KHÔNG CHO SỐ)**:
+     + Chóp $S.ABCD$ đáy hình bình hành/chữ nhật/tứ giác tổng quát (KHÔNG có $SO \\perp$ đáy): dùng \`"shape":"pyramid_general","baseType":"parallelogram","showDiagonals":true,"showDims":false,"labels":["S","A","B","C","D"],"extraPoints":[{"name":"M","kind":"midpoint","of":["S","A"]},{"name":"N","kind":"midpoint","of":["S","D"]}],"extraSegments":[{"from":"M","to":"N","style":"auto"}]\`
+     + Chóp $S.ABCD$ đáy **hình thang** ($AD \\parallel BC, AD = 2BC$): dùng \`"shape":"pyramid_trapezoid","parallelBases":["AD","BC"],"baseRatio":2,"showDims":false,"labels":["S","A","B","C","D"],"extraPoints":[{"name":"M","kind":"midpoint","of":["S","A"]},{"name":"G","kind":"centroid","of":["S","C","D"]}],"extraSegments":[{"from":"M","to":"G","style":"auto"}]\`
+     + Chóp tứ giác đều $S.ABCD$ (CHỈ dùng khi đề nói rõ *chóp tứ giác đều* hoặc $SO \\perp (ABCD)$): \`"shape":"pyramid","showDims":false,"labels":["S","A","B","C","D"]\` (chỉ thêm \`"aLabel"\`, \`"hLabel"\`, \`"showDims":true\` khi đề bài CÓ cho số đo cụ thể!)
+     + Chóp $S.ABCD$ có $SA \\perp (ABCD)$: \`"shape":"pyramid_sa","showDims":false,"labels":["S","A","B","C","D"]\`
+     + Chóp tam giác / Tứ diện $S.ABC$ (hoặc $ABCD$): dùng \`"shape":"tetrahedron","showDims":false\` (tứ diện tổng quát), \`"shape":"pyramid_tri"\` (chóp tam giác đều $SH \\perp (ABC)$), hoặc \`"shape":"pyramid_tri_sa"\` (khi $SA \\perp (ABC)$).
+     + Lăng trụ tam giác $ABC.A'B'C'$ / Hình hộp / Lập phương: dùng \`"shape":"prism_tri"\`, \`"shape":"box"\`, \`"shape":"cube"\` kèm \`"showDims":false\` nếu bài không cho kích thước số; hỗ trợ đầy đủ \`"extraPoints"\` (\`midpoint\`, \`centroid\`, \`lerp\`, \`intersect\`) và \`"extraSegments"\` (\`"style":"auto"\`).
      + Hình nón / Hình trụ / Hình nón cụt / Mặt cầu / Hộp cắt 4 góc: dùng \`"shape":"cone"\`, \`"cylinder"\`, \`"frustum"\`, \`"sphere"\`, \`"open_box_cut"\` kèm đúng số đo $r, R, h, a, b, x$ của bài toán.
      + Hình 3D / Oxyz tùy biến: dùng \`"shape":"custom_3d"\` kèm \`"vertices":{"O":[0,0,0],...}\`, \`"faces":[...]\`, \`"showOxyz":true\`.
    - **Hình học phẳng / Đo đạc thực tế / Vật lý vectơ / Thống kê / Dãy số / Cây xác suất**:
      + Dùng \`"type":"triangle_survey"\`, \`"geometry_2d"\`, \`"vector_physics"\`, \`"statistics_chart"\`, \`"sequence_chart"\`, \`"probability_tree"\` với ĐÚNG 100% số đo, góc, nhãn đỉnh và bối cảnh thực tế của câu hỏi.
 
-2. **KHỚP 100% NỘI DUNG & ĐÁP ÁN CỦA ĐÚNG CÂU HỎI ĐÓ**:
-   - Mọi số đo, tên đỉnh ($S, A, B, C, D, M, N...$), tọa độ cực trị, phương trình tiệm cận, giao điểm trục tung/trục hoành, góc và bối cảnh thực tế trên hình PHẢI khớp tuyệt đối 100% với đề bài và lời giải của chính câu đó.
+2. **KHỚP 100% NỘI DUNG & ĐÁP ÁN CỦA ĐÚNG CÂU HỎI ĐÓ (KHÔNG DÙNG CHUNG 1 HÌNH CHO 2 CÂU KHÁC NHAU)**:
+   - Mọi số đo, tên đỉnh ($S, A, B, C, D, M, N, G, O...$), hình dạng đáy (hình bình hành khác hình thang $AD = 2BC$), đường cao (chỉ vẽ $SO \\perp$ khi đề cho $SO \\perp$ đáy), tọa độ cực trị, phương trình tiệm cận, góc và bối cảnh thực tế trên hình PHẢI khớp tuyệt đối 100% với đề bài của CHÍNH câu đó.
+   - TUYỆT ĐỐI KHÔNG lặp lại cùng 1 mẫu hình mặc định cho 2 câu hình học không gian khác nhau trong cùng 1 đề!
    - Với câu trắc nghiệm *"Đồ thị hình bên là của hàm số nào?"*: hình vẽ PHẢI vẽ ĐÚNG hàm số của **đáp án đúng** (KHÔNG vẽ nhầm sang đáp án nhiễu).
 
-3. **ĐẶT ĐÚNG VỊ TRÍ CÂU HỎI (TUYỆT ĐỐI KHÔNG NHẦM SANG CÂU KHÁC)**:
-   - Đặt thẻ \`[REALWORLD_FIG:{...}]\` (hoặc \`<svg>...</svg>\`) trên một dòng riêng NGAY BÊN TRONG thân của ĐÚNG câu hỏi đó, phía dưới câu dẫn đề và phía trên các phương án \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`.
-   - KHÔNG đặt dồn hình ở cuối đề, KHÔNG ghép hình của câu trước/sau vào câu này.
+3. **ĐẶT ĐÚNG VỊ TRÍ CÂU HỎI — KHÔNG THẢ VÀO CÂU KHÔNG PHÙ HỢP**:
+   - CHỈ chèn hình cho câu hỏi THỰC SỰ cần hình minh họa khớp nội dung; TUYỆT ĐỐI KHÔNG chèn hình không gian vào câu lý thuyết thuần túy (ví dụ hỏi số vị trí tương đối, tiên đề) hoặc câu thuộc chủ đề khác.
+   - Đặt thẻ \`[REALWORLD_FIG:{...}]\` trên một dòng riêng NGAY BÊN TRONG thân của ĐÚNG câu hỏi đó, phía dưới câu dẫn đề và phía trên các phương án \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`.
 
 4. **HÌNH KHÔNG GIAN 3D — 100% NÉT ĐỨT CHO CẠNH KHUẤT**:
-   - Nếu có vẽ \`<svg>\` thủ công cho hình không gian 3D: MỌI cạnh nằm ở mặt sau bị che khuất, đường chéo đáy khuất, nửa sau đáy tròn hình nón/trụ/cầu và đường cao bên trong BẮT BUỘC dùng nét đứt \`stroke-dasharray="6,4"\`; MỌI cạnh nhìn thấy ở mặt trước dùng nét liền \`stroke="#0f172a"\`. Ưu tiên dùng \`[REALWORLD_FIG:{"type":"solid_3d",...}]\` để đảm bảo đúng 100%.
+   - MỌI cạnh ở mặt sau bị che khuất, đường chéo đáy khuất, đoạn thẳng đi xuyên bên trong khối (như $MG$, $SO$), nửa sau đáy tròn hình nón/trụ/cầu BẮT BUỘC dùng nét đứt; MỌI cạnh/đoạn nằm trên mặt thấy dùng nét liền. Ưu tiên dùng \`[REALWORLD_FIG:{"type":"solid_3d",...}]\` để hệ thống tự tính nét đứt chính xác 100%.
 
 5. **TUYỆT ĐỐI CẤM HỆ TRỤC TỌA ĐỘ TRỐNG**:
    - KHÔNG BAO GIỜ xuất hệ trục $Oxy$ / $Oxyz$ chỉ có 2 trục $Ox, Oy$ trống trơn mà không có đường cong đồ thị hoặc hình vẽ thực tế đi kèm! Nếu không vẽ được đường cong đúng công thức thì KHÔNG vẽ hệ trục trống.`;
+
 

@@ -92,7 +92,10 @@ import * as XLSX from 'xlsx';
 import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { OriginalExamFullDossierExport } from "../components/OriginalExamFullDossierExport";
-import { PROVINCIAL_EXAM_TEMPLATES_2026 } from "../data/provincialExamTemplates2026";
+import {
+  PROVINCIAL_EXAM_TEMPLATES_2026,
+  PROVINCIAL_EXAM_GROUPS_2026,
+} from "../data/provincialExamTemplates2026";
 import { ProvincialExamTemplatePanel } from "../components/ProvincialExamTemplatePanel";
 
 interface Question {
@@ -2307,7 +2310,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
               />
             ) : (
             <div className="space-y-5">
-              {/* BỘ 16 MẪU CHUẨN 08 SỞ GD&ĐT (2026–2027) - ADDITIVE SELECTOR */}
+              {/* BỘ MẪU CHUẨN 21 SỞ GD&ĐT (2026–2027) SẮP XẾP TỪ BẮC VÀO NAM THEO MÃ TỈNH/TP */}
               <div className="bg-gradient-to-r from-emerald-50 via-teal-50/70 to-indigo-50/70 border border-emerald-200 rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -2315,11 +2318,14 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       Mới • 2026–2027
                     </span>
                     <span className="text-sm font-black text-slate-900">
-                      Bộ {PROVINCIAL_EXAM_TEMPLATES_2026.length} Mẫu Kiểm Tra Chuẩn 13 Sở GD&amp;ĐT (Huế • Hải Phòng • Phú Thọ • Cà Mau • Hà Tĩnh • Lào Cai • Khánh Hòa • Lạng Sơn • Đồng Tháp • Nghệ An • Quảng Trị • Tuyên Quang • An Giang)
+                      Bộ {PROVINCIAL_EXAM_TEMPLATES_2026.length} Mẫu Kiểm Tra Chuẩn {PROVINCIAL_EXAM_GROUPS_2026.length} Sở GD&amp;ĐT (Bắc → Nam theo mã tỉnh/TP) — Tiểu học • THCS • THPT
                     </span>
                   </div>
                   <p className="text-xs text-slate-600">
-                    Đầy đủ Khung Ma trận + Bảng Đặc tả + Sinh đề theo đặc tả + Trộn 04 mã đề (0 tốn API) + Xuất Word (.docx)
+                    {PROVINCIAL_EXAM_GROUPS_2026.map((g) => `[${g.code}] ${g.provinceShort.replace(/^(TP\.|Tỉnh)\s+/, "")}`).join(" • ")}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Đầy đủ Khung Ma trận (kể cả chuẩn Tiểu học TT 27/2020 &amp; TT 89/2026) + Bảng Đặc tả + Sinh đề theo đặc tả + Trộn 04 mã đề + Xuất Word (.docx)
                   </p>
                 </div>
                 <div className="w-full lg:w-[460px] shrink-0">
@@ -2328,11 +2334,17 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                     onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
                     className="w-full px-3 py-2.5 border border-emerald-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 shadow-2xs cursor-pointer"
                   >
-                    <option value="">-- Chọn mẫu Ma trận 13 Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • 2026–2027) --</option>
-                    {PROVINCIAL_EXAM_TEMPLATES_2026.map((tpl) => (
-                      <option key={tpl.id} value={tpl.id}>
-                        {tpl.optionLabel}
-                      </option>
+                    <option value="">
+                      -- Chọn mẫu Ma trận {PROVINCIAL_EXAM_GROUPS_2026.length} Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • Bắc → Nam) --
+                    </option>
+                    {PROVINCIAL_EXAM_GROUPS_2026.map((group) => (
+                      <optgroup key={group.code} label={group.groupLabel}>
+                        {group.templates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            [{group.code}] {tpl.optionLabel}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </div>

@@ -41,9 +41,17 @@ export interface BBTData {
   showDerivative?: boolean;
 }
 
+const BBT_DOUBLE_BAR_EXACT_RE =
+  /^(?:__DBLBAR__|\\parallel|\\Vert|\\vert\s*\\vert|\\\|\\\|?|\|\||∥|‖|kxd|kxđ|k\.x\.đ\.?|không\s*xác\s*định)$/i;
+
+const BBT_DOUBLE_BAR_SPLIT_RE =
+  /(?:__DBLBAR__|\\parallel(?![a-zA-Z])|\\Vert(?![a-zA-Z])|\\vert\s*\\vert(?![a-zA-Z])|\\\|\\\|?|(?<!\\)\|\||∥|‖)/gi;
+
 export function cleanMathText(str?: string): string {
   if (!str) return '';
-  if (str === '__DBLBAR__' || str === '||' || str === '\\|') return '__DBLBAR__';
+  const trimmedRaw = str.replace(/\$/g, '').trim();
+  if (BBT_DOUBLE_BAR_EXACT_RE.test(trimmedRaw)) return '__DBLBAR__';
+
   let s = str
     // Xử lý triệt để mọi biến thể âm/dương vô cực có dấu gạch chéo rách chuỗi hoặc có dấu cách
     .replace(/[-–—]\s*\\+\s*infty/gi, '-∞')
@@ -59,19 +67,56 @@ export function cleanMathText(str?: string): string {
     .replace(/\\prime/g, "'")
     .replace(/\^\{\s*['’′]\s*\}/g, "'")
     .replace(/\^\{\s*\\prime\s*\}/g, "'")
-    .replace(/-\\frac\{([^}]+)\}\{([^}]+)\}/g, '-$1/$2')
-    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1/$2')
-    .replace(/\\pi/g, 'π')
-    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+    // Loại bỏ lệnh định dạng LaTeX thừa trước khi chuyển đổi biểu thức
+    .replace(/\\(?:left|right|displaystyle|textstyle|limits)\b/g, '')
+    .replace(/\\(?:text|mathrm|mathbf|operatorname)\s*\{([^{}]+)\}/g, '$1')
+    .replace(/\\(?:quad|qquad|,|;|:|!)/g, ' ')
+    // Phân số chuẩn (\frac, \dfrac, \tfrac — chạy 2 vòng cho phân số lồng nhau)
+    .replace(/-\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '-$1/$2')
+    .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2')
+    .replace(/-\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '-$1/$2')
+    .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\\(?:d|t)?frac\s*([0-9a-zA-Z])\s*([0-9a-zA-Z])/g, '$1/$2')
+    // Căn bậc 3 và căn bậc 2 chuẩn đẹp (√2 thay vì √(2), √(x+1) cho biểu thức dài)
+    .replace(/\\sqrt\s*\[\s*3\s*\]\s*\{([^{}]+)\}/g, (_m, inner) =>
+      /^[0-9a-zA-Z]+$/.test(inner.trim()) ? `∛${inner.trim()}` : `∛(${inner.trim()})`
+    )
+    .replace(/\\sqrt\s*\{([^{}]+)\}/g, (_m, inner) =>
+      /^[0-9a-zA-Z]+$/.test(inner.trim()) ? `√${inner.trim()}` : `√(${inner.trim()})`
+    )
+    .replace(/\\sqrt\s+([0-9a-zA-Z])/g, '√$1')
+    // Ký hiệu toán học và hàm cơ bản
+    .replace(/\\pi\b/g, 'π')
+    .replace(/\\alpha\b/g, 'α')
+    .replace(/\\beta\b/g, 'β')
+    .replace(/\\Delta\b/g, 'Δ')
+    .replace(/\\pm\b/g, '±')
+    .replace(/\\mp\b/g, '∓')
+    .replace(/\\cdot\b/g, '·')
+    .replace(/\\times\b/g, '×')
+    .replace(/\\le(?:q)?\b/g, '≤')
+    .replace(/\\ge(?:q)?\b/g, '≥')
+    .replace(/\\ne(?:q)?\b/g, '≠')
+    .replace(/\\(?:ln|log|sin|cos|tan|cot|exp)\b/g, (m) => m.slice(1))
     .replace(/\\mathbb\{R\}/g, 'ℝ')
+    .replace(/\\vert(?![a-zA-Z])/g, '|')
+    .replace(/\\mid(?![a-zA-Z])/g, '|')
+    .replace(/\^\{?\s*2\s*\}?(?![0-9])/g, '²')
+    .replace(/\^\{?\s*3\s*\}?(?![0-9])/g, '³')
+    .replace(/\^\{?\s*-1\s*\}?/g, '⁻¹')
+    .replace(/_\{([^{}]+)\}/g, '$1')
     .replace(/_([a-zA-Z0-9])/g, '$1')
+    .replace(/[{}]/g, '')
     .replace(/\$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
+  if (BBT_DOUBLE_BAR_EXACT_RE.test(s)) return '__DBLBAR__';
+
   // Deduplicate repeated artifacts from browser copy (e.g. "5 5" -> "5", "55" -> "5", "-∞ -∞" -> "-∞", "x x" -> "x")
   if (/e\s*a\s*r\s*r\s*o\s*w/i.test(s) || /n\s*e\s*a\s*r\s*r\s*o\s*w/i.test(s)) return '↗';
   if (/s\s*e\s*a\s*r\s*r\s*o\s*w/i.test(s)) return '↘';
+  if (/^\\+(?:to|rightarrow|longrightarrow|mapsto)$/i.test(s) || s === '->' || s === '-->') return '→';
   if (s === '++' || s === '+ +') return '+';
   if (s === '--' || s === '- -') return '-';
   if (s === '00' || s === '0 0') return '0';
@@ -216,37 +261,140 @@ export function generateBbtSvg(data: BBTData): string {
     }
   });
 
-  // 8. HÀNG Y: MŨI TÊN BIẾN THIÊN (CHỈ VẼ KHI CÓ HÀNG HÀM SỐ Y)
+  // 8. HÀNG Y: ĐỒNG BỘ HÓA 100% VỊ TRÍ NHÃN & ĐẦU MÚT MŨI TÊN CHUẨN SGK (KHÔNG BAO GIỜ LỆCH MŨI TÊN KHỎI GIÁ TRỊ)
   if (hasFunctionRow) {
+    const getIntervalDir = (idx: number): 'increasing' | 'decreasing' | null => {
+      const inter = intervals[idx];
+      if (!inter || inter.isExcludedDomain) return null;
+      const sign = inter.sign?.trim();
+      const trend = inter.trend;
+      if (sign === '-' || trend === 'decreasing' || /searrow|\\searrow|↘|downarrow|\\downarrow/i.test(String(sign || ''))) {
+        return 'decreasing';
+      }
+      if (sign === '+' || trend === 'increasing' || /nearrow|\\nearrow|↗|uparrow|\\uparrow/i.test(String(sign || ''))) {
+        return 'increasing';
+      }
+      return null;
+    };
+
+    // Chuẩn hóa trước vị trí yPosition / yLeftPosition / yRightPosition cho từng mốc để mũi tên và nhãn KHỚP TUYỆT ĐỐI
+    const resolvedPointLayout = points.map((pt, idx) => {
+      const leftDir = idx > 0 ? getIntervalDir(idx - 1) : null;
+      const rightDir = idx < numPoints - 1 ? getIntervalDir(idx) : null;
+
+      if (pt.isAsymptote) {
+        let leftVal = pt.yLeftVal ? cleanMathText(pt.yLeftVal) : '';
+        let rightVal = pt.yRightVal ? cleanMathText(pt.yRightVal) : '';
+
+        // Phòng thủ: nếu chuỗi vẫn còn chứa vạch đôi chưa tách (\parallel, \vert \vert, ||...) thì tách triệt để
+        const rawCombined = `${pt.yLeftVal || ''} ${pt.yVal || ''} ${pt.yRightVal || ''}`;
+        if (
+          (pt.yLeftVal && BBT_DOUBLE_BAR_SPLIT_RE.test(pt.yLeftVal)) ||
+          (pt.yRightVal && BBT_DOUBLE_BAR_SPLIT_RE.test(pt.yRightVal))
+        ) {
+          BBT_DOUBLE_BAR_SPLIT_RE.lastIndex = 0;
+          const baseStr = pt.yLeftVal || pt.yRightVal || rawCombined;
+          const splitPieces = baseStr
+            .split(BBT_DOUBLE_BAR_SPLIT_RE)
+            .map((s) => cleanMathText(s))
+            .filter((s) => s && s !== '__DBLBAR__');
+          if (splitPieces.length >= 2) {
+            leftVal = splitPieces[0];
+            rightVal = splitPieces[splitPieces.length - 1];
+          }
+        }
+        BBT_DOUBLE_BAR_SPLIT_RE.lastIndex = 0;
+
+        if (!leftVal || leftVal === '__DBLBAR__') {
+          leftVal = leftDir === 'decreasing' ? '-∞' : leftDir === 'increasing' ? '+∞' : '-∞';
+        }
+        if (!rightVal || rightVal === '__DBLBAR__') {
+          rightVal = rightDir === 'decreasing' ? '+∞' : rightDir === 'increasing' ? '-∞' : '+∞';
+        }
+
+        // Vị trí 100% đồng bộ chiều biến thiên SGK:
+        // Khoảng trái giảm (↘) -> kết thúc ở ĐÁY (bottom); khoảng trái tăng (↗) -> kết thúc ở ĐỈNH (top)
+        // Khoảng phải giảm (↘) -> xuất phát từ ĐỈNH (top); khoảng phải tăng (↗) -> xuất phát từ ĐÁY (bottom)
+        const leftPos: 'top' | 'bottom' | 'middle' =
+          leftDir === 'decreasing'
+            ? 'bottom'
+            : leftDir === 'increasing'
+              ? 'top'
+              : leftVal.includes('-∞')
+                ? 'bottom'
+                : pt.yLeftPosition || 'top';
+
+        const rightPos: 'top' | 'bottom' | 'middle' =
+          rightDir === 'decreasing'
+            ? 'top'
+            : rightDir === 'increasing'
+              ? 'bottom'
+              : rightVal.includes('+∞')
+                ? 'top'
+                : pt.yRightPosition || 'bottom';
+
+        return {
+          isAsymptote: true,
+          yVal: '',
+          yPos: 'middle' as 'top' | 'bottom' | 'middle',
+          yLeftVal: leftVal,
+          yLeftPos: leftPos,
+          yRightVal: rightVal,
+          yRightPos: rightPos,
+        };
+      }
+
+      const cleanY = pt.yVal ? cleanMathText(pt.yVal) : '';
+      let pos: 'top' | 'bottom' | 'middle' = pt.yPosition || 'middle';
+      if (leftDir && rightDir) {
+        if (leftDir === 'increasing' && rightDir === 'decreasing') pos = 'top';
+        else if (leftDir === 'decreasing' && rightDir === 'increasing') pos = 'bottom';
+        else pos = 'middle'; // Điểm uốn / không đổi dấu (- 0 - hoặc + 0 +)
+      } else if (idx === 0 && rightDir) {
+        pos = rightDir === 'decreasing' ? 'top' : 'bottom';
+      } else if (idx === numPoints - 1 && leftDir) {
+        pos = leftDir === 'decreasing' ? 'bottom' : 'top';
+      } else if (cleanY.includes('-∞')) {
+        pos = 'bottom';
+      } else if (cleanY.includes('+∞')) {
+        pos = 'top';
+      }
+
+      return {
+        isAsymptote: false,
+        yVal: cleanY,
+        yPos: pos,
+        yLeftVal: '',
+        yLeftPos: 'top' as 'top' | 'bottom' | 'middle',
+        yRightVal: '',
+        yRightPos: 'bottom' as 'top' | 'bottom' | 'middle',
+      };
+    });
+
+    // Vẽ mũi tên biến thiên bám khít 100% tọa độ nhãn đã đồng bộ
     for (let i = 0; i < numPoints - 1; i++) {
-      const p1 = points[i];
-      const p2 = points[i + 1];
+      const p1 = resolvedPointLayout[i];
+      const p2 = resolvedPointLayout[i + 1];
       const inter = intervals[i];
 
       if (inter?.isExcludedDomain) continue;
 
       const startX = getPointX(i);
       const endX = getPointX(i + 1);
+      const dir = getIntervalDir(i);
 
-      // Xác định chiều biến thiên của khoảng:
-      const sign = inter?.sign?.trim();
-      const trend = inter?.trend;
-      const isDecreasing = sign === '-' || trend === 'decreasing' || /searrow|\\searrow|↘|downarrow|\\downarrow/i.test(String(sign || ''));
-      const isIncreasing = sign === '+' || trend === 'increasing' || /nearrow|\\nearrow|↗|uparrow|\\uparrow/i.test(String(sign || ''));
+      let pos1 = p1.isAsymptote ? p1.yRightPos : p1.yPos;
+      let pos2 = p2.isAsymptote ? p2.yLeftPos : p2.yPos;
 
-      let pos1 = p1.isAsymptote ? (p1.yRightPosition || (isDecreasing ? 'top' : 'bottom')) : (p1.yPosition || (isDecreasing ? 'top' : 'bottom'));
-      let pos2 = p2.isAsymptote ? (p2.yLeftPosition || (isDecreasing ? 'bottom' : 'top')) : (p2.yPosition || (isDecreasing ? 'bottom' : 'top'));
-
-      // BẮT BUỘC KHÔNG ĐỂ ĐƯỜNG NẰM NGANG KHI HÀM SỐ BIẾN THIÊN:
-      if (isDecreasing) {
+      if (dir === 'decreasing' && pos1 === pos2) {
         pos1 = 'top';
         pos2 = 'bottom';
-      } else if (isIncreasing) {
+      } else if (dir === 'increasing' && pos1 === pos2) {
         pos1 = 'bottom';
         pos2 = 'top';
-      } else if (pos1 === pos2) {
-        const val1 = parseFloat(cleanMathText(p1.yVal).replace('+', ''));
-        const val2 = parseFloat(cleanMathText(p2.yVal).replace('+', ''));
+      } else if (!dir && pos1 === pos2) {
+        const val1 = parseFloat(p1.yVal.replace('+', ''));
+        const val2 = parseFloat(p2.yVal.replace('+', ''));
         if (!isNaN(val1) && !isNaN(val2)) {
           if (val1 > val2) {
             pos1 = 'top';
@@ -255,15 +403,6 @@ export function generateBbtSvg(data: BBTData): string {
             pos1 = 'bottom';
             pos2 = 'top';
           }
-        } else if (cleanMathText(p1.yVal).includes('-∞') || cleanMathText(p2.yVal).includes('+∞')) {
-          pos1 = 'bottom';
-          pos2 = 'top';
-        } else if (cleanMathText(p1.yVal).includes('+∞') || cleanMathText(p2.yVal).includes('-∞')) {
-          pos1 = 'top';
-          pos2 = 'bottom';
-        } else {
-          pos1 = 'middle';
-          pos2 = 'bottom';
         }
       }
 
@@ -273,52 +412,56 @@ export function generateBbtSvg(data: BBTData): string {
       let x1 = startX;
       if (p1.isAsymptote) {
         const rightW = getTextWidthEstimate(p1.yRightVal);
-        x1 = startX + 6 + rightW + 8;
-      } else {
+        x1 = startX + 7 + rightW + 7;
+      } else if (p1.yVal) {
         const w = getTextWidthEstimate(p1.yVal);
         x1 = startX + w / 2 + 8;
+      } else {
+        x1 = startX + 10;
       }
 
       let x2 = endX;
       if (p2.isAsymptote) {
         const leftW = getTextWidthEstimate(p2.yLeftVal);
-        x2 = endX - 6 - leftW - 8;
-      } else {
+        x2 = endX - 7 - leftW - 7;
+      } else if (p2.yVal) {
         const w = getTextWidthEstimate(p2.yVal);
         x2 = endX - w / 2 - 8;
+      } else {
+        x2 = endX - 10;
       }
 
       const dx = x2 - x1;
       const dy = y2 - y1;
       const dist = Math.hypot(dx, dy);
 
-      if (dist > 18) {
+      if (dist > 14) {
         const sx = x1.toFixed(1);
-        const sy = (y1 + (dy < 0 ? -1 : 1)).toFixed(1);
+        const sy = (y1 + (dy < 0 ? -1 : dy > 0 ? 1 : 0)).toFixed(1);
         const ex = x2.toFixed(1);
-        const ey = (y2 + (dy < 0 ? 1 : -1)).toFixed(1);
+        const ey = (y2 + (dy < 0 ? 1 : dy > 0 ? -1 : 0)).toFixed(1);
 
         svgParts.push(`<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#bbt-arrow-marker)" stroke-linecap="round" />`);
       }
     }
 
-    // 9. HÀNG Y: CÁC GIÁ TRỊ ĐẦU MÚT MŨI TÊN (CĂN CHUẨN, KHÔNG ĐÈ LÊN MŨI TÊN)
-    points.forEach((pt, idx) => {
+    // 9. HÀNG Y: CÁC GIÁ TRỊ ĐẦU MÚT MŨI TÊN (KHỚP TUYỆT ĐỐI VỚI ĐẦU & ĐUÔI MŨI TÊN)
+    resolvedPointLayout.forEach((pt, idx) => {
       const xPos = getPointX(idx);
 
       if (pt.isAsymptote) {
-        const yLeft = getYPosValue(pt.yLeftPosition || 'top');
-        const yRight = getYPosValue(pt.yRightPosition || 'bottom');
+        const yLeft = getYPosValue(pt.yLeftPos);
+        const yRight = getYPosValue(pt.yRightPos);
 
         if (pt.yLeftVal) {
-          svgParts.push(`<text x="${xPos - 6}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${cleanMathText(pt.yLeftVal)}</text>`);
+          svgParts.push(`<text x="${xPos - 7}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yLeftVal}</text>`);
         }
         if (pt.yRightVal) {
-          svgParts.push(`<text x="${xPos + 6}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${cleanMathText(pt.yRightVal)}</text>`);
+          svgParts.push(`<text x="${xPos + 7}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yRightVal}</text>`);
         }
       } else if (pt.yVal) {
-        const yCoord = getYPosValue(pt.yPosition);
-        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${cleanMathText(pt.yVal)}</text>`);
+        const yCoord = getYPosValue(pt.yPos);
+        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yVal}</text>`);
       }
     });
   }
@@ -730,6 +873,17 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
 
     if (lines.length < 2 || lines.length > 5) return null;
 
+    // Giữ nguyên cấu trúc cột (kể cả ô trống `| |`) để căn chính xác cột mốc x với y' và y
+    const splitPreserveCols = (line: string): string[] => {
+      let cleanLine = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+      // Chỉ biến `||` thành `__DBLBAR__` nếu nó nằm trong nội dung có ký tự (VD: `| || |` hoặc `-∞ || +∞`),
+      // KHÔNG nuốt ô trống giữa hai dấu phân cách cột khi bảng viết sát `||`
+      cleanLine = cleanLine.replace(/(\|)[ \t]*(\|\|)[ \t]*(?=\|)/g, '$1 __DBLBAR__ ');
+      return cleanLine.split(/(?<!\\)\|/).map(cell => cell.trim());
+    };
+
+    const rawRowCells = lines.map(splitPreserveCols);
+
     const rowCells = lines.map(line => {
       let cleanLine = line.trim().replace(/^\|+/, '').replace(/\|+$/, '');
       cleanLine = cleanLine.replace(/\|{2,}/g, '| __DBLBAR__ |').replace(/\|{2,}/g, '|');
@@ -738,6 +892,8 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
         .map(cell => cell.trim())
         .filter(Boolean);
     });
+
+    if (rowCells.some(r => r.length === 0)) return null;
 
     // Kiểm tra hàng 1: bắt đầu bằng x hoặc t
     const rawRow1Header = cleanMathText(rowCells[0][0]).replace(/[\$\s]/g, '');
@@ -770,27 +926,63 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
     let yPrimeCells: string[] = [];
     let yCells: string[] = [];
 
+    let rawXCells = rawRowCells[0].slice(1);
+    let rawYPrimeCells: string[] = [];
+    let rawYCells: string[] = [];
+
     if (hasDerivative && rowCells.length >= 3) {
       yPrimeCells = rowCells[1].slice(1);
       yCells = rowCells[2].slice(1);
+      rawYPrimeCells = rawRowCells[1].slice(1);
+      rawYCells = rawRowCells[2].slice(1);
     } else if (hasDerivative && rowCells.length === 2) {
       // 2-row table: Bảng xét dấu đạo hàm (x và f'(x))
       yPrimeCells = rowCells[1].slice(1);
+      rawYPrimeCells = rawRowCells[1].slice(1);
       yCells = [];
+      rawYCells = [];
     } else {
       // 2-row table: Toán 10 parabol, hàm số đồng biến/nghịch biến (x và y)
       yCells = rowCells[1].slice(1);
+      rawYCells = rawRowCells[1].slice(1);
     }
 
-    // 1. Lọc danh sách mốc x hợp lệ
+    // 1. Lọc danh sách mốc x hợp lệ và lưu vị trí cột gốc (khi có ô trống căn cột)
     const xValues: string[] = [];
-    for (let c = 0; c < xCells.length; c++) {
-      const val = cleanMathText(xCells[c]);
+    const xRawColIndices: number[] = [];
+    for (let c = 0; c < rawXCells.length; c++) {
+      const val = cleanMathText(rawXCells[c]);
       if (val && val !== '' && val !== '__DBLBAR__') {
         xValues.push(val);
+        xRawColIndices.push(c);
+      }
+    }
+    if (xValues.length < 2) {
+      xValues.length = 0;
+      for (let c = 0; c < xCells.length; c++) {
+        const val = cleanMathText(xCells[c]);
+        if (val && val !== '' && val !== '__DBLBAR__') {
+          xValues.push(val);
+        }
       }
     }
     if (xValues.length < 2) return null;
+
+    const isInfMilestone = (val: string) => {
+      const c = cleanMathText(val);
+      return c.includes('∞') || c.includes('infty');
+    };
+
+    const hasDoubleBarToken = (val?: string) => {
+      if (!val) return false;
+      const t = val.replace(/\$/g, '').trim();
+      BBT_DOUBLE_BAR_SPLIT_RE.lastIndex = 0;
+      const matched = BBT_DOUBLE_BAR_SPLIT_RE.test(t);
+      BBT_DOUBLE_BAR_SPLIT_RE.lastIndex = 0;
+      return matched || BBT_DOUBLE_BAR_EXACT_RE.test(t) || t === 'd' || t === 'D';
+    };
+
+    const isDoubleBarCell = (val?: string) => hasDoubleBarToken(val);
 
     // 2. Trích xuất dấu của y'
     const signs: Array<'+' | '-' | ''> = [];
@@ -801,27 +993,77 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
       }
     });
 
-    // 3. Phân tích hàng y theo token mũi tên (Arrow-based parsing)
+    // Kiểm tra hàng y' căn theo đúng cột gốc (nếu hàng x và hàng y' có cùng độ dài cột)
+    const hasAlignedRawCols =
+      xRawColIndices.length === xValues.length &&
+      rawYPrimeCells.length >= xRawColIndices[xRawColIndices.length - 1] + 1;
+
+    // 3. Phân tích hàng y theo token mũi tên (Arrow-based parsing, hỗ trợ đầy đủ ↗, ↘, \nearrow, \searrow, \to, \rightarrow, →)
     const isArrow = (txt: string) => {
       const clean = txt.replace(/[\$\s]/g, '').toLowerCase();
-      return clean.includes('nearrow') || clean.includes('earrow') || clean.includes('searrow') ||
-             clean.includes('rightarrow') || clean.includes('uparrow') || clean.includes('downarrow') ||
-             clean.includes('↗') || clean.includes('↘') || clean.includes('↑') || clean.includes('↓') ||
-             clean.includes('->') || clean.includes('-->') || clean.includes('→');
+      return (
+        clean.includes('nearrow') ||
+        clean.includes('earrow') ||
+        clean.includes('searrow') ||
+        clean.includes('rightarrow') ||
+        clean.includes('longrightarrow') ||
+        clean.includes('uparrow') ||
+        clean.includes('downarrow') ||
+        clean === '\\to' ||
+        clean === 'to' ||
+        clean === '\\mapsto' ||
+        clean.includes('↗') ||
+        clean.includes('↘') ||
+        clean.includes('↑') ||
+        clean.includes('↓') ||
+        clean.includes('->') ||
+        clean.includes('-->') ||
+        clean.includes('→')
+      );
     };
 
-    const getTrend = (txt: string): 'increasing' | 'decreasing' => {
+    const getTrend = (txt: string): 'increasing' | 'decreasing' | 'neutral' => {
       const clean = txt.replace(/[\$\s]/g, '').toLowerCase();
-      if (clean.includes('searrow') || clean.includes('↘') || clean.includes('downarrow') || clean.includes('↓') || clean.includes('rightarrow') || clean.includes('->') || clean.includes('→')) return 'decreasing';
-      return 'increasing';
+      if (clean.includes('nearrow') || clean.includes('earrow') || clean.includes('↗') || clean.includes('uparrow') || clean.includes('↑')) {
+        return 'increasing';
+      }
+      if (clean.includes('searrow') || clean.includes('↘') || clean.includes('downarrow') || clean.includes('↓')) {
+        return 'decreasing';
+      }
+      return 'neutral';
     };
 
-    const yTokens = yCells
-      .map(c => cleanMathText(c))
-      .filter(c => c !== '');
+    // Tách cả trường hợp giá trị và mũi tên bị dính chung trong 1 ô (VD: `$-\infty \to$`, `$\to 3$`, `$-1 \nearrow +\infty$`)
+    // VÀ tách cả vạch đôi tiệm cận (\parallel, \vert \vert, \Vert, \|, ||, ∥, ‖) thành token riêng để KHÔNG BAO GIỜ lọt chuỗi LaTeX thô!
+    const yTokens: string[] = [];
+    const arrowSplitRegex = /(\\(?:nearrow|searrow|uparrow|downarrow|longrightarrow|rightarrow|mapsto|to)(?![a-zA-Z])|↗|↘|↑|↓|→|-->|->)/gi;
+    yCells.forEach(rawCell => {
+      const arrowChunks = rawCell.split(arrowSplitRegex).filter(Boolean);
+      for (const ac of arrowChunks) {
+        if (isArrow(ac)) {
+          yTokens.push(cleanMathText(ac));
+          continue;
+        }
+        if (hasDoubleBarToken(ac)) {
+          const splitByBar = ac.split(BBT_DOUBLE_BAR_SPLIT_RE);
+          splitByBar.forEach((piece, pIdx) => {
+            const cleanedPiece = cleanMathText(piece);
+            if (cleanedPiece && cleanedPiece !== '__DBLBAR__') {
+              yTokens.push(cleanedPiece);
+            }
+            if (pIdx < splitByBar.length - 1) {
+              yTokens.push('__DBLBAR__');
+            }
+          });
+        } else {
+          const cleaned = cleanMathText(ac);
+          if (cleaned) yTokens.push(cleaned);
+        }
+      }
+    });
 
     const milestoneGroups: string[][] = [];
-    const intervalTrends: Array<'increasing' | 'decreasing'> = [];
+    const intervalTrends: Array<'increasing' | 'decreasing' | 'neutral'> = [];
     let currentGroup: string[] = [];
 
     for (let i = 0; i < yTokens.length; i++) {
@@ -846,6 +1088,15 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
       return null;
     }
 
+    const resolveIntervalTrend = (idx: number): 'increasing' | 'decreasing' => {
+      // Ưu tiên dấu y' làm chân lý toán học: y' > 0 => đồng biến (↗), y' < 0 => nghịch biến (↘)
+      if (signs[idx] === '+') return 'increasing';
+      if (signs[idx] === '-') return 'decreasing';
+      const arrowT = intervalTrends[idx];
+      if (arrowT === 'increasing' || arrowT === 'decreasing') return arrowT;
+      return 'increasing';
+    };
+
     const points: BBTPoint[] = [];
     const intervals: BBTInterval[] = [];
 
@@ -854,32 +1105,62 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
       for (let i = 0; i < xValues.length; i++) {
         const xVal = xValues[i];
         const group = milestoneGroups[i] || [];
+        const rawCol = hasAlignedRawCols ? xRawColIndices[i] : -1;
+        const alignedYPCell = rawCol >= 0 ? rawYPrimeCells[rawCol] : undefined;
 
-        // Kiểm tra tiệm cận đứng:
-        // - Nhóm có 2 giá trị hoặc chứa token __DBLBAR__ / ||
-        // - Hoặc hàng y' tại mốc này có vạch đôi __DBLBAR__ / || / d
-        const hasDoubleBarInYP = yPrimeCells.some((c, idx) => (c === '__DBLBAR__' || c.includes('||') || c.includes('\\|') || c === 'd') && (idx === i || idx === i * 2 || idx === i - 1 || idx === i + 1));
-        const hasDoubleBarInGroup = group.some(c => c === '__DBLBAR__' || c.includes('||') || c.includes('\\|'));
+        // Kiểm tra tiệm cận đứng / không xác định tại mốc x[i]
+        const hasDoubleBarInYP = rawCol >= 0
+          ? isDoubleBarCell(alignedYPCell)
+          : yPrimeCells.some((c, idx) => isDoubleBarCell(c) && (idx === i || idx === i * 2 - 1 || idx === i * 2));
+        const hasDoubleBarInGroup = group.some(c => isDoubleBarCell(c));
 
         let isAsym = false;
+        let isDerivUndefOnly = false;
         let yVal: string | undefined = undefined;
         let yLeftVal: string | undefined = undefined;
         let yRightVal: string | undefined = undefined;
 
-        const cleanGroup = group.filter(c => c !== '__DBLBAR__' && !c.includes('||'));
+        const cleanGroup: string[] = [];
+        for (const tok of group) {
+          if (isArrow(tok)) continue;
+          if (hasDoubleBarToken(tok)) {
+            const subParts = tok
+              .split(BBT_DOUBLE_BAR_SPLIT_RE)
+              .map(p => cleanMathText(p))
+              .filter(p => p && !isDoubleBarCell(p) && !isArrow(p));
+            cleanGroup.push(...subParts);
+          } else if (!isDoubleBarCell(tok)) {
+            cleanGroup.push(tok);
+          }
+        }
+
+        const leftTrend = i > 0 ? resolveIntervalTrend(i - 1) : null;
+        const rightTrend = i < xValues.length - 1 ? resolveIntervalTrend(i) : null;
 
         if (cleanGroup.length >= 2 || hasDoubleBarInGroup) {
           isAsym = true;
-          yLeftVal = cleanGroup[0] || '+\\infty';
-          yRightVal = cleanGroup[cleanGroup.length - 1] || '-\\infty';
+          yLeftVal = cleanGroup[0] || (leftTrend === 'decreasing' ? '-\\infty' : '+\\infty');
+          yRightVal = cleanGroup.length >= 2
+            ? cleanGroup[cleanGroup.length - 1]
+            : (rightTrend === 'decreasing' ? '+\\infty' : '-\\infty');
         } else if (cleanGroup.length === 1) {
           if (hasDoubleBarInYP && i > 0 && i < xValues.length - 1) {
-            isAsym = true;
-            yLeftVal = cleanGroup[0];
-            yRightVal = cleanGroup[0];
+            // Nếu hàng y chỉ có 1 giá trị hữu hạn mà y' có || thì chỉ đạo hàm không xác định (VD: y = |x|)
+            if (cleanGroup[0].includes('∞') || cleanGroup[0].includes('infty')) {
+              isAsym = true;
+              yLeftVal = leftTrend === 'decreasing' ? '-\\infty' : '+\\infty';
+              yRightVal = rightTrend === 'decreasing' ? '+\\infty' : '-\\infty';
+            } else {
+              isDerivUndefOnly = true;
+              yVal = cleanGroup[0];
+            }
           } else {
             yVal = cleanGroup[0];
           }
+        } else if (hasDoubleBarInYP && i > 0 && i < xValues.length - 1) {
+          isAsym = true;
+          yLeftVal = leftTrend === 'decreasing' ? '-\\infty' : '+\\infty';
+          yRightVal = rightTrend === 'decreasing' ? '+\\infty' : '-\\infty';
         }
 
         let yPos: 'top' | 'bottom' | 'middle' = 'middle';
@@ -888,50 +1169,51 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
             yPos = 'bottom';
           } else if (yVal.includes('+\\infty') || yVal.includes('+∞')) {
             yPos = 'top';
+          } else if (leftTrend === 'increasing' && rightTrend === 'decreasing') {
+            yPos = 'top'; // Cực đại
+          } else if (leftTrend === 'decreasing' && rightTrend === 'increasing') {
+            yPos = 'bottom'; // Cực tiểu
+          } else if (i === 0) {
+            yPos = rightTrend === 'decreasing' ? 'top' : 'bottom';
+          } else if (i === xValues.length - 1) {
+            yPos = leftTrend === 'increasing' ? 'top' : 'bottom';
           } else {
-            const leftTrend = i > 0 ? (intervalTrends[i - 1] || (signs[i - 1] === '-' ? 'decreasing' : 'increasing')) : null;
-            const rightTrend = i < xValues.length - 1 ? (intervalTrends[i] || (signs[i] === '-' ? 'decreasing' : 'increasing')) : null;
-
-            if (leftTrend === 'increasing' && rightTrend === 'decreasing') {
-              yPos = 'top'; // Cực đại
-            } else if (leftTrend === 'decreasing' && rightTrend === 'increasing') {
-              yPos = 'bottom'; // Cực tiểu
-            } else if (i === 0) {
-              yPos = rightTrend === 'decreasing' ? 'top' : 'bottom';
-            } else if (i === xValues.length - 1) {
-              yPos = leftTrend === 'increasing' ? 'top' : 'bottom';
-            }
+            yPos = 'middle'; // Điểm uốn / không đổi dấu
           }
         }
 
-        let yLeftPos: 'top' | 'bottom' | 'middle' = 'top';
-        if (yLeftVal) {
-          if (yLeftVal.includes('-\\infty') || yLeftVal.includes('-∞')) {
-            yLeftPos = 'bottom';
-          } else if (yLeftVal.includes('+\\infty') || yLeftVal.includes('+∞')) {
-            yLeftPos = 'top';
-          } else {
-            const leftTrend = i > 0 ? (intervalTrends[i - 1] || (signs[i - 1] === '-' ? 'decreasing' : 'increasing')) : null;
-            yLeftPos = leftTrend === 'increasing' ? 'top' : 'bottom';
-          }
-        }
+        const yLeftPos: 'top' | 'bottom' | 'middle' =
+          leftTrend === 'decreasing'
+            ? 'bottom'
+            : leftTrend === 'increasing'
+              ? 'top'
+              : (yLeftVal?.includes('-') ? 'bottom' : 'top');
 
-        let yRightPos: 'top' | 'bottom' | 'middle' = 'bottom';
-        if (yRightVal) {
-          if (yRightVal.includes('-\\infty') || yRightVal.includes('-∞')) {
-            yRightPos = 'bottom';
-          } else if (yRightVal.includes('+\\infty') || yRightVal.includes('+∞')) {
-            yRightPos = 'top';
+        const yRightPos: 'top' | 'bottom' | 'middle' =
+          rightTrend === 'decreasing'
+            ? 'top'
+            : rightTrend === 'increasing'
+              ? 'bottom'
+              : (yRightVal?.includes('+') ? 'top' : 'bottom');
+
+        const isInterior = i > 0 && i < xValues.length - 1;
+        let yPrimeSym: string | undefined = undefined;
+        if (isAsym || isDerivUndefOnly) {
+          yPrimeSym = '||';
+        } else if (isInterior && !isInfMilestone(xVal)) {
+          if (rawCol >= 0 && alignedYPCell !== undefined) {
+            const cleanedYP = cleanMathText(alignedYPCell);
+            yPrimeSym = cleanedYP === '0' || cleanedYP === '' ? '0' : (cleanedYP === '+' || cleanedYP === '-' ? undefined : '0');
           } else {
-            const rightTrend = i < xValues.length - 1 ? (intervalTrends[i] || (signs[i] === '-' ? 'decreasing' : 'increasing')) : null;
-            yRightPos = rightTrend === 'decreasing' ? 'top' : 'bottom';
+            yPrimeSym = '0';
           }
         }
 
         points.push({
           x: xVal,
-          yPrime: isAsym ? '||' : (i > 0 && i < xValues.length - 1 ? '0' : undefined),
+          yPrime: yPrimeSym,
           isAsymptote: isAsym,
+          isDerivativeUndefinedOnly: isDerivUndefOnly,
           yVal: isAsym ? undefined : yVal,
           yPosition: yPos,
           yLeftVal,
@@ -941,42 +1223,85 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
         });
 
         if (i < xValues.length - 1) {
-          const trend = intervalTrends[i] || (signs[i] === '-' ? 'decreasing' : 'increasing');
+          const trend = resolveIntervalTrend(i);
           const sign = signs[i] || (trend === 'decreasing' ? '-' : '+');
           intervals.push({ sign, trend });
         }
       }
     } else {
-      // Phương thức dự phòng theo cột mốc x (Fallback column-based)
+      // Phương thức dự phòng theo cột gốc (bảo toàn ô trống `| |` để KHÔNG lệch cột y' / y)
       const landmarkCols: number[] = [];
-      for (let c = 0; c < xCells.length; c++) {
-        const val = xCells[c].replace(/\$/g, '').trim();
-        if (val && val !== '') {
+      for (let c = 0; c < rawXCells.length; c++) {
+        const val = cleanMathText(rawXCells[c]);
+        if (val && val !== '' && val !== '__DBLBAR__') {
           landmarkCols.push(c);
         }
       }
       if (landmarkCols.length < 2) return null;
 
+      // Xác định trước dấu các khoảng để vị trí giới hạn trái/phải của tiệm cận luôn khớp 100%
+      const colIntervalSigns: Array<'+' | '-'> = [];
+      for (let i = 0; i < landmarkCols.length - 1; i++) {
+        const c = landmarkCols[i];
+        const nextC = landmarkCols[i + 1];
+        let sign: '+' | '-' | '' = '';
+        for (let mid = c + 1; mid < nextC; mid++) {
+          const pSign = cleanMathText(rawYPrimeCells[mid]);
+          if (pSign === '+' || pSign === '-') {
+            sign = pSign;
+            break;
+          }
+          const ySign = cleanMathText(rawYCells[mid]);
+          if (ySign.includes('↗')) {
+            sign = '+';
+            break;
+          }
+          if (ySign.includes('↘')) {
+            sign = '-';
+            break;
+          }
+        }
+        if (!sign && signs[i]) sign = signs[i];
+        colIntervalSigns.push(sign === '-' ? '-' : '+');
+      }
+
       for (let i = 0; i < landmarkCols.length; i++) {
         const c = landmarkCols[i];
-        const xVal = xCells[c].trim();
-        const yP = yPrimeCells[c] ? yPrimeCells[c].replace(/\$/g, '').trim() : undefined;
-        const yValRaw = yCells[c] ? yCells[c].replace(/\$/g, '').trim() : '';
+        const xVal = cleanMathText(rawXCells[c]);
+        const yPRaw = rawYPrimeCells[c] || '';
+        const yP = yPRaw ? cleanMathText(yPRaw) : undefined;
+        const yValRaw = rawYCells[c] ? rawYCells[c].replace(/\$/g, '').trim() : '';
 
-        const isAsym = (yP && (yP === '__DBLBAR__' || yP === '||' || yP.includes('||') || yP.includes('\\|') || yP === 'd')) || yValRaw.includes('__DBLBAR__') || yValRaw.includes('||') || yValRaw.includes('\\|');
+        const isInterior = i > 0 && i < landmarkCols.length - 1;
+        const ypIsDoubleBar = isDoubleBarCell(yPRaw) || isDoubleBarCell(yP);
+        const yIsDoubleBar = isDoubleBarCell(yValRaw);
 
+        const leftSign = i > 0 ? colIntervalSigns[i - 1] : null;
+        const rightSign = i < landmarkCols.length - 1 ? colIntervalSigns[i] : null;
+
+        let isAsym = false;
+        let isDerivUndefOnly = false;
         let yLeftVal: string | undefined;
         let yRightVal: string | undefined;
         let cleanYVal = yValRaw ? cleanMathText(yValRaw) : '';
+        if (isArrow(cleanYVal) || cleanYVal === '__DBLBAR__') cleanYVal = '';
 
-        if (isAsym) {
-          const parts = yValRaw.split(/\|\||\\\|/).map(s => s.trim());
-          if (parts.length >= 2) {
-            yLeftVal = parts[0] || '+\\infty';
-            yRightVal = parts[1] || '-\\infty';
+        if (isInterior && (yIsDoubleBar || ypIsDoubleBar)) {
+          const parts = yValRaw
+            .split(BBT_DOUBLE_BAR_SPLIT_RE)
+            .map(s => cleanMathText(s))
+            .filter(s => s && s !== '__DBLBAR__' && !isArrow(s));
+
+          if (yIsDoubleBar || parts.length >= 2 || parts.length === 0 || parts[0].includes('∞')) {
+            isAsym = true;
+            yLeftVal = parts[0] || (leftSign === '-' ? '-\\infty' : '+\\infty');
+            yRightVal = parts.length >= 2
+              ? parts[parts.length - 1]
+              : (rightSign === '-' ? '+\\infty' : '-\\infty');
           } else {
-            yLeftVal = '+\\infty';
-            yRightVal = '-\\infty';
+            // y' không xác định (||) nhưng y có giá trị hữu hạn duy nhất -> chỉ vẽ || ở hàng y'
+            isDerivUndefOnly = true;
+            cleanYVal = parts[0];
           }
         }
 
@@ -989,41 +1314,27 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
           }
         }
 
+        const yPrimeSym = (isAsym || isDerivUndefOnly)
+          ? '||'
+          : (isInterior && !isInfMilestone(xVal) && yP === '0' ? '0' : undefined);
+
         points.push({
           x: xVal,
-          yPrime: isAsym ? '||' : (yP === '0' ? '0' : undefined),
+          yPrime: yPrimeSym,
           isAsymptote: isAsym,
+          isDerivativeUndefinedOnly: isDerivUndefOnly,
           yVal: isAsym || !cleanYVal ? undefined : cleanYVal,
           yPosition: yPos,
           yLeftVal,
-          yLeftPosition: yLeftVal?.includes('-') ? 'bottom' : 'top',
+          yLeftPosition: leftSign === '-' ? 'bottom' : leftSign === '+' ? 'top' : (yLeftVal?.includes('-') ? 'bottom' : 'top'),
           yRightVal,
-          yRightPosition: yRightVal?.includes('+') ? 'top' : 'bottom'
+          yRightPosition: rightSign === '-' ? 'top' : rightSign === '+' ? 'bottom' : (yRightVal?.includes('+') ? 'top' : 'bottom')
         });
 
         if (i < landmarkCols.length - 1) {
-          const nextC = landmarkCols[i + 1];
-          let sign: '+' | '-' | '' = '';
-
-          for (let mid = c; mid <= nextC; mid++) {
-            const pSign = (yPrimeCells[mid] || '').replace(/\$/g, '').trim();
-            if (pSign === '+' || pSign === '-') {
-              sign = pSign;
-              break;
-            }
-            const ySign = (yCells[mid] || '').replace(/\$/g, '').trim();
-            if (ySign.includes('↗') || ySign.includes('\\nearrow')) {
-              sign = '+';
-              break;
-            }
-            if (ySign.includes('↘') || ySign.includes('\\searrow')) {
-              sign = '-';
-              break;
-            }
-          }
-
+          const sign = colIntervalSigns[i];
           intervals.push({
-            sign: sign || '+',
+            sign,
             trend: sign === '-' ? 'decreasing' : 'increasing'
           });
         }
@@ -1040,6 +1351,8 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
         points[i].yPosition = 'top'; // Cực đại
       } else if (prevInter?.trend === 'decreasing' && nextInter?.trend === 'increasing') {
         points[i].yPosition = 'bottom'; // Cực tiểu
+      } else if (prevInter && nextInter && prevInter.trend === nextInter.trend) {
+        points[i].yPosition = 'middle'; // Điểm uốn / không đổi dấu
       } else if (i === 0 && nextInter?.trend === 'decreasing') {
         points[i].yPosition = 'top'; // Điểm đầu dốc xuống
       } else if (i === 0 && nextInter?.trend === 'increasing') {

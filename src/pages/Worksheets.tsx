@@ -1419,7 +1419,7 @@ export function Worksheets() {
         let cleanSolution = sanitizeAndPolishMath(resolveRealWorldFiguresInText(sol, false));
 
         if (includeRealWorldVisuals && q.figureSpec && typeof q.figureSpec === 'object' && !cleanContent.includes('<svg-wrapper')) {
-          const figSvg = renderRealWorldMathFigureSvg(q.figureSpec);
+          const figSvg = renderRealWorldMathFigureSvg(q.figureSpec, q.content || q.question || '');
           if (figSvg) {
             const b64 = typeof btoa !== 'undefined' ? btoa(encodeURIComponent(figSvg)) : '';
             if (b64) {

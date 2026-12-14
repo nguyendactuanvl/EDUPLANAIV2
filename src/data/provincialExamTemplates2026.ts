@@ -12,6 +12,13 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH5 } from "./provincialExamTemplates
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH6 } from "./provincialExamTemplates2026_batch6";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH7 } from "./provincialExamTemplates2026_batch7";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH8 } from "./provincialExamTemplates2026_batch8";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH9 } from "./provincialExamTemplates2026_batch9";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH10 } from "./provincialExamTemplates2026_batch10";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH11 } from "./provincialExamTemplates2026_batch11";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH12 } from "./provincialExamTemplates2026_batch12";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH13 } from "./provincialExamTemplates2026_batch13";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH14 } from "./provincialExamTemplates2026_batch14";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH15 } from "./provincialExamTemplates2026_batch15";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -40,12 +47,52 @@ export type ProvincialTemplateId =
   | "prov_ag_2026_toan9_ck1"
   | "prov_ag_2026_toan9_ck2"
   | "prov_ag_2026_toan12_ck1"
-  | "prov_ag_2026_toan12_ck2";
+  | "prov_ag_2026_toan12_ck2"
+  | "prov_hcm_2026_toan12_ck1"
+  | "prov_dn_2026_toan12_ck1"
+  | "prov_dn_2026_toan12_ck2"
+  | "prov_ct_2026_toan12_ck1"
+  | "prov_hn_2026_toan12_ck1"
+  | "prov_tn_2026_toan12_ck1"
+  | "prov_qni_2026_toan12_ck1"
+  | "prov_qni_2026_van12_ck1"
+  | "prov_qni_2026_toan9_ck1"
+  | "prov_qni_2026_van9_ck1"
+  | "prov_qng_2026_toan12_ck1"
+  | "prov_hue_2026_tv5_ck1"
+  | "prov_hue_2026_toan5_ck1"
+  | "prov_db_2026_toan12_ck1"
+  | "prov_db_2026_toan12_ck2"
+  | "prov_hy_2026_toan12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
   th?: string;
   vd?: string;
+  vdc?: string;
+}
+
+export interface FiveCompetencyRow {
+  order: number;
+  competencyName: string;
+  p1: MatrixCellSpec;
+  p2: MatrixCellSpec;
+  p3: MatrixCellSpec;
+  p4: MatrixCellSpec;
+  totalCommands: number;
+}
+
+export interface FiveCompetencyMatrixConfig {
+  title: string;
+  rows: FiveCompetencyRow[];
+  totals: {
+    p1: MatrixCellSpec;
+    p2: MatrixCellSpec;
+    p3: MatrixCellSpec;
+    p4: MatrixCellSpec;
+    totalCommands: number;
+    levelSummaryText: string;
+  };
 }
 
 export interface ReferenceExamStyle {
@@ -81,8 +128,82 @@ export interface CompetencyMatrixConfig {
   footerLevelSummaryText: string;
 }
 
+export interface PrimaryMatrixLevelCell {
+  tn?: string;
+  tl?: string;
+}
+
+export interface PrimaryMatrixRow {
+  topicGroup?: string;
+  unitTitle: string;
+  countM1: PrimaryMatrixLevelCell;
+  countM2: PrimaryMatrixLevelCell;
+  countM3: PrimaryMatrixLevelCell;
+  countTotal: PrimaryMatrixLevelCell;
+  pointsM1: PrimaryMatrixLevelCell;
+  pointsM2: PrimaryMatrixLevelCell;
+  pointsM3: PrimaryMatrixLevelCell;
+  pointsTotal: PrimaryMatrixLevelCell;
+  rowTotalPointsText: string;
+  rowTotalPercentText?: string;
+}
+
+export interface PrimaryMatrixTable {
+  title: string;
+  subtitle?: string;
+  rows: PrimaryMatrixRow[];
+  footerCounts: {
+    m1: PrimaryMatrixLevelCell;
+    m2: PrimaryMatrixLevelCell;
+    m3: PrimaryMatrixLevelCell;
+    total: PrimaryMatrixLevelCell;
+    totalQuestionsText: string;
+  };
+  footerPoints: {
+    m1: PrimaryMatrixLevelCell;
+    m2: PrimaryMatrixLevelCell;
+    m3: PrimaryMatrixLevelCell;
+    total: PrimaryMatrixLevelCell;
+    totalPointsText: string;
+  };
+  footerPercents: {
+    m1Text: string;
+    m2Text: string;
+    m3Text: string;
+    totalText: string;
+  };
+}
+
+export interface PrimaryWritingMatrix {
+  title: string;
+  subtitle?: string;
+  taskTitle: string;
+  questionCountText: string;
+  pointsText: string;
+  scopeNote: string;
+  readingAloudNote?: string;
+}
+
+export interface PrimaryQuestionSpecItem {
+  questionNo: string;
+  format: "TN" | "TL";
+  level: "Mức 1" | "Mức 2" | "Mức 3";
+  pointsText: string;
+  topic: string;
+  requirement: string;
+}
+
+export interface PrimaryMatrixConfig {
+  legalBasisBadge: string;
+  mainTable: PrimaryMatrixTable;
+  writingTable?: PrimaryWritingMatrix;
+  questionSpecs?: PrimaryQuestionSpecItem[];
+}
+
 export interface ProvincialMatrixUnit {
   id: string;
+  /** Tiêu đề hàng phân tách giai đoạn (VD: NỬA ĐẦU HỌC KÌ I / NỬA SAU HỌC KÌ I — Quảng Ngãi) */
+  stageHeader?: string;
   chapterOrder: number;
   chapterTitle: string;
   unitTitle: string;
@@ -97,6 +218,7 @@ export interface ProvincialMatrixUnit {
   specNB?: string;
   specTH?: string;
   specVD?: string;
+  specVDC?: string;
   /** Ghi chú liên bài hoặc mã năng lực đặc thù */
   competencyNote?: string;
   /** Ma trận nhóm cột theo 3 Năng lực TD / GQ / MH (Mẫu 16 - Sở GD&ĐT Lạng Sơn) */
@@ -106,6 +228,15 @@ export interface ProvincialMatrixUnit {
     mh?: MatrixCellSpec;
     commandsText?: string;
   };
+  /** Hỗ trợ gộp ô Phần II (Đúng/Sai), Phần III (TLN), Phần IV (Tự luận) và ô Tổng giữa nhiều Nội dung */
+  tfRowSpan?: number;
+  tfMergedSkip?: boolean;
+  saRowSpan?: number;
+  saMergedSkip?: boolean;
+  essayRowSpan?: number;
+  essayMergedSkip?: boolean;
+  percentRowSpan?: number;
+  percentMergedSkip?: boolean;
 }
 
 export interface ProvincialStructurePart {
@@ -143,21 +274,34 @@ export interface ProvincialExamTemplate {
     | "Tỉnh Nghệ An"
     | "Tỉnh Quảng Trị"
     | "Tỉnh Tuyên Quang"
-    | "Tỉnh An Giang";
+    | "Tỉnh An Giang"
+    | "TP. Hồ Chí Minh"
+    | "Tỉnh Đồng Nai"
+    | "TP. Cần Thơ"
+    | "TP. Hà Nội"
+    | "Tỉnh Tây Ninh"
+    | "TP. Quảng Ninh"
+    | "Tỉnh Quảng Ngãi"
+    | "Tỉnh Điện Biên"
+    | "Tỉnh Hưng Yên";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
   semesterLabel?: string; // e.g. "Cuối HK1" | "Cuối HK2"
   schoolYear: string;
-  grade: 9 | 10 | 11 | 12;
-  subject: "Toán";
+  grade: 5 | 9 | 10 | 11 | 12;
+  subject: "Toán" | "Ngữ văn" | "Tiếng Việt";
   durationMinutes: number;
   legalBasis: string;
   totalQuestionsText: string;
   levelRatioText: string; // e.g. "40% NB – 30% TH – 30% VD"
+  /** Mặc định true cho mọi mẫu có TNKQ (NLC); đặt false cho đề 100% Tự luận như Ngữ văn */
+  hasMC?: boolean;
   hasTF: boolean;
   hasSA: boolean;
   hasEssay: boolean;
+  /** Hiển thị đầy đủ 4 mức độ nhận thức (NB – TH – VD – VDC), VD: TP. Hồ Chí Minh CV 3086 */
+  hasFourLevels?: boolean;
   hasCompetencyCodes?: boolean;
   saMaxChars?: number; // e.g. 4 for Hải Phòng / Lạng Sơn Toán 12
   tfScoringRule: string;
@@ -165,8 +309,30 @@ export interface ProvincialExamTemplate {
   parts: ProvincialStructurePart[];
   units: ProvincialMatrixUnit[];
   summarySubTable?: ProvincialSubSummaryRow[];
-  /** Cấu hình hiển thị Ma trận nhóm cột theo 3 Năng lực TD/GQ/MH (Mẫu 16 - Lạng Sơn) */
+  /** Hộp ghi chú quy tắc lựa chọn câu hỏi đặc thù dưới bảng Ma trận (VD: 1*, 1**, 1*** Sở GD&ĐT Tây Ninh) */
+  selectionNotes?: {
+    title: string;
+    items: Array<{ symbol: string; rule: string }>;
+  };
+  /** Quy tắc bốc thăm / giáo viên tự chọn chương cho các vị trí tùy chọn (VD: 1*, 1**, 1*** Tây Ninh) */
+  optionalSelectionRules?: {
+    star1Chapters: Array<{ key: string; label: string }>;
+    star1PickCount: number;
+    star2Chapters: Array<{ key: string; label: string }>;
+    star3Chapters: Array<{ key: string; label: string }>;
+    defaultSelection: {
+      star1: string[];
+      star2: string;
+      star3: string;
+      star3EssayCount: 1 | 2;
+    };
+  };
+  /** Cấu hình Ma trận Cấp Tiểu học chuẩn TT 27/2020 & TT 89/2026 (Mức 1 – Mức 2 – Mức 3, TN/TL, Số câu & Số điểm) */
+  primaryMatrix?: PrimaryMatrixConfig;
+  /** Cấu hình hiển thị Ma trận nhóm cột theo 3 Năng lực TD/GQ/MH (Mẫu 16 - Lạng Sơn, Mẫu 19 - Nghệ An) */
   competencyMatrix?: CompetencyMatrixConfig;
+  /** Bảng phân hóa 05 Năng lực Toán học × 03 cấp độ tư duy (NB – TH – VD) (Mẫu 29 & 30 - Đồng Nai KH 7209) */
+  fiveCompetencyMatrix?: FiveCompetencyMatrixConfig;
   /** Khuôn mẫu cấu trúc từng câu trích từ Đề tham khảo chính thức của Sở GD&ĐT (VD: Mã đề 1221 Hà Tĩnh) */
   referenceExamStyle?: ReferenceExamStyle;
   /** Ràng buộc cứng gửi thẳng vào prompt Gemini */
@@ -174,7 +340,57 @@ export interface ProvincialExamTemplate {
   scoringSummaryNote: string;
 }
 
-export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
+export type ProvincialProvinceShort = ProvincialExamTemplate["provinceShort"];
+
+export interface ProvinceDirectoryEntry {
+  code: string;
+  provinceShort: ProvincialProvinceShort;
+  region: "Miền Bắc" | "Miền Trung" | "Miền Nam";
+  northToSouthOrder: number;
+}
+
+/** Danh mục 22 Sở GD&ĐT sắp xếp khoa học từ Bắc vào Nam theo mã hành chính 2 chữ số của Việt Nam */
+export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
+  // MIỀN BẮC
+  { code: "01", provinceShort: "TP. Hà Nội", region: "Miền Bắc", northToSouthOrder: 1 },
+  { code: "08", provinceShort: "Tỉnh Tuyên Quang", region: "Miền Bắc", northToSouthOrder: 2 },
+  { code: "10", provinceShort: "Tỉnh Lào Cai", region: "Miền Bắc", northToSouthOrder: 3 },
+  { code: "11", provinceShort: "Tỉnh Điện Biên", region: "Miền Bắc", northToSouthOrder: 4 },
+  { code: "20", provinceShort: "Tỉnh Lạng Sơn", region: "Miền Bắc", northToSouthOrder: 5 },
+  { code: "22", provinceShort: "TP. Quảng Ninh", region: "Miền Bắc", northToSouthOrder: 6 },
+  { code: "25", provinceShort: "Tỉnh Phú Thọ", region: "Miền Bắc", northToSouthOrder: 7 },
+  { code: "31", provinceShort: "TP. Hải Phòng", region: "Miền Bắc", northToSouthOrder: 8 },
+  { code: "33", provinceShort: "Tỉnh Hưng Yên", region: "Miền Bắc", northToSouthOrder: 9 },
+  // MIỀN TRUNG
+  { code: "40", provinceShort: "Tỉnh Nghệ An", region: "Miền Trung", northToSouthOrder: 10 },
+  { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 11 },
+  { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 12 },
+  { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 13 },
+  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 14 },
+  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 15 },
+  // MIỀN NAM
+  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 16 },
+  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 17 },
+  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 18 },
+  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 19 },
+  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 20 },
+  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 21 },
+  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 22 },
+];
+
+const PROVINCE_META_MAP = new Map<ProvincialProvinceShort, ProvinceDirectoryEntry>(
+  PROVINCE_DIRECTORY_2026.map((p) => [p.provinceShort, p])
+);
+
+export function getProvinceCode(provinceShort: ProvincialProvinceShort): string {
+  return PROVINCE_META_MAP.get(provinceShort)?.code ?? "99";
+}
+
+export function getProvinceRegion(provinceShort: ProvincialProvinceShort): string {
+  return PROVINCE_META_MAP.get(provinceShort)?.region ?? "Khác";
+}
+
+const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   // =========================================================================
   // 1. SỞ GD&ĐT TP. HUẾ — TOÁN 9 — CUỐI HK1 (2026–2027)
   // =========================================================================
@@ -2211,7 +2427,63 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH6,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH7,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH8,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH9,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH10,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH11,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH12,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH13,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH14,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH15,
 ];
+
+function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
+  const s = `${tpl.semesterLabel || ""} ${tpl.optionLabel}`.toLowerCase();
+  if (s.includes("hk2") || s.includes("học kì ii") || s.includes("kỳ 2")) return 2;
+  return 1;
+}
+
+function getSubjectSortRank(subject: ProvincialExamTemplate["subject"]): number {
+  if (subject === "Toán") return 1;
+  if (subject === "Tiếng Việt") return 2;
+  return 3;
+}
+
+/** Toàn bộ mẫu Ma trận sắp xếp khoa học từ Bắc vào Nam theo mã tỉnh/TP (cùng tỉnh/TP liền kề, theo lớp tăng dần & HK1 -> HK2) */
+export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
+  ...RAW_PROVINCIAL_EXAM_TEMPLATES_2026,
+].sort((a, b) => {
+  const metaA = PROVINCE_META_MAP.get(a.provinceShort);
+  const metaB = PROVINCE_META_MAP.get(b.provinceShort);
+  const orderDiff = (metaA?.northToSouthOrder ?? 999) - (metaB?.northToSouthOrder ?? 999);
+  if (orderDiff !== 0) return orderDiff;
+  if (a.grade !== b.grade) return a.grade - b.grade;
+  const subjDiff = getSubjectSortRank(a.subject) - getSubjectSortRank(b.subject);
+  if (subjDiff !== 0) return subjDiff;
+  return getSemesterSortRank(a) - getSemesterSortRank(b);
+});
+
+export interface ProvincialExamGroup {
+  code: string;
+  provinceShort: ProvincialProvinceShort;
+  region: "Miền Bắc" | "Miền Trung" | "Miền Nam";
+  groupLabel: string;
+  templates: ProvincialExamTemplate[];
+}
+
+export const PROVINCIAL_EXAM_GROUPS_2026: ProvincialExamGroup[] = PROVINCE_DIRECTORY_2026.map(
+  (entry) => {
+    const templates = PROVINCIAL_EXAM_TEMPLATES_2026.filter(
+      (t) => t.provinceShort === entry.provinceShort
+    );
+    return {
+      code: entry.code,
+      provinceShort: entry.provinceShort,
+      region: entry.region,
+      groupLabel: `[${entry.code}] ${entry.provinceShort} — ${entry.region} (${templates.length} mẫu)`,
+      templates,
+    };
+  }
+).filter((g) => g.templates.length > 0);
 
 export function getProvincialTemplateById(
   id: string

@@ -54,7 +54,8 @@ export default defineConfig(() => {
       sourcemap: false,
       reportCompressedSize: false,
       rollupOptions: {
-        maxParallelFileOps: 2,
+        cache: false,
+        maxParallelFileOps: 1,
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
