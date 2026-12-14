@@ -21,7 +21,11 @@ import {
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { generateContent } from "../services/geminiService";
 import { exportHtmlToWord } from "../lib/exportUtils";
-import { convertBbtTableToSvg, unflattenMarkdownTables } from "../lib/bbtRenderer";
+import {
+  convertBbtTableToSvg,
+  unflattenMarkdownTables,
+  convertMarkdownTableToHtmlTable,
+} from "../lib/bbtRenderer";
 import {
   PROVINCIAL_EXAM_TEMPLATES_2026,
   PROVINCIAL_EXAM_GROUPS_2026,
@@ -1207,19 +1211,86 @@ function buildSpecTableHtml(template: ProvincialExamTemplate): string {
 }
 
 function renderTextWithBbtForWord(rawText: string): string {
-  if (!rawText || !rawText.includes("|")) return rawText || "";
-  const unflattened = unflattenMarkdownTables(rawText);
-  return unflattened.replace(/((?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$))+)/gm, (match) => {
-    try {
-      const svg = convertBbtTableToSvg(match);
-      if (svg) {
-        return `<div style="margin:6px 0; text-align:center;">${svg}</div>`;
+  if (!rawText) return "";
+  const unflattened = rawText.includes("|") ? unflattenMarkdownTables(rawText) : rawText;
+
+  // Replace every Markdown table block with either a BBT SVG or a clean Word-bordered HTML table
+  const tokens: string[] = [];
+  const withPlaceholders = unflattened.replace(
+    /((?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$))+)/gm,
+    (match) => {
+      let replacement: string | null = null;
+      try {
+        const svg = convertBbtTableToSvg(match);
+        if (svg) {
+          replacement = `<div style="margin:6px 0; text-align:center;">${svg}</div>`;
+        }
+      } catch {
+        // Not a BBT table; fall through to standard HTML table
       }
-    } catch {
-      // Keep original table if not a BBT
+      if (!replacement) {
+        try {
+          const htmlTbl = convertMarkdownTableToHtmlTable(match);
+          if (htmlTbl) {
+            replacement = htmlTbl;
+          }
+        } catch {
+          // Keep original on unexpected error
+        }
+      }
+      if (!replacement) return match;
+      const idx = tokens.push(replacement) - 1;
+      return `\n@@WORD_BLOCK_${idx}@@\n`;
     }
-    return match;
-  });
+  );
+
+  // Preserve intentional line breaks outside block placeholders without collapsing tables
+  const formatted = withPlaceholders
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .split(/\n@@WORD_BLOCK_(\d+)@@\n/)
+    .map((part, idx) => {
+      if (idx % 2 === 1) {
+        return tokens[Number(part)] || "";
+      }
+      const trimmed = part.trim();
+      if (!trimmed) return "";
+      return trimmed.replace(/\n+/g, "<br/>");
+    })
+    .filter(Boolean)
+    .join("");
+
+  return formatted;
+}
+
+function buildQuestionStemBlockHtml(prefixHtml: string, rawStem: string): string {
+  const rendered = renderTextWithBbtForWord(rawStem);
+  const hasBlockElement = /<(?:table|div)\b/i.test(rendered);
+  if (!hasBlockElement) {
+    return `<p style="margin:2px 0;">${prefixHtml} ${rendered}</p>`;
+  }
+  // Split around <table>...</table> and <div ...>...</div> so Word paragraphs and tables are proper sibling blocks
+  const segments = rendered
+    .split(/(<table[\s\S]*?<\/table>|<div[\s\S]*?<\/div>)/gi)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let prefixInjected = false;
+  return segments
+    .map((seg) => {
+      if (/^<(?:table|div)\b/i.test(seg)) {
+        if (!prefixInjected) {
+          prefixInjected = true;
+          return `<p style="margin:2px 0;">${prefixHtml}</p>${seg}`;
+        }
+        return seg;
+      }
+      if (!prefixInjected) {
+        prefixInjected = true;
+        return `<p style="margin:2px 0;">${prefixHtml} ${seg}</p>`;
+      }
+      return `<p style="margin:2px 0;">${seg}</p>`;
+    })
+    .join("");
 }
 
 function buildExamPaperHtml(
@@ -1264,7 +1335,7 @@ function buildExamPaperHtml(
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
-          <p style="margin:2px 0;"><strong>Câu ${num}.</strong> ${renderTextWithBbtForWord(q.stem)}</p>
+          ${buildQuestionStemBlockHtml(`<strong>Câu ${num}.</strong>`, q.stem)}
           <p style="margin:2px 0 2px 14px;"><strong>A.</strong> ${q.options[0]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>B.</strong> ${q.options[1]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>C.</strong> ${q.options[2]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>D.</strong> ${q.options[3]}</p>
         </div>
       `;
@@ -1277,11 +1348,11 @@ function buildExamPaperHtml(
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
-          <p style="margin:2px 0;"><strong>Câu ${num}.</strong> ${renderTextWithBbtForWord(q.stem)}</p>
+          ${buildQuestionStemBlockHtml(`<strong>Câu ${num}.</strong>`, q.stem)}
           ${q.statements
             .map(
               (s) =>
-                `<p style="margin:2px 0 2px 16px;"><strong>${s.key})</strong> ${s.text}</p>`
+                `<p style="margin:2px 0 2px 16px;"><strong>${s.key})</strong> ${renderTextWithBbtForWord(s.text)}</p>`
             )
             .join("")}
         </div>
@@ -1295,7 +1366,7 @@ function buildExamPaperHtml(
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
-          <p style="margin:2px 0;"><strong>Câu ${num}.</strong> ${renderTextWithBbtForWord(q.stem)}</p>
+          ${buildQuestionStemBlockHtml(`<strong>Câu ${num}.</strong>`, q.stem)}
         </div>
       `;
     });
@@ -1307,7 +1378,7 @@ function buildExamPaperHtml(
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
-          <p style="margin:2px 0;"><strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}.</strong> ${renderTextWithBbtForWord(q.stem)}</p>
+          ${buildQuestionStemBlockHtml(`<strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}.</strong>`, q.stem)}
         </div>
       `;
     });
@@ -1332,7 +1403,7 @@ function buildSolutionsHtml(
     mc.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
       const ans = q.answerLetter || letters[q.correctIndex] || "A";
-      html += `<p style="font-family:'Times New Roman',serif; margin:3px 0;"><strong>Câu ${num}: Chọn ${ans}</strong>${q.competencyCode ? ` <em>(${escapeHtml(q.competencyCode)})</em>` : ""}. ${renderTextWithBbtForWord(q.solution)}</p>`;
+      html += `<div style="font-family:'Times New Roman',serif; margin:3px 0;">${buildQuestionStemBlockHtml(`<strong>Câu ${num}: Chọn ${ans}</strong>${q.competencyCode ? ` <em>(${escapeHtml(q.competencyCode)})</em>` : ""}.`, q.solution)}</div>`;
     });
   }
 
@@ -1342,7 +1413,7 @@ function buildSolutionsHtml(
       const num = q.displayNumber ?? idx + 1;
       html += `<p style="font-family:'Times New Roman',serif; margin:4px 0;"><strong>Câu ${num}:</strong></p>`;
       q.statements.forEach((s) => {
-        html += `<p style="font-family:'Times New Roman',serif; margin:2px 0 2px 16px;"><strong>${s.key}) ${s.isTrue ? "Đúng" : "Sai"}</strong>${s.competencyCode ? ` <em>(${escapeHtml(s.competencyCode)})</em>` : ""}. ${renderTextWithBbtForWord(s.solution)}</p>`;
+        html += `<div style="font-family:'Times New Roman',serif; margin:2px 0 2px 16px;">${buildQuestionStemBlockHtml(`<strong>${s.key}) ${s.isTrue ? "Đúng" : "Sai"}</strong>${s.competencyCode ? ` <em>(${escapeHtml(s.competencyCode)})</em>` : ""}.`, s.solution)}</div>`;
       });
     });
   }
@@ -1351,7 +1422,7 @@ function buildSolutionsHtml(
     html += `<p style="font-weight:bold; font-family:'Times New Roman',serif; margin-top:10px;">PHẦN III. TRẢ LỜI NGẮN</p>`;
     sa.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
-      html += `<p style="font-family:'Times New Roman',serif; margin:3px 0;"><strong>Câu ${num}: Đáp án: ${escapeHtml(q.answer)}</strong>${q.competencyCode ? ` <em>(${escapeHtml(q.competencyCode)})</em>` : ""}. ${renderTextWithBbtForWord(q.solution)}</p>`;
+      html += `<div style="font-family:'Times New Roman',serif; margin:3px 0;">${buildQuestionStemBlockHtml(`<strong>Câu ${num}: Đáp án: ${escapeHtml(q.answer)}</strong>${q.competencyCode ? ` <em>(${escapeHtml(q.competencyCode)})</em>` : ""}.`, q.solution)}</div>`;
     });
   }
 
@@ -1359,7 +1430,7 @@ function buildSolutionsHtml(
     html += `<p style="font-weight:bold; font-family:'Times New Roman',serif; margin-top:10px;">PHẦN TỰ LUẬN – HƯỚNG DẪN CHẤM</p>`;
     essay.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
-      html += `<p style="font-family:'Times New Roman',serif; margin:4px 0;"><strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}:</strong> ${renderTextWithBbtForWord(q.solution)}</p>`;
+      html += `<div style="font-family:'Times New Roman',serif; margin:4px 0;">${buildQuestionStemBlockHtml(`<strong>${escapeHtml(formatEssayLabel(num, q.codeLabel, q.points))}:</strong>`, q.solution)}</div>`;
     });
   }
 

@@ -789,6 +789,109 @@ export function unflattenMarkdownTables(text: string): string {
   return s;
 }
 
+/**
+ * Chuyển đổi bảng Markdown thông thường (bảng tần số ghép nhóm, bảng số liệu, bảng giá trị...)
+ * sang HTML <table> chuẩn kẻ khung để xuất file Word (.docx) sắc nét, giữ nguyên công thức $...$.
+ */
+export function convertMarkdownTableToHtmlTable(tableMarkdown: string): string | null {
+  if (!tableMarkdown || !tableMarkdown.includes('|')) return null;
+
+  const lines = unflattenMarkdownTables(tableMarkdown)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && l.includes('|'));
+
+  if (lines.length < 2) return null;
+
+  const splitRowCells = (line: string): string[] => {
+    let trimmed = line.trim();
+    if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+    if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+
+    const cells: string[] = [];
+    let current = '';
+    let inMath = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (ch === '$' && (i === 0 || trimmed[i - 1] !== '\\')) {
+        inMath = !inMath;
+        current += ch;
+      } else if (ch === '|' && !inMath && (i === 0 || trimmed[i - 1] !== '\\')) {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  };
+
+  const isSeparatorCell = (cell: string) => /^:?-{2,}:?$/.test(cell.replace(/\s+/g, ''));
+
+  const parsedRows: { cells: string[]; isSeparator: boolean }[] = lines.map((line) => {
+    const cells = splitRowCells(line);
+    const isSep = cells.length >= 2 && cells.every((c) => c === '' || isSeparatorCell(c));
+    return { cells, isSeparator: isSep };
+  });
+
+  const sepIdx = parsedRows.findIndex((r) => r.isSeparator);
+  const dataRows = parsedRows.filter((r) => !r.isSeparator);
+  if (dataRows.length < 2) return null;
+
+  const maxCols = Math.max(...dataRows.map((r) => r.cells.length));
+  if (maxCols < 2) return null;
+
+  const alignments: Array<'left' | 'center' | 'right'> = Array.from({ length: maxCols }, (_, colIdx) => {
+    if (sepIdx >= 0) {
+      const sepCell = (parsedRows[sepIdx].cells[colIdx] || '').replace(/\s+/g, '');
+      if (sepCell.startsWith(':') && sepCell.endsWith(':')) return 'center';
+      if (sepCell.endsWith(':')) return 'right';
+      if (sepCell.startsWith(':')) return 'left';
+    }
+    return 'center';
+  });
+
+  const formatCellHtml = (cell: string): string => {
+    // Preserve $...$ math verbatim; format simple markdown bold/italic outside math
+    return cell
+      .replace(/\\\|/g, '|')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  };
+
+  const hasHeader = sepIdx === 1 || dataRows.length >= 2;
+  const headerCells = hasHeader ? dataRows[0].cells : [];
+  const bodyRows = hasHeader ? dataRows.slice(1) : dataRows;
+
+  let html =
+    `<table style="border-collapse:collapse; margin:6px auto; min-width:65%; max-width:100%; font-family:'Times New Roman',serif; font-size:11.5pt; border:1px solid #000;">`;
+
+  if (hasHeader && headerCells.length > 0) {
+    html += '<thead><tr>';
+    for (let c = 0; c < maxCols; c++) {
+      const val = formatCellHtml(headerCells[c] ?? '');
+      const align = alignments[c] || 'center';
+      html += `<th style="border:1px solid #000; padding:4px 8px; text-align:${align}; vertical-align:middle; font-weight:bold; background:#f8fafc;">${val}</th>`;
+    }
+    html += '</tr></thead>';
+  }
+
+  html += '<tbody>';
+  for (const row of bodyRows) {
+    html += '<tr>';
+    for (let c = 0; c < maxCols; c++) {
+      const val = formatCellHtml(row.cells[c] ?? '');
+      const align = alignments[c] || 'center';
+      const firstColStyle = c === 0 && !/^\s*[\d\[\(]/.test(row.cells[c] || '') ? ' font-weight:bold;' : '';
+      html += `<td style="border:1px solid #000; padding:4px 8px; text-align:${align}; vertical-align:middle;${firstColStyle}">${val}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table>';
+
+  return html;
+}
+
 function collapseMultilineTableLines(tblLines: string[]): string {
   const ensureRowPipes = (r: string) => {
     let trimmed = r.trim();

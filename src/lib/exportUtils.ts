@@ -50,7 +50,12 @@ import {
   wrapNakedMathEnvironments,
   preProcessMathContent
 } from './utils';
-import { convertBbtTableToSvg, autoEnrichTextWithVisuals } from './bbtRenderer';
+import {
+  convertBbtTableToSvg,
+  autoEnrichTextWithVisuals,
+  unflattenMarkdownTables,
+  convertMarkdownTableToHtmlTable,
+} from './bbtRenderer';
 import { getTikzSvg } from '../components/TikzRenderer';
 import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels } from './globalMath';
 
@@ -4030,6 +4035,76 @@ export async function exportHtmlToWord(
                     .catch(() => {})
                 );
               }
+            }
+          }
+        } else if (
+          txt.includes('|') &&
+          /\|[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|/.test(txt) &&
+          node.parentNode &&
+          !(node.parentElement && node.parentElement.closest('table, code, pre, mjx-container'))
+        ) {
+          const unflattened = unflattenMarkdownTables(txt);
+          const tableBlockRegex = /((?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$))+)/gm;
+          if (tableBlockRegex.test(unflattened)) {
+            const frag = document.createDocumentFragment();
+            let lastIdx = 0;
+            tableBlockRegex.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            let convertedAny = false;
+            while ((m = tableBlockRegex.exec(unflattened)) !== null) {
+              const before = unflattened.slice(lastIdx, m.index).trim();
+              if (before) {
+                const p = document.createElement('p');
+                p.textContent = before;
+                frag.appendChild(p);
+              }
+              const tblMd = m[1];
+              const bbtSvg = convertBbtTableToSvg(tblMd);
+              if (bbtSvg) {
+                const tempDiv = document.createElement('div');
+                tempDiv.innerHTML = bbtSvg;
+                const svgEl = tempDiv.querySelector('svg');
+                if (svgEl) {
+                  const placeholder = document.createElement('div');
+                  frag.appendChild(placeholder);
+                  convertedAny = true;
+                  pendingVisualConversions.push(
+                    svgToPngDataUrl(svgEl)
+                      .then(({ dataUrl, width, height }) => {
+                        const img = document.createElement('img');
+                        img.src = dataUrl;
+                        img.className = 'diagram bbt-diagram';
+                        img.setAttribute('width', String(width));
+                        img.setAttribute('height', String(height));
+                        img.style.maxWidth = '480px';
+                        img.style.height = 'auto';
+                        placeholder.parentNode?.replaceChild(img, placeholder);
+                      })
+                      .catch(() => {})
+                  );
+                }
+              } else {
+                const htmlTbl = convertMarkdownTableToHtmlTable(tblMd);
+                if (htmlTbl) {
+                  const tempDiv = document.createElement('div');
+                  tempDiv.innerHTML = htmlTbl;
+                  const tblEl = tempDiv.querySelector('table');
+                  if (tblEl) {
+                    frag.appendChild(tblEl);
+                    convertedAny = true;
+                  }
+                }
+              }
+              lastIdx = m.index + m[0].length;
+            }
+            const after = unflattened.slice(lastIdx).trim();
+            if (after) {
+              const p = document.createElement('p');
+              p.textContent = after;
+              frag.appendChild(p);
+            }
+            if (convertedAny) {
+              node.parentNode.replaceChild(frag, node);
             }
           }
         }
