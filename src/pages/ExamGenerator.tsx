@@ -95,6 +95,7 @@ import { OriginalExamFullDossierExport } from "../components/OriginalExamFullDos
 import {
   PROVINCIAL_EXAM_TEMPLATES_2026,
   PROVINCIAL_EXAM_GROUPS_2026,
+  PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026,
 } from "../data/provincialExamTemplates2026";
 import { ProvincialExamTemplatePanel } from "../components/ProvincialExamTemplatePanel";
 
@@ -2021,6 +2022,18 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     exportHtmlToWord(printContent, `De_kiem_tra_Ma_${code}_KhongKeBang.docx`, 'omml', false, { hideTableBorders: true });
   };
 
+  const handleExportWordNoTable = (contentId: string, code: string) => {
+    const printContent = document.getElementById(contentId);
+    if (!printContent) return;
+    exportHtmlToWord(printContent, `De_kiem_tra_Ma_${code}_KhongDangBang.docx`, 'omml', false, { noTables: true });
+  };
+
+  const handleExportWordTwoColumn = (contentId: string, code: string) => {
+    const printContent = document.getElementById(contentId);
+    if (!printContent) return;
+    exportHtmlToWord(printContent, `De_kiem_tra_Ma_${code}_2Cot_TietKiemGiay.docx`, 'omml', false, { layout: 'two-column', showPageNumbers: true });
+  };
+
   const handleDownloadExamImages = async (contentId: string, code: string): Promise<number> => {
     const printContent = document.getElementById(contentId);
     if (!printContent) return 0;
@@ -2047,21 +2060,32 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     }
   };
 
-  const handleExportAllWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
+  const handleExportAllWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (shuffledExams.length === 0) {
       alert('Chưa có mã đề nào được trộn.');
       return;
     }
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : hideTableBorders
+      ? { hideTableBorders: true }
+      : undefined;
     for (const exam of shuffledExams) {
       const printContent = document.getElementById(`print-exam-${exam.code}`);
       if (printContent) {
-        const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+        const suffix = extraLayout === 'no-tables'
+          ? '_KhongDangBang'
+          : extraLayout === 'two-column'
+          ? '_2Cot_TietKiemGiay'
+          : `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
         await exportHtmlToWord(
           printContent,
           `De_kiem_tra_Ma_${exam.code}${suffix}.docx`,
           mode,
           false,
-          hideTableBorders ? { hideTableBorders: true } : undefined
+          layoutOpts
         );
         await new Promise(r => setTimeout(r, 600));
       }
@@ -2337,11 +2361,11 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                     <option value="">
                       -- Chọn mẫu Ma trận {PROVINCIAL_EXAM_GROUPS_2026.length} Sở GD&amp;ĐT ({PROVINCIAL_EXAM_TEMPLATES_2026.length} mẫu • Bắc → Nam) --
                     </option>
-                    {PROVINCIAL_EXAM_GROUPS_2026.map((group) => (
-                      <optgroup key={group.code} label={group.groupLabel}>
+                    {PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026.map((group) => (
+                      <optgroup key={group.key} label={group.groupLabel}>
                         {group.templates.map((tpl) => (
                           <option key={tpl.id} value={tpl.id}>
-                            [{group.code}] {tpl.optionLabel}
+                            [{tpl.subject} {tpl.grade}] {tpl.optionLabel}
                           </option>
                         ))}
                       </optgroup>
@@ -3386,6 +3410,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                 }} className="px-3 py-1.5 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word ẩn toàn bộ đường kẻ bảng">
                                   <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
                                 </button>
+                                <button onClick={() => {
+                                    const wrap = document.getElementById('matrix-table-wrap');
+                                    if (!wrap) return;
+                                    exportHtmlToWord(wrap, 'Ma_Tran_De_Kiem_Tra_KhongDangBang.docx', 'omml', false, { noTables: true });
+                                }} className="px-3 py-1.5 bg-teal-600 text-white font-semibold rounded hover:bg-teal-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word dạng văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa">
+                                  <FileText className="w-4 h-4" /> Word (Không dạng bảng)
+                                </button>
+                                <button onClick={() => {
+                                    const wrap = document.getElementById('matrix-table-wrap');
+                                    if (!wrap) return;
+                                    exportHtmlToWord(wrap, 'Ma_Tran_De_Kiem_Tra_2Cot_TietKiemGiay.docx', 'omml', false, { layout: 'two-column', showPageNumbers: true });
+                                }} className="px-3 py-1.5 bg-cyan-600 text-white font-semibold rounded hover:bg-cyan-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word bố cục 2 cột tiết kiệm giấy in ấn">
+                                  <FileText className="w-4 h-4" /> Word 2 cột (Tiết kiệm giấy)
+                                </button>
                                 <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-50 text-slate-600 font-medium rounded hover:bg-slate-200 flex items-center gap-2 text-sm border border-slate-300 no-print">
                                   <Printer className="w-4 h-4" /> In PDF
                                 </button>
@@ -3718,6 +3756,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                                 exportHtmlToWord(wrap, 'Ban_Dac_Ta_De_Kiem_Tra_KhongKeBang.docx', 'omml', false, { hideTableBorders: true });
                             }} className="px-3 py-1.5 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word ẩn toàn bộ đường kẻ bảng">
                               <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
+                            </button>
+                            <button onClick={() => {
+                                const wrap = document.getElementById('spec-table-wrap');
+                                if (!wrap) return;
+                                exportHtmlToWord(wrap, 'Ban_Dac_Ta_De_Kiem_Tra_KhongDangBang.docx', 'omml', false, { noTables: true });
+                            }} className="px-3 py-1.5 bg-teal-600 text-white font-semibold rounded hover:bg-teal-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word dạng văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa">
+                              <FileText className="w-4 h-4" /> Word (Không dạng bảng)
+                            </button>
+                            <button onClick={() => {
+                                const wrap = document.getElementById('spec-table-wrap');
+                                if (!wrap) return;
+                                exportHtmlToWord(wrap, 'Ban_Dac_Ta_De_Kiem_Tra_2Cot_TietKiemGiay.docx', 'omml', false, { layout: 'two-column', showPageNumbers: true });
+                            }} className="px-3 py-1.5 bg-cyan-600 text-white font-semibold rounded hover:bg-cyan-700 flex items-center gap-1.5 text-xs sm:text-sm no-print cursor-pointer" title="Xuất file Word bố cục 2 cột tiết kiệm giấy in ấn">
+                              <FileText className="w-4 h-4" /> Word 2 cột (Tiết kiệm giấy)
                             </button>
                             <button onClick={() => window.print()} className="px-3 py-1.5 bg-slate-50 text-slate-600 font-medium rounded hover:bg-slate-200 flex items-center gap-2 text-sm border border-slate-300 no-print">
                               <Printer className="w-4 h-4" /> In PDF
@@ -4787,6 +4839,22 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </button>
                       <button 
                         type="button"
+                        onClick={() => handleExportAllWord('omml', false, 'no-tables')} 
+                        className="px-3 sm:px-4 py-2 bg-teal-600 text-white font-bold rounded-lg hover:bg-teal-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                        title="Tải file Word (.docx) dạng đoạn văn bản thuần không dùng bảng cho tất cả các mã đề"
+                      >
+                        <FileText className="w-4 h-4" /> <span>Word (Không dạng bảng) Tất Cả Mã Đề</span>
+                      </button>
+                      <button 
+                        type="button"
+                        onClick={() => handleExportAllWord('omml', false, 'two-column')} 
+                        className="px-3 sm:px-4 py-2 bg-cyan-600 text-white font-bold rounded-lg hover:bg-cyan-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                        title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn cho tất cả các mã đề"
+                      >
+                        <FileText className="w-4 h-4" /> <span>Word 2 cột (Tiết kiệm giấy) Tất Cả Mã Đề</span>
+                      </button>
+                      <button 
+                        type="button"
                         onClick={handleDownloadAllExamImages} 
                         className="px-3 sm:px-4 py-2 bg-purple-600 text-white font-bold rounded-lg hover:bg-purple-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                         title="Tải bộ ảnh PNG HD chứa BBT, Đồ thị, Bảng xét dấu cho tất cả các mã đề"
@@ -5183,6 +5251,12 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </button>
                             <button onClick={() => handleExportWordBorderless(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng">
                               <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
+                            </button>
+                            <button onClick={() => handleExportWordNoTable(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa">
+                              <FileText className="w-4 h-4" /> Word (Không dạng bảng)
+                            </button>
+                            <button onClick={() => handleExportWordTwoColumn(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn">
+                              <FileText className="w-4 h-4" /> Word 2 cột (Tiết kiệm giấy)
                             </button>
                             <button onClick={() => handleExportWordImage(`print-exam-${exam.code}`, exam.code)} className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded hover:bg-slate-50 flex items-center gap-2" title="Xuất Word với công thức dạng ảnh chất lượng cao (không lo lỗi hiển thị)">
                               <Download className="w-4 h-4" /> Xuất Word (Ảnh)

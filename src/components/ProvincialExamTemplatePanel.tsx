@@ -29,6 +29,7 @@ import {
 import {
   PROVINCIAL_EXAM_TEMPLATES_2026,
   PROVINCIAL_EXAM_GROUPS_2026,
+  PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026,
   ProvincialExamTemplate,
   ProvincialMatrixUnit,
   getProvincialTemplateById,
@@ -1694,7 +1695,11 @@ export function ProvincialExamTemplatePanel({
   // =========================================================================
   // EXPORT WORD (.DOCX) VIA EXISTING exportHtmlToWord
   // =========================================================================
-  const exportHtmlStringToWord = async (html: string, filename: string) => {
+  const exportHtmlStringToWord = async (
+    html: string,
+    filename: string,
+    overrideLayout?: "standard" | "no-tables" | "two-column"
+  ) => {
     const tempDiv = document.createElement("div");
     tempDiv.style.position = "fixed";
     tempDiv.style.left = "-99999px";
@@ -1703,14 +1708,26 @@ export function ProvincialExamTemplatePanel({
     tempDiv.innerHTML = html;
     document.body.appendChild(tempDiv);
     try {
-      await exportHtmlToWord(tempDiv, filename, wordMathMode);
-      showToast(`Đã xuất file ${filename}!`);
+      const layoutOpts =
+        overrideLayout === "no-tables"
+          ? { noTables: true }
+          : overrideLayout === "two-column"
+          ? { layout: "two-column" as const, showPageNumbers: true }
+          : undefined;
+      const finalFilename =
+        overrideLayout === "no-tables"
+          ? filename.replace(/\.docx$/i, "_KhongDangBang.docx")
+          : overrideLayout === "two-column"
+          ? filename.replace(/\.docx$/i, "_2Cot_TietKiemGiay.docx")
+          : filename;
+      await exportHtmlToWord(tempDiv, finalFilename, wordMathMode, false, layoutOpts);
+      showToast(`Đã xuất file ${finalFilename}!`);
     } finally {
       if (tempDiv.parentNode) tempDiv.parentNode.removeChild(tempDiv);
     }
   };
 
-  const handleExportFullOriginalDossier = async () => {
+  const handleExportFullOriginalDossier = async (overrideLayout?: "standard" | "no-tables" | "two-column") => {
     const pageBreak = `<div class="docx-page-break" style="page-break-before: always;"></div>`;
     let html = buildMatrixTableHtml(template);
     html += pageBreak + buildSpecTableHtml(template);
@@ -1738,10 +1755,10 @@ export function ProvincialExamTemplatePanel({
     }
 
     const safeFile = `Ho_So_De_Goc_${template.id}.docx`;
-    await exportHtmlStringToWord(html, safeFile);
+    await exportHtmlStringToWord(html, safeFile, overrideLayout);
   };
 
-  const handleExportFourShuffledCodesWord = async () => {
+  const handleExportFourShuffledCodesWord = async (overrideLayout?: "standard" | "no-tables" | "two-column") => {
     if (!baseExam || shuffledExams.length === 0) {
       setGenError("Vui lòng sinh Đề gốc trước khi xuất Bộ 04 Mã đề trộn.");
       setActiveTab("base_exam");
@@ -1780,10 +1797,13 @@ export function ProvincialExamTemplatePanel({
     });
 
     const safeFile = `Bo_4_Ma_De_Tron_${template.id}.docx`;
-    await exportHtmlStringToWord(html, safeFile);
+    await exportHtmlStringToWord(html, safeFile, overrideLayout);
   };
 
-  const handleExportSingleShuffledCodeWord = async (codeIdx: number) => {
+  const handleExportSingleShuffledCodeWord = async (
+    codeIdx: number,
+    overrideLayout?: "standard" | "no-tables" | "two-column"
+  ) => {
     if (!baseExam || shuffledExams.length === 0) {
       setGenError("Vui lòng sinh Đề gốc trước khi tải từng mã đề trộn.");
       setActiveTab("base_exam");
@@ -1814,7 +1834,7 @@ export function ProvincialExamTemplatePanel({
 
     const safeCode = (sh.code || String(codeIdx + 1)).replace(/[^a-zA-Z0-9_-]/g, "");
     const safeFile = `Ma_De_${safeCode}_${template.id}.docx`;
-    await exportHtmlStringToWord(html, safeFile);
+    await exportHtmlStringToWord(html, safeFile, overrideLayout);
   };
 
   return (
@@ -1892,11 +1912,11 @@ export function ProvincialExamTemplatePanel({
             onChange={(e) => onChangeTemplate(e.target.value)}
             className="flex-1 px-3 py-2 rounded-lg bg-slate-800/90 border border-indigo-500/40 text-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400 cursor-pointer"
           >
-            {PROVINCIAL_EXAM_GROUPS_2026.map((group) => (
-              <optgroup key={group.code} label={group.groupLabel}>
+            {PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026.map((group) => (
+              <optgroup key={group.key} label={group.groupLabel}>
                 {group.templates.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
-                    [{group.code}] {tpl.optionLabel}
+                    [{tpl.subject} {tpl.grade}] {tpl.optionLabel}
                   </option>
                 ))}
               </optgroup>
@@ -1937,7 +1957,7 @@ export function ProvincialExamTemplatePanel({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={handleExportFullOriginalDossier}
+              onClick={() => handleExportFullOriginalDossier()}
               className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
               title="Xuất trọn bộ: Ma trận (gộp ô) + Bảng đặc tả + Đề gốc + Đáp án & Lời giải chi tiết"
             >
@@ -1946,12 +1966,30 @@ export function ProvincialExamTemplatePanel({
             </button>
             <button
               type="button"
-              onClick={handleExportFourShuffledCodesWord}
+              onClick={() => handleExportFourShuffledCodesWord()}
               className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
               title="Xuất tất cả 04 mã đề (mỗi mã đề 1 trang mới, đúng tiêu đề Sở) + Bảng đáp án tổng hợp 04 mã đề"
             >
               <Download className="w-4 h-4" />
               <span>Xuất Bộ 04 Mã đề trộn (.docx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportFullOriginalDossier("no-tables")}
+              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+              title="Xuất Hồ sơ Đề gốc sang file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Word (Không dạng bảng)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportFullOriginalDossier("two-column")}
+              className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+              title="Xuất Hồ sơ Đề gốc sang file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Word 2 cột (Tiết kiệm giấy)</span>
             </button>
             <div className="flex items-center gap-1 flex-wrap bg-slate-800/80 p-1 rounded-xl border border-amber-400/30">
               <span className="text-[10px] font-bold text-amber-300 px-1.5 uppercase tracking-wide">
@@ -4001,22 +4039,60 @@ export function ProvincialExamTemplatePanel({
                 ))}
                 <div className="flex items-center gap-1.5 ml-auto flex-wrap">
                   {typeof previewShuffledIdx === "number" && shuffledExams[previewShuffledIdx] && (
-                    <button
-                      type="button"
-                      onClick={() => handleExportSingleShuffledCodeWord(previewShuffledIdx)}
-                      className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Tải Mã {shuffledExams[previewShuffledIdx].code} (.docx)</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleExportSingleShuffledCodeWord(previewShuffledIdx)}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Tải Mã {shuffledExams[previewShuffledIdx].code} (.docx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportSingleShuffledCodeWord(previewShuffledIdx, "no-tables")}
+                        className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
+                        title="Tải mã đề này dạng Word văn bản thuần không dùng bảng"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Word (Không dạng bảng)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportSingleShuffledCodeWord(previewShuffledIdx, "two-column")}
+                        className="px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
+                        title="Tải mã đề này dạng Word 2 cột tiết kiệm giấy in ấn"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Word 2 cột (Tiết kiệm giấy)</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
-                    onClick={handleExportFourShuffledCodesWord}
+                    onClick={() => handleExportFourShuffledCodesWord()}
                     className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Tải tất cả 04 mã (.docx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportFourShuffledCodesWord("no-tables")}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
+                    title="Tải tất cả 04 mã dạng Word văn bản thuần không dùng bảng"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>04 mã (Không dạng bảng)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportFourShuffledCodesWord("two-column")}
+                    className="px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs"
+                    title="Tải tất cả 04 mã dạng Word 2 cột tiết kiệm giấy in ấn"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>04 mã 2 cột</span>
                   </button>
                 </div>
               </div>

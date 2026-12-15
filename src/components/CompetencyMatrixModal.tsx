@@ -707,7 +707,11 @@ export function CompetencyMatrixModal({
   };
 
   // Export Word (.docx) chuẩn sư phạm Bộ GD&ĐT
-  const handleExportWord = (scope: 'full' | 'matrix' | 'spec' = 'full', targetTemplate?: ExamMatrixTemplate) => {
+  const handleExportWord = (
+    scope: 'full' | 'matrix' | 'spec' = 'full',
+    targetTemplate?: ExamMatrixTemplate,
+    extraLayout?: 'no-tables' | 'two-column'
+  ) => {
     const tpl = targetTemplate || currentTemplate;
     setShowWordExportDropdown(false);
 
@@ -727,9 +731,23 @@ export function CompetencyMatrixModal({
     }
     if (!el) return;
 
+    const layoutSuffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : '';
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : undefined;
+
     exportHtmlToWord(
       el,
-      `${fileSuffix}_GDPT2018_${tpl.subjectName}_Lop${tpl.grade}_${title.replace(/\s+/g, '_')}.docx`
+      `${fileSuffix}_GDPT2018_${tpl.subjectName}_Lop${tpl.grade}_${title.replace(/\s+/g, '_')}${layoutSuffix}.docx`,
+      'omml',
+      false,
+      layoutOpts
     );
   };
 
@@ -1026,6 +1044,26 @@ export function CompetencyMatrixModal({
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => handleExportWord('full', undefined, 'no-tables')}
+              className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+              title="Xuất file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Word (Không dạng bảng)</span>
+              <span className="lg:hidden">Không bảng</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportWord('full', undefined, 'two-column')}
+              className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+              title="Xuất file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Word 2 cột</span>
+              <span className="lg:hidden">2 cột</span>
+            </button>
             <button
               onClick={() => handleExportExcel()}
               className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
@@ -3241,7 +3279,7 @@ export function CompetencyMatrixInlineView({
     };
   }, [activeMatrix]);
 
-  const handleExportWord = (scope: 'full' | 'matrix' | 'spec' = 'full') => {
+  const handleExportWord = (scope: 'full' | 'matrix' | 'spec' = 'full', extraLayout?: 'no-tables' | 'two-column') => {
     setShowInlineWordDropdown(false);
     let targetElId = 'pedagogical-inline-full-export';
     let fileSuffix = 'Ma_Tran_Va_Ban_Dac_Ta';
@@ -3256,9 +3294,23 @@ export function CompetencyMatrixInlineView({
     const el = document.getElementById(targetElId) || document.getElementById('competency-matrix-inline-container');
     if (!el) return;
 
+    const layoutSuffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : '';
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : undefined;
+
     exportHtmlToWord(
       el,
-      `${fileSuffix}_GDPT2018_${inlineTemplate.subjectName}_Lop${inlineTemplate.grade}_${(examTitle || 'De_Kiem_Tra').replace(/\s+/g, '_')}.docx`
+      `${fileSuffix}_GDPT2018_${inlineTemplate.subjectName}_Lop${inlineTemplate.grade}_${(examTitle || 'De_Kiem_Tra').replace(/\s+/g, '_')}${layoutSuffix}.docx`,
+      'omml',
+      false,
+      layoutOpts
     );
   };
 
@@ -3488,6 +3540,26 @@ export function CompetencyMatrixInlineView({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => handleExportWord('full', 'no-tables')}
+            className="px-3 py-2 bg-teal-600 text-white hover:bg-teal-700 font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all"
+            title="Xuất file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Word (Không dạng bảng)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportWord('full', 'two-column')}
+            className="px-3 py-2 bg-cyan-600 text-white hover:bg-cyan-700 font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all"
+            title="Xuất file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Word 2 cột (Tiết kiệm giấy)</span>
+          </button>
 
           <button
             type="button"

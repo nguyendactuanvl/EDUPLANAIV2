@@ -2042,6 +2042,24 @@ export function Worksheets() {
     });
   };
 
+  const handleExportWordNoTable = async () => {
+    await runAfterPreviewReady(async (el) => {
+      const cleanTitle = sanitizeExportName(customLessonName);
+      const blob = await exportHtmlToWord(
+        el,
+        `PhieuHocTap_${cleanTitle}_KhongDangBang.docx`,
+        'omml',
+        false,
+        { noTables: true }
+      );
+      if (blob) {
+        showToast("✅ Đã tải file Word (không dạng bảng) thành công!");
+      } else {
+        showToast("⚠️ Có lỗi khi xuất file Word (không dạng bảng). Vui lòng thử lại.");
+      }
+    });
+  };
+
   const splitContent = (content: string) => {
     // Attempt to split content at first heading or question block mentioning "Bài tập", "Trắc nghiệm", "Câu 1", "Luyện tập"
     const regex = /(?:PHẦN BÀI TẬP|BÀI TẬP|CÂU HỎI TRẮC NGHIỆM|##\s*Bài tập|##\s*Luyện tập|Câu 1:|Câu 1\.|###\s*A\.\s*Trắc nghiệm|##\s*A\.\s*TRẮC NGHIỆM|##\s*Bài tập tự luyện)/i;
@@ -3852,6 +3870,17 @@ export function Worksheets() {
                 >
                   <FileText className="w-4 h-4 text-amber-100" />
                   <span>Word (Không kẻ bảng)</span>
+                </button>
+
+                {/* Export Word (Không dạng bảng) */}
+                <button
+                  type="button"
+                  onClick={handleExportWordNoTable}
+                  className="px-3.5 py-1.5 sm:py-2 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-md transition-all bg-teal-600 hover:bg-teal-700 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ring-2 ring-teal-400/30"
+                  title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+                >
+                  <FileText className="w-4 h-4 text-teal-100" />
+                  <span>Word (Không dạng bảng)</span>
                 </button>
 
                 {/* Export Word (Ảnh) */}

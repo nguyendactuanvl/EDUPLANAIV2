@@ -330,7 +330,7 @@ export function OnThiTNTHPTModule() {
   };
 
   // Export Word (.docx) using OMML Equations or MathType
-  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
+  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false, extraLayout?: "no-tables" | "two-column") => {
     if (!previewRef.current) {
       if (viewMode === "source") {
         setViewMode("preview");
@@ -349,14 +349,25 @@ export function OnThiTNTHPTModule() {
         .replace(/[^a-zA-Z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "")
         .slice(0, 60);
-      const suffix = `${mode === "mathtype" ? "MathType" : "OMML"}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const suffix = extraLayout === "no-tables"
+        ? "OMML_KhongDangBang"
+        : extraLayout === "two-column"
+        ? "OMML_2Cot_TietKiemGiay"
+        : `${mode === "mathtype" ? "MathType" : "OMML"}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const layoutOpts = extraLayout === "no-tables"
+        ? { noTables: true }
+        : extraLayout === "two-column"
+        ? { layout: "two-column" as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       const fileName = `${safeSlug || "OnThi_TN_THPT_Toan"}_${suffix}.docx`;
       await exportHtmlToWord(
         previewRef.current,
         fileName,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
     } catch (err: any) {
       setErrorMessage(
@@ -871,6 +882,36 @@ export function OnThiTNTHPTModule() {
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Word (Không kẻ bảng)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleExportWord("omml", false, "no-tables")}
+                disabled={isExportingWord || !cleanedMarkdown}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+              >
+                {isExportingWord ? (
+                  <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>Word (Không dạng bảng)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleExportWord("omml", false, "two-column")}
+                disabled={isExportingWord || !cleanedMarkdown}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+              >
+                {isExportingWord ? (
+                  <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>Word 2 cột (Tiết kiệm giấy)</span>
               </button>
 
               <button

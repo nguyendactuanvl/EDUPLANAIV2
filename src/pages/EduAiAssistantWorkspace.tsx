@@ -278,20 +278,31 @@ export function EduAiAssistantWorkspace() {
     }
   };
 
-  const handleExportDocx = (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
+  const handleExportDocx = (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = `<div style="font-family:'Times New Roman', Times, serif; font-size:13pt; line-height:1.5;">${content.replace(/\n/g, '<br/>')}</div>`;
     document.body.appendChild(tempDiv);
-    const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    const suffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : hideTableBorders
+      ? { hideTableBorders: true }
+      : undefined;
     exportHtmlToWord(
       tempDiv,
       `${title}_${Date.now()}${suffix}.docx`,
       mode,
       false,
-      hideTableBorders ? { hideTableBorders: true } : undefined
+      layoutOpts
     );
     document.body.removeChild(tempDiv);
-    showToast(`Đã tải xuống tệp Word (${hideTableBorders ? 'Không kẻ bảng' : mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
+    showToast(`Đã tải xuống tệp Word (${extraLayout === 'no-tables' ? 'Không dạng bảng' : extraLayout === 'two-column' ? '2 cột tiết kiệm giấy' : hideTableBorders ? 'Không kẻ bảng' : mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
   };
 
   const handleCopyText = (content: string) => {
@@ -463,6 +474,22 @@ export function EduAiAssistantWorkspace() {
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Word (Không kẻ bảng)</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportDocx(msg.content, "SanPham_GiaoDuc_AI_THPT", "omml", false, "no-tables")}
+                    className="px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                    title="Tải file Word (.docx) dạng văn bản thuần, không dùng bảng giúp giáo viên dễ chỉnh sửa"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Word (Không dạng bảng)</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportDocx(msg.content, "SanPham_GiaoDuc_AI_THPT", "omml", false, "two-column")}
+                    className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                    title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Word 2 cột (Tiết kiệm giấy)</span>
                   </button>
                 </div>
               )}

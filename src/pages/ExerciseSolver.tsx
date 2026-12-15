@@ -898,16 +898,27 @@ export function ExerciseSolver() {
     printElement(exportRef.current, solveLanguage === 'en' ? "Detailed_Solution_EN" : "LoiGiai_ChiTiet");
   };
 
-  const handleExportWord = (useMathType: boolean = false, hideTableBorders: boolean = false) => {
+  const handleExportWord = (useMathType: boolean = false, hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (!solution || !exportRef.current) return;
     const prefix = solveLanguage === 'en' ? 'Detailed_Solution_EN_' : 'LoiGiai_';
-    const suffix = `${useMathType ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    const suffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : `${useMathType ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : hideTableBorders
+      ? { hideTableBorders: true }
+      : undefined;
     exportHtmlToWord(
       exportRef.current,
       `${prefix}${new Date().getTime()}${suffix}.docx`,
       useMathType ? 'mathtype' : 'omml',
       false,
-      hideTableBorders ? { hideTableBorders: true } : undefined
+      layoutOpts
     );
   };
 
@@ -2681,6 +2692,22 @@ export function ExerciseSolver() {
                   >
                     <FileText className="w-3.5 h-3.5" />
                     <span>Word (Không kẻ bảng)</span>
+                  </button>
+                  <button 
+                    onClick={() => handleExportWord(false, false, 'no-tables')}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"
+                    title="Tải file Word (.docx) dạng văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Word (Không dạng bảng)</span>
+                  </button>
+                  <button 
+                    onClick={() => handleExportWord(false, false, 'two-column')}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"
+                    title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Word 2 cột (Tiết kiệm giấy)</span>
                   </button>
                 </div>
 

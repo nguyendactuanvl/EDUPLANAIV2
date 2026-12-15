@@ -54,11 +54,7 @@ export function EducationalPlan() {
     printElement(exportRef.current, "Tai_lieu");
   };
 
-  const handleExportWord = (hideTableBorders = false) => {
-    const borderCss = hideTableBorders ? 'border: none;' : 'border: 1px solid black;';
-    const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Export HTML To Doc</title><style>table { border-collapse: collapse; width: 100%; border: none; } th, td { ${borderCss} padding: 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }</style></head><body>`;
-    const footer = "</body></html>";
-    
+  const handleExportWord = async (hideTableBorders = false, extraLayout?: 'no-tables' | 'two-column') => {
     let tableHTML = "<table><thead><tr><th>STT</th><th>Bài học</th><th>Số tiết/bài</th><th>Yêu cầu cần đạt</th><th>Năng lực số (Bổ sung)</th><th>Năng lực AI (Bổ sung)</th><th>Giáo dục STEM/STEAM (Bổ sung)</th><th>Ghi chú</th></tr></thead><tbody>";
     
     const grades = Array.from(new Set(plans.map(p => p.grade || 10))).sort((a, b) => Number(a) - Number(b));
@@ -80,6 +76,26 @@ export function EducationalPlan() {
     });
     
     tableHTML += "</tbody></table>";
+
+    if (extraLayout === 'no-tables' || extraLayout === 'two-column') {
+      const container = document.createElement('div');
+      container.innerHTML = `<h2 style="text-align: center;">KẾ HOẠCH GIÁO DỤC CỦA TỔ CHUYÊN MÔN</h2><p style="text-align: center;">Năm học 2026-2027</p>${tableHTML}`;
+      const suffix = extraLayout === 'no-tables' ? '_KhongDangBang' : '_2Cot_TietKiemGiay';
+      await exportHtmlToWord(
+        container,
+        `KeHoachGiaoDuc_2026_2027${suffix}.docx`,
+        'omml',
+        false,
+        extraLayout === 'no-tables'
+          ? { noTables: true }
+          : { layout: 'two-column', showPageNumbers: true }
+      );
+      return;
+    }
+
+    const borderCss = hideTableBorders ? 'border: none;' : 'border: 1px solid black;';
+    const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Export HTML To Doc</title><style>table { border-collapse: collapse; width: 100%; border: none; } th, td { ${borderCss} padding: 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }</style></head><body>`;
+    const footer = "</body></html>";
 
     const html = header + "<h2 style='text-align: center;'>KẾ HOẠCH GIÁO DỤC CỦA TỔ CHUYÊN MÔN</h2><p style='text-align: center;'>Năm học 2026-2027</p>" + tableHTML + footer;
     
@@ -206,7 +222,7 @@ export function EducationalPlan() {
             )}
           </div>
           
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button 
               onClick={() => handleExportWord(false)}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-emerald-600/20 cursor-pointer active:scale-95"
@@ -222,6 +238,22 @@ export function EducationalPlan() {
             >
               <FileText className="h-4 w-4" />
               <span>Word (Không kẻ bảng)</span>
+            </button>
+            <button 
+              onClick={() => handleExportWord(false, 'no-tables')}
+              className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-teal-600/20 cursor-pointer active:scale-95"
+              title="Xuất file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Word (Không dạng bảng)</span>
+            </button>
+            <button 
+              onClick={() => handleExportWord(false, 'two-column')}
+              className="flex items-center gap-2 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-cyan-600/20 cursor-pointer active:scale-95"
+              title="Xuất file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Word 2 cột (Tiết kiệm giấy)</span>
             </button>
             <button 
               onClick={() => handleExportPDF()}

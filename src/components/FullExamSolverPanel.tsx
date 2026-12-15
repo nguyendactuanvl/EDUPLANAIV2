@@ -1359,16 +1359,29 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     }
   };
 
-  const handleExportWord = async (hideTableBorders: boolean = false) => {
+  const handleExportWord = async (hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (!exportContainerRef.current) return;
     const safeFileName = examTitle.replace(/[^a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF_-]+/g, '_').slice(0, 60);
-    const suffix = hideTableBorders ? '_KhongKeBang' : '';
+    const suffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : hideTableBorders
+      ? '_KhongKeBang'
+      : '';
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : hideTableBorders
+      ? { hideTableBorders: true }
+      : undefined;
     await exportHtmlToWord(
       exportContainerRef.current,
       `${safeFileName || 'Giai_Ca_De'}${suffix}.docx`,
       'omml',
       false,
-      hideTableBorders ? { hideTableBorders: true } : undefined
+      layoutOpts
     );
   };
 
@@ -1801,6 +1814,22 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
                 title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"
               >
                 <Download className="w-3.5 h-3.5" /> Word (Không kẻ bảng)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportWord(false, 'no-tables')}
+                className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+              >
+                <Download className="w-3.5 h-3.5" /> Word (Không dạng bảng)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportWord(false, 'two-column')}
+                className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+              >
+                <Download className="w-3.5 h-3.5" /> Word 2 cột (Tiết kiệm giấy)
               </button>
               <button
                 type="button"

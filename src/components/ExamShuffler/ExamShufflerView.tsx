@@ -344,21 +344,44 @@ export default function ExamShufflerView() {
     }
   };
 
-  const handleExportCombined = async () => {
+  const handleExportCombined = async (layoutMode: 'standard' | 'no-tables' | 'two-column' = 'standard') => {
     if (!exam || variants.length === 0) return;
     try {
-      const blob = await createCombinedDocx(variants, config, exam.imageStore);
-      saveAs(blob, `De_Tron_Tat_Ca_Ma_De_${Date.now()}.docx`);
+      const layoutOpts = layoutMode === 'no-tables'
+        ? { noTables: true }
+        : layoutMode === 'two-column'
+        ? { twoColumn: true }
+        : undefined;
+      const suffix = layoutMode === 'no-tables'
+        ? '_KhongDangBang'
+        : layoutMode === 'two-column'
+        ? '_2Cot_TietKiemGiay'
+        : '';
+      const blob = await createCombinedDocx(variants, config, exam.imageStore, layoutOpts);
+      saveAs(blob, `De_Tron_Tat_Ca_Ma_De${suffix}_${Date.now()}.docx`);
     } catch (e: any) {
       alert(`Lỗi khi tạo file gộp: ${e.message}`);
     }
   };
 
-  const handleExportSingle = async (variant: ShuffledExamVariant) => {
+  const handleExportSingle = async (
+    variant: ShuffledExamVariant,
+    layoutMode: 'standard' | 'no-tables' | 'two-column' = 'standard'
+  ) => {
     if (!exam) return;
     try {
-      const blob = await createDocxForVariant(variant, config, exam.imageStore);
-      saveAs(blob, `De_Thi_Ma_${variant.code}.docx`);
+      const layoutOpts = layoutMode === 'no-tables'
+        ? { noTables: true }
+        : layoutMode === 'two-column'
+        ? { twoColumn: true }
+        : undefined;
+      const suffix = layoutMode === 'no-tables'
+        ? '_KhongDangBang'
+        : layoutMode === 'two-column'
+        ? '_2Cot_TietKiemGiay'
+        : '';
+      const blob = await createDocxForVariant(variant, config, exam.imageStore, layoutOpts);
+      saveAs(blob, `De_Thi_Ma_${variant.code}${suffix}.docx`);
     } catch (e: any) {
       alert(`Lỗi khi tạo file mã đề: ${e.message}`);
     }
@@ -1479,7 +1502,7 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
             {/* Quick Action Download Row */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
-                onClick={handleExportCombined}
+                onClick={() => handleExportCombined('standard')}
                 className="p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 rounded-xl text-left transition-all flex items-center gap-3 cursor-pointer group shadow-xs"
               >
                 <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 group-hover:scale-105 transition-transform">
@@ -1490,6 +1513,38 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
                     Tải File Word Gộp Tất Cả Mã Đề
                   </div>
                   <div className="text-[11px] text-slate-400">Một file .docx phân tách từng mã đề bằng ngắt trang</div>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleExportCombined('no-tables')}
+                className="p-3.5 bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 hover:border-teal-500 rounded-xl text-left transition-all flex items-center gap-3 cursor-pointer group shadow-xs"
+                title="Xuất file Word gộp dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+              >
+                <div className="p-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 group-hover:scale-105 transition-transform">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                    Word Gộp (Không dạng bảng)
+                  </div>
+                  <div className="text-[11px] text-slate-400">Xuất văn bản thuần không bảng, dễ copy & sửa</div>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleExportCombined('two-column')}
+                className="p-3.5 bg-white dark:bg-slate-900 border border-cyan-200 dark:border-cyan-800 hover:border-cyan-500 rounded-xl text-left transition-all flex items-center gap-3 cursor-pointer group shadow-xs"
+                title="Xuất file Word gộp bố cục 2 cột tiết kiệm giấy in ấn"
+              >
+                <div className="p-2.5 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 text-cyan-600 group-hover:scale-105 transition-transform">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-cyan-700 dark:text-cyan-300">
+                    Word Gộp 2 cột (Tiết kiệm giấy)
+                  </div>
+                  <div className="text-[11px] text-slate-400">Bố cục 2 cột báo chí chuẩn A4 tiết kiệm giấy in</div>
                 </div>
               </button>
 
@@ -1671,11 +1726,27 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
                     </button>
                   ))}
                   <button
-                    onClick={() => handleExportSingle(variants[activeVariantIndex])}
+                    onClick={() => handleExportSingle(variants[activeVariantIndex], 'standard')}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 rounded-lg text-xs font-bold hover:bg-blue-100 transition-colors ml-2 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Tải riêng Mã {variants[activeVariantIndex].code} (.docx)</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportSingle(variants[activeVariantIndex], 'no-tables')}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                    title="Xuất file Word (.docx) dạng văn bản thuần, không dùng bảng giúp giáo viên dễ chỉnh sửa"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Word (Không dạng bảng)</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportSingle(variants[activeVariantIndex], 'two-column')}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                    title="Xuất file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Word 2 cột (Tiết kiệm giấy)</span>
                   </button>
                 </div>
               </div>

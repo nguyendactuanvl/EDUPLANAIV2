@@ -612,17 +612,28 @@ export function SimilarExamsModal({
   const currentExam = similarExams.find(e => e.code === activeTab) || similarExams[0];
 
   // Export current exam to Word
-  const handleExportSingleWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false) => {
+  const handleExportSingleWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (!singleExamContainerRef.current || !currentExam) return;
     try {
       setExportingWord(true);
-      const suffix = `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+      const suffix = extraLayout === 'no-tables'
+        ? '_KhongDangBang'
+        : extraLayout === 'two-column'
+        ? '_2Cot_TietKiemGiay'
+        : `${mode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+      const layoutOpts = extraLayout === 'no-tables'
+        ? { noTables: true }
+        : extraLayout === 'two-column'
+        ? { layout: 'two-column' as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       await exportHtmlToWord(
         singleExamContainerRef.current,
         `De_Tuong_Tu_Ma_${currentExam.code}${suffix}.docx`,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
     } catch (err: any) {
       console.error('Word export error:', err);
@@ -992,6 +1003,24 @@ export function SimilarExamsModal({
                       >
                         <Download className="w-3.5 h-3.5" />
                         Word (Không kẻ bảng)
+                      </button>
+                      <button
+                        onClick={() => handleExportSingleWord('omml', false, 'no-tables')}
+                        disabled={exportingWord}
+                        className="px-3.5 py-1.5 bg-teal-600 text-white hover:bg-teal-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                        title="Tải file Word (.docx) dạng văn bản thuần, không dùng bảng giúp giáo viên dễ chỉnh sửa"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Word (Không dạng bảng)
+                      </button>
+                      <button
+                        onClick={() => handleExportSingleWord('omml', false, 'two-column')}
+                        disabled={exportingWord}
+                        className="px-3.5 py-1.5 bg-cyan-600 text-white hover:bg-cyan-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                        title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Word 2 cột (Tiết kiệm giấy)
                       </button>
                     </>
                   )}

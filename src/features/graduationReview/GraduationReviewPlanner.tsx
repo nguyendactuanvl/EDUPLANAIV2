@@ -707,12 +707,27 @@ ${subjectFormatInstructions}`;
   };
 
   // Export to Word (.docx)
-  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders = false) => {
+  const handleExportWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders = false, extraLayout?: "no-tables" | "two-column") => {
     if (!previewContainerRef.current) return;
     setIsExportingWord(true);
     try {
       await typesetMathJax(previewContainerRef.current);
-      const suffix = hideTableBorders ? "_KhongKeBang" : mode === "mathtype" ? "_MathType" : "";
+      const suffix = extraLayout === "no-tables"
+        ? "_KhongDangBang"
+        : extraLayout === "two-column"
+        ? "_2Cot_TietKiemGiay"
+        : hideTableBorders
+        ? "_KhongKeBang"
+        : mode === "mathtype"
+        ? "_MathType"
+        : "";
+      const layoutOpts = extraLayout === "no-tables"
+        ? { noTables: true }
+        : extraLayout === "two-column"
+        ? { layout: "two-column" as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       const fileName = `KHDH_OnThi_TN_THPT_${currentSubject.shortName}_${effectiveTopicName
         .replace(/[^a-zA-Z0-9\u00C0-\u024F\u1EA0-\u1EF9]/g, "_")
         .slice(0, 35)}${suffix}.docx`;
@@ -721,14 +736,18 @@ ${subjectFormatInstructions}`;
         fileName,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
       showToast(
-        hideTableBorders
-          ? "Đã xuất file Word (.docx) không đường kẻ bảng thành công!"
-          : mode === "mathtype"
-            ? "Đã xuất file Word (.docx) chuẩn MathType thành công!"
-            : "Đã xuất file Word (.docx) với công thức Equation (OMML) thành công!"
+        extraLayout === "no-tables"
+          ? "Đã xuất file Word (.docx) không dạng bảng thành công!"
+          : extraLayout === "two-column"
+            ? "Đã xuất file Word (.docx) 2 cột tiết kiệm giấy thành công!"
+            : hideTableBorders
+              ? "Đã xuất file Word (.docx) không đường kẻ bảng thành công!"
+              : mode === "mathtype"
+                ? "Đã xuất file Word (.docx) chuẩn MathType thành công!"
+                : "Đã xuất file Word (.docx) với công thức Equation (OMML) thành công!"
       );
     } catch (e: any) {
       console.error("Lỗi xuất file Word:", e);
@@ -1362,6 +1381,36 @@ ${subjectFormatInstructions}`;
                       <FileText className="w-3.5 h-3.5" />
                     )}
                     <span>Word (Không kẻ bảng)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportWord("omml", false, "no-tables")}
+                    disabled={isExportingWord}
+                    title="Xuất kế hoạch bài dạy sang tệp Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng"
+                    className="p-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white transition-all text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-teal-600/30 cursor-pointer"
+                  >
+                    {isExportingWord ? (
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5" />
+                    )}
+                    <span>Word (Không dạng bảng)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportWord("omml", false, "two-column")}
+                    disabled={isExportingWord}
+                    title="Xuất kế hoạch bài dạy sang tệp Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                    className="p-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white transition-all text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-cyan-600/30 cursor-pointer"
+                  >
+                    {isExportingWord ? (
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5" />
+                    )}
+                    <span>Word 2 cột (Tiết kiệm giấy)</span>
                   </button>
 
                   <button

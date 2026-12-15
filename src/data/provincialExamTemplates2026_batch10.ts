@@ -1,6 +1,6 @@
 // ============================================================================
 // ĐỢT 10: MẪU 31 – 32 (TOÁN 12 — 2026–2027)
-// - Mẫu 31: Sở GD&ĐT TP. Cần Thơ — Cuối HK1 Toán 12 (Dự thảo 12/2026 - 10 Bài học & Mã NL)
+// - Mẫu 31: Sở GD&ĐT TP. Cần Thơ — Cuối HK1 Toán 12 (TB số 334/TB-SGDĐT ngày 14/12/2026 - 10 Bài học & Mã NL)
 // - Mẫu 32: Sở GD&ĐT Hà Nội — Cuối HK1 Toán 12 (Dự thảo 02/12/2026 - QĐ 764: Gộp Đ/S ND1+ND2)
 // Isolated Additive-Only Data Module — appends cleanly after Batch 1–9
 // ============================================================================
@@ -9,12 +9,12 @@ import type { ProvincialExamTemplate } from "./provincialExamTemplates2026";
 
 export const PROVINCIAL_EXAM_TEMPLATES_2026_BATCH10: ProvincialExamTemplate[] = [
   // =========================================================================
-  // 31. SỞ GD&ĐT TP. CẦN THƠ — TOÁN 12 — CUỐI HK1 (DỰ THẢO 12/2026)
+  // 31. SỞ GD&ĐT TP. CẦN THƠ — TOÁN 12 — CUỐI HK1 (TB SỐ 334/TB-SGDĐT NGÀY 14/12/2026)
   // =========================================================================
   {
     id: "prov_ct_2026_toan12_ck1",
     optionLabel:
-      "[Sở GD TP. Cần Thơ 2026-2027] Cuối HK1 - Toán 12 (Dự thảo 12/2026 - 10 bài học & Mã NL)",
+      "[Sở GD TP. Cần Thơ 2026-2027] Cuối HK1 - Toán 12 (TB số 334/TB-SGDĐT ngày 14/12/2026)",
     provinceShort: "TP. Cần Thơ",
     departmentHeader: "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. CẦN THƠ",
     schoolSubHeader: "TRƯỜNG THPT ....................................",
@@ -25,7 +25,7 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026_BATCH10: ProvincialExamTemplate[] = 
     subject: "Toán",
     durationMinutes: 90,
     legalBasis:
-      "Dự thảo tháng 12/2026 – Sở GD&ĐT TP. Cần Thơ (100% TNKQ – 34 lệnh hỏi – 10 Bài học gắn mã chỉ báo Năng lực)",
+      "TB số 334/TB-SGDĐT ngày 14/12/2026 – Sở GD&ĐT TP. Cần Thơ (100% TNKQ – 34 lệnh hỏi – 10 Bài học gắn mã chỉ báo Năng lực)",
     totalQuestionsText:
       "34 lệnh hỏi / 10,0 điểm: 12 câu P.I (3,0đ) + 4 câu P.II [16 ý] (4,0đ) + 6 câu P.III (3,0đ)",
     levelRatioText:

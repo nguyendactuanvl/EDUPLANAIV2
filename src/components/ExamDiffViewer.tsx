@@ -349,11 +349,25 @@ export function ExamDiffViewer({
   };
 
   // Export current code to Word
-  const handleDownloadWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false) => {
+  const handleDownloadWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false, extraLayout?: 'no-tables' | 'two-column') => {
     const printContainerId = `print-exam-${activeExam.code}`;
     const printEl = document.getElementById(printContainerId);
-    const suffix = hideTableBorders ? '_KhongKeBang' : mode === 'mathtype' ? '_MathType' : '';
-    const layoutOpts = hideTableBorders ? { hideTableBorders: true } : undefined;
+    const suffix = extraLayout === 'no-tables'
+      ? '_KhongDangBang'
+      : extraLayout === 'two-column'
+      ? '_2Cot_TietKiemGiay'
+      : hideTableBorders
+      ? '_KhongKeBang'
+      : mode === 'mathtype'
+      ? '_MathType'
+      : '';
+    const layoutOpts = extraLayout === 'no-tables'
+      ? { noTables: true }
+      : extraLayout === 'two-column'
+      ? { layout: 'two-column' as const, showPageNumbers: true }
+      : hideTableBorders
+      ? { hideTableBorders: true }
+      : undefined;
     if (printEl) {
       exportHtmlToWord(printEl, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode, false, layoutOpts);
     } else {
@@ -503,6 +517,20 @@ export function ExamDiffViewer({
             title="Xuất mã đề này ra file Word (.docx) ẩn toàn bộ đường kẻ bảng"
           >
             <Download className="w-3.5 h-3.5 text-amber-100" /> Word (Không kẻ bảng)
+          </button>
+          <button
+            onClick={() => handleDownloadWord('omml', false, 'no-tables')}
+            className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            title="Xuất mã đề này ra file Word (.docx) dạng văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+          >
+            <Download className="w-3.5 h-3.5 text-teal-100" /> Word (Không dạng bảng)
+          </button>
+          <button
+            onClick={() => handleDownloadWord('omml', false, 'two-column')}
+            className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            title="Xuất mã đề này ra file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+          >
+            <Download className="w-3.5 h-3.5 text-cyan-100" /> Word 2 cột (Tiết kiệm giấy)
           </button>
 
           {/* Download Images */}

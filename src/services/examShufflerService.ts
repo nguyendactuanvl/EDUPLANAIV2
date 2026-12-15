@@ -2076,112 +2076,171 @@ function appendSectionHeaderToDoc(
   );
 }
 
+export interface ShuffledDocxLayoutOptions {
+  noTables?: boolean;
+  twoColumn?: boolean;
+}
+
 /**
  * Builds a clean Word exam document for a specific variant
  */
 export async function createDocxForVariant(
   variant: ShuffledExamVariant,
   config: ShuffleConfig,
-  imageStore: Record<string, string>
+  imageStore: Record<string, string>,
+  layoutOptions?: ShuffledDocxLayoutOptions
 ): Promise<Blob> {
   const docChildren: any[] = [];
+  const noTables = Boolean(layoutOptions?.noTables);
+  const twoColumn = Boolean(layoutOptions?.twoColumn);
 
-  // 1. Header Table (School on left, Exam Info & Code on right)
-  docChildren.push(
-    new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
-      borders: {
-        top: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        bottom: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        left: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        right: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        insideVertical: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-      },
-      rows: [
-        new TableRow({
-          children: [
-            new TableCell({
-              width: { size: 55, type: WidthType.PERCENTAGE },
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
-                      bold: true,
-                      font: 'Times New Roman',
-                      size: 22,
-                    }),
-                  ],
-                }),
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG',
-                      bold: true,
-                      font: 'Times New Roman',
-                      size: 22,
-                    }),
-                  ],
-                }),
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: '(Đề thi có ..... trang)',
-                      italics: true,
-                      font: 'Times New Roman',
-                      size: 20,
-                    }),
-                  ],
-                }),
-              ],
-            }),
-            new TableCell({
-              width: { size: 45, type: WidthType.PERCENTAGE },
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: config.header.subject || 'BÀI THI MÔN: TOÁN HỌC',
-                      bold: true,
-                      font: 'Times New Roman',
-                      size: 24,
-                    }),
-                  ],
-                }),
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: `Thời gian làm bài: ${config.header.duration || '90 phút'}`,
-                      font: 'Times New Roman',
-                      size: 20,
-                    }),
-                  ],
-                }),
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: [
-                    new TextRun({
-                      text: `MÃ ĐỀ THI: ${variant.code}`,
-                      bold: true,
-                      font: 'Times New Roman',
-                      size: 26,
-                      color: '1E3A8A',
-                    }),
-                  ],
-                }),
-              ],
-            }),
-          ],
-        }),
-      ],
-    })
-  );
+  // 1. Header (Plain paragraphs when noTables is enabled, otherwise 2-col borderless table)
+  if (noTables) {
+    docChildren.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [
+          new TextRun({
+            text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
+            bold: true,
+            font: 'Times New Roman',
+            size: 22,
+          }),
+        ],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [
+          new TextRun({
+            text: config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG',
+            bold: true,
+            font: 'Times New Roman',
+            size: 22,
+          }),
+        ],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [
+          new TextRun({
+            text: `${config.header.subject || 'BÀI THI MÔN: TOÁN HỌC'} — Thời gian làm bài: ${config.header.duration || '90 phút'}`,
+            bold: true,
+            font: 'Times New Roman',
+            size: 22,
+          }),
+        ],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 60, after: 80 },
+        children: [
+          new TextRun({
+            text: `MÃ ĐỀ THI: ${variant.code}`,
+            bold: true,
+            font: 'Times New Roman',
+            size: 26,
+            color: '1E3A8A',
+          }),
+        ],
+      })
+    );
+  } else {
+    docChildren.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        borders: {
+          top: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          bottom: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          left: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          right: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          insideVertical: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+        },
+        rows: [
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: 55, type: WidthType.PERCENTAGE },
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
+                        bold: true,
+                        font: 'Times New Roman',
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG',
+                        bold: true,
+                        font: 'Times New Roman',
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: '(Đề thi có ..... trang)',
+                        italics: true,
+                        font: 'Times New Roman',
+                        size: 20,
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              new TableCell({
+                width: { size: 45, type: WidthType.PERCENTAGE },
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: config.header.subject || 'BÀI THI MÔN: TOÁN HỌC',
+                        bold: true,
+                        font: 'Times New Roman',
+                        size: 24,
+                      }),
+                    ],
+                  }),
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: `Thời gian làm bài: ${config.header.duration || '90 phút'}`,
+                        font: 'Times New Roman',
+                        size: 20,
+                      }),
+                    ],
+                  }),
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new TextRun({
+                        text: `MÃ ĐỀ THI: ${variant.code}`,
+                        bold: true,
+                        font: 'Times New Roman',
+                        size: 26,
+                        color: '1E3A8A',
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+  }
 
   // Student info line
   docChildren.push(
@@ -2230,7 +2289,7 @@ export async function createDocxForVariant(
     // Print Options for Part 1
     if (q.part === 1 && q.options && q.options.length > 0) {
       const maxOptLen = Math.max(...q.options.map((o) => o.text.length));
-      if (maxOptLen <= 25 && q.options.length === 4) {
+      if (!noTables && !twoColumn && maxOptLen <= 25 && q.options.length === 4) {
         // 4 options in 1 row table
         docChildren.push(
           new Table({
@@ -2269,7 +2328,7 @@ export async function createDocxForVariant(
             ],
           })
         );
-      } else if (maxOptLen <= 55 && q.options.length === 4) {
+      } else if (!noTables && maxOptLen <= (twoColumn ? 22 : 55) && q.options.length === 4) {
         // 2x2 grid table
         const row1 = q.options.slice(0, 2);
         const row2 = q.options.slice(2, 4);
@@ -2398,13 +2457,25 @@ export async function createDocxForVariant(
       {
         properties: {
           page: {
-            margin: {
-              top: 1134, // ~2cm
-              bottom: 1134,
-              left: 1417, // ~2.5cm
-              right: 1134,
-            },
+            margin: twoColumn
+              ? { top: 720, bottom: 720, left: 720, right: 720 }
+              : {
+                  top: 1134, // ~2cm
+                  bottom: 1134,
+                  left: 1417, // ~2.5cm
+                  right: 1134,
+                },
           },
+          ...(twoColumn
+            ? {
+                column: {
+                  count: 2,
+                  space: 420,
+                  separate: true,
+                  equalWidth: true,
+                },
+              }
+            : {}),
         },
         children: docChildren,
       },
@@ -2663,9 +2734,12 @@ export async function exportAllVariantsAsZip(
 export async function createCombinedDocx(
   variants: ShuffledExamVariant[],
   config: ShuffleConfig,
-  imageStore: Record<string, string>
+  imageStore: Record<string, string>,
+  layoutOptions?: ShuffledDocxLayoutOptions
 ): Promise<Blob> {
   const combinedDocChildren: any[] = [];
+  const noTables = Boolean(layoutOptions?.noTables);
+  const twoColumn = Boolean(layoutOptions?.twoColumn);
 
   for (let idx = 0; idx < variants.length; idx++) {
     const v = variants[idx];
@@ -2673,92 +2747,142 @@ export async function createCombinedDocx(
       combinedDocChildren.push(new Paragraph({ children: [new PageBreak()] }));
     }
 
-    // Official GDPT 2018 Header table for variant
-    combinedDocChildren.push(
-      new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        borders: {
-          top: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-          bottom: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-          left: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-          right: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-          insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-          insideVertical: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-        },
-        rows: [
-          new TableRow({
-            children: [
-              new TableCell({
-                width: { size: 55, type: WidthType.PERCENTAGE },
-                children: [
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    children: [
-                      new TextRun({
-                        text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
-                        bold: true,
-                        font: 'Times New Roman',
-                        size: 22,
-                      }),
-                    ],
-                  }),
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    children: [
-                      new TextRun({
-                        text: config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG',
-                        bold: true,
-                        font: 'Times New Roman',
-                        size: 22,
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-              new TableCell({
-                width: { size: 45, type: WidthType.PERCENTAGE },
-                children: [
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    children: [
-                      new TextRun({
-                        text: config.header.subject || 'BÀI THI MÔN: TOÁN HỌC',
-                        bold: true,
-                        font: 'Times New Roman',
-                        size: 24,
-                      }),
-                    ],
-                  }),
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    children: [
-                      new TextRun({
-                        text: `MÃ ĐỀ THI: ${v.code}`,
-                        bold: true,
-                        font: 'Times New Roman',
-                        size: 26,
-                        color: '1E3A8A',
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-            ],
-          }),
-        ],
-      }),
-      new Paragraph({
-        spacing: { before: 180, after: 180 },
-        children: [
-          new TextRun({
-            text: 'Họ và tên thí sinh: ......................................................................... Số báo danh: .............................',
-            font: 'Times New Roman',
-            size: 22,
-            italics: true,
-          }),
-        ],
-      })
-    );
+    if (noTables) {
+      combinedDocChildren.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [
+            new TextRun({
+              text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
+              bold: true,
+              font: 'Times New Roman',
+              size: 22,
+            }),
+          ],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [
+            new TextRun({
+              text: `${config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG'} — ${config.header.subject || 'BÀI THI MÔN: TOÁN HỌC'}`,
+              bold: true,
+              font: 'Times New Roman',
+              size: 22,
+            }),
+          ],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [
+            new TextRun({
+              text: `MÃ ĐỀ THI: ${v.code}`,
+              bold: true,
+              font: 'Times New Roman',
+              size: 26,
+              color: '1E3A8A',
+            }),
+          ],
+        }),
+        new Paragraph({
+          spacing: { before: 180, after: 180 },
+          children: [
+            new TextRun({
+              text: 'Họ và tên thí sinh: ......................................................................... Số báo danh: .............................',
+              font: 'Times New Roman',
+              size: 22,
+              italics: true,
+            }),
+          ],
+        })
+      );
+    } else {
+      // Official GDPT 2018 Header table for variant
+      combinedDocChildren.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: {
+            top: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+            bottom: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+            left: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+            right: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+            insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+            insideVertical: { style: BorderStyle.NONE, size: 0, color: 'auto' },
+          },
+          rows: [
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 55, type: WidthType.PERCENTAGE },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: config.header.school || 'SỞ GD&ĐT ................... / TRƯỜNG THPT ...................',
+                          bold: true,
+                          font: 'Times New Roman',
+                          size: 22,
+                        }),
+                      ],
+                    }),
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: config.header.examName || 'KỲ THI KHẢO SÁT CHẤT LƯỢNG',
+                          bold: true,
+                          font: 'Times New Roman',
+                          size: 22,
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                new TableCell({
+                  width: { size: 45, type: WidthType.PERCENTAGE },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: config.header.subject || 'BÀI THI MÔN: TOÁN HỌC',
+                          bold: true,
+                          font: 'Times New Roman',
+                          size: 24,
+                        }),
+                      ],
+                    }),
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: `MÃ ĐỀ THI: ${v.code}`,
+                          bold: true,
+                          font: 'Times New Roman',
+                          size: 26,
+                          color: '1E3A8A',
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        }),
+        new Paragraph({
+          spacing: { before: 180, after: 180 },
+          children: [
+            new TextRun({
+              text: 'Họ và tên thí sinh: ......................................................................... Số báo danh: .............................',
+              font: 'Times New Roman',
+              size: 22,
+              italics: true,
+            }),
+          ],
+        })
+      );
+    }
 
     // Add questions with Section headers (PHẦN I, PHẦN II, PHẦN III, PHẦN IV)
     let currentPart = 0;
@@ -2831,7 +2955,23 @@ export async function createCombinedDocx(
   const doc = new Document({
     sections: [
       {
-        properties: { page: { margin: { top: 1134, bottom: 1134, left: 1417, right: 1134 } } },
+        properties: {
+          page: {
+            margin: twoColumn
+              ? { top: 720, bottom: 720, left: 720, right: 720 }
+              : { top: 1134, bottom: 1134, left: 1417, right: 1134 },
+          },
+          ...(twoColumn
+            ? {
+                column: {
+                  count: 2,
+                  space: 420,
+                  separate: true,
+                  equalWidth: true,
+                },
+              }
+            : {}),
+        },
         children: combinedDocChildren,
       },
     ],

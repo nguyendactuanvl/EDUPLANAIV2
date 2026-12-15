@@ -693,16 +693,31 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
   };
 
   // Export Word
-  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false) => {
+  const handleExportWord = (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (reportRef.current) {
       const baseTitle = activeModule === "grade10" ? "Loi_Giai_Thong_Ke_Lop_10" : "Loi_Giai_Thong_Ke_Ghep_Nhom_Lop_11_12";
-      const suffix = hideTableBorders ? '_KhongKeBang' : mode === 'mathtype' ? '_MathType' : '';
+      const suffix = extraLayout === 'no-tables'
+        ? '_KhongDangBang'
+        : extraLayout === 'two-column'
+        ? '_2Cot_TietKiemGiay'
+        : hideTableBorders
+        ? '_KhongKeBang'
+        : mode === 'mathtype'
+        ? '_MathType'
+        : '';
+      const layoutOpts = extraLayout === 'no-tables'
+        ? { noTables: true }
+        : extraLayout === 'two-column'
+        ? { layout: 'two-column' as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       exportHtmlToWord(
         reportRef.current,
         `${baseTitle}${suffix}.docx`,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
     }
   };
@@ -1728,6 +1743,24 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Word (Không kẻ bảng)</span>
+              </button>
+
+              <button
+                onClick={() => handleExportWord('omml', false, 'no-tables')}
+                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                title="Xuất file Word (.docx) dạng văn bản thuần, không dùng bảng giúp giáo viên dễ chỉnh sửa"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Word (Không dạng bảng)</span>
+              </button>
+
+              <button
+                onClick={() => handleExportWord('omml', false, 'two-column')}
+                className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                title="Xuất file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Word 2 cột (Tiết kiệm giấy)</span>
               </button>
             </div>
           </div>

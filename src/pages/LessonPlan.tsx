@@ -1365,6 +1365,24 @@ export function LessonPlan() {
             <span>Word (Không kẻ bảng)</span>
           </button>
           <button 
+            className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-md transition-all flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer active:scale-95"
+            title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+            onClick={() => { if(exportRef.current) exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}_KhongDangBang.docx`, 'omml', false, { noTables: true }); }}
+            disabled={!suggestion}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Word (Không dạng bảng)</span>
+          </button>
+          <button 
+            className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-md transition-all flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer active:scale-95"
+            title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+            onClick={() => { if(exportRef.current) exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}_2Cot_TietKiemGiay.docx`, 'omml', false, { layout: 'two-column', showPageNumbers: true }); }}
+            disabled={!suggestion}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Word 2 cột (Tiết kiệm giấy)</span>
+          </button>
+          <button 
             className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
             title="Xuất PDF"
             onClick={() => handleExportPDF()}

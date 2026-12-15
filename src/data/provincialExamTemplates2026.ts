@@ -19,6 +19,9 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH12 } from "./provincialExamTemplate
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH13 } from "./provincialExamTemplates2026_batch13";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH14 } from "./provincialExamTemplates2026_batch14";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH15 } from "./provincialExamTemplates2026_batch15";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH16 } from "./provincialExamTemplates2026_batch16";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17 } from "./provincialExamTemplates2026_batch17";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18 } from "./provincialExamTemplates2026_batch18";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -63,7 +66,22 @@ export type ProvincialTemplateId =
   | "prov_hue_2026_toan5_ck1"
   | "prov_db_2026_toan12_ck1"
   | "prov_db_2026_toan12_ck2"
-  | "prov_hy_2026_toan12_ck1";
+  | "prov_hy_2026_toan12_ck1"
+  | "prov_hcm_2026_toan9_ck1"
+  | "prov_hcm_2026_toan5_ck1"
+  | "prov_hn_2026_tv5_ck1"
+  | "prov_hn_2026_toan5_ck1"
+  | "prov_hn_2026_van9_ck1"
+  | "prov_hn_2026_toan9_ck1"
+  | "prov_hn_2026_van12_ck1"
+  | "prov_na_2026_tv5_ck1"
+  | "prov_na_2026_toan5_ck1"
+  | "prov_na_2026_van9_ck1"
+  | "prov_na_2026_toan9_ck1"
+  | "prov_na_2026_van12_ck1"
+  | "prov_dng_2026_toan12_ck1"
+  | "prov_dt_2026_toan12_ck1"
+  | "prov_gl_2026_toan12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -283,7 +301,9 @@ export interface ProvincialExamTemplate {
     | "TP. Quảng Ninh"
     | "Tỉnh Quảng Ngãi"
     | "Tỉnh Điện Biên"
-    | "Tỉnh Hưng Yên";
+    | "Tỉnh Hưng Yên"
+    | "TP. Đà Nẵng"
+    | "Tỉnh Gia Lai";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -349,7 +369,7 @@ export interface ProvinceDirectoryEntry {
   northToSouthOrder: number;
 }
 
-/** Danh mục 22 Sở GD&ĐT sắp xếp khoa học từ Bắc vào Nam theo mã hành chính 2 chữ số của Việt Nam */
+/** Danh mục 24 Sở GD&ĐT sắp xếp khoa học từ Bắc vào Nam theo mã hành chính 2 chữ số của Việt Nam */
 export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   // MIỀN BẮC
   { code: "01", provinceShort: "TP. Hà Nội", region: "Miền Bắc", northToSouthOrder: 1 },
@@ -366,16 +386,18 @@ export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 11 },
   { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 12 },
   { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 13 },
-  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 14 },
-  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 15 },
+  { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 14 },
+  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 15 },
+  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 16 },
+  { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 17 },
   // MIỀN NAM
-  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 16 },
-  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 17 },
-  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 18 },
-  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 19 },
-  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 20 },
-  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 21 },
-  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 22 },
+  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 18 },
+  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 19 },
+  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 20 },
+  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 21 },
+  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 22 },
+  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 23 },
+  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 24 },
 ];
 
 const PROVINCE_META_MAP = new Map<ProvincialProvinceShort, ProvinceDirectoryEntry>(
@@ -2434,6 +2456,9 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH13,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH14,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH15,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH16,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
@@ -2448,7 +2473,27 @@ function getSubjectSortRank(subject: ProvincialExamTemplate["subject"]): number 
   return 3;
 }
 
-/** Toàn bộ mẫu Ma trận sắp xếp khoa học từ Bắc vào Nam theo mã tỉnh/TP (cùng tỉnh/TP liền kề, theo lớp tăng dần & HK1 -> HK2) */
+export type EducationLevelKey = "primary" | "thcs" | "thpt";
+
+export interface EducationLevelInfo {
+  key: EducationLevelKey;
+  label: string;
+  order: number;
+}
+
+export function getEducationLevelInfo(
+  grade: ProvincialExamTemplate["grade"]
+): EducationLevelInfo {
+  if (grade === 5) {
+    return { key: "primary", label: "Tiểu học (Lớp 5)", order: 1 };
+  }
+  if (grade === 9) {
+    return { key: "thcs", label: "THCS (Lớp 9)", order: 2 };
+  }
+  return { key: "thpt", label: "THPT (Lớp 10–12)", order: 3 };
+}
+
+/** Toàn bộ mẫu Ma trận sắp xếp khoa học từ Bắc vào Nam theo mã tỉnh/TP (cùng tỉnh/TP liền kề, theo cấp học & lớp tăng dần, Toán -> Tiếng Việt -> Ngữ văn, HK1 -> HK2) */
 export const PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...RAW_PROVINCIAL_EXAM_TEMPLATES_2026,
 ].sort((a, b) => {
@@ -2484,6 +2529,42 @@ export const PROVINCIAL_EXAM_GROUPS_2026: ProvincialExamGroup[] = PROVINCE_DIREC
     };
   }
 ).filter((g) => g.templates.length > 0);
+
+export interface ProvincialExamHierarchyGroup {
+  key: string;
+  code: string;
+  provinceShort: ProvincialProvinceShort;
+  region: "Miền Bắc" | "Miền Trung" | "Miền Nam";
+  levelKey: EducationLevelKey;
+  levelLabel: string;
+  groupLabel: string;
+  templates: ProvincialExamTemplate[];
+}
+
+/** Cây phân cấp chuẩn: Tỉnh/Thành phố (Bắc → Nam) → Cấp học (Tiểu học / THCS / THPT) → Môn học */
+export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup[] =
+  PROVINCIAL_EXAM_GROUPS_2026.flatMap((provGroup) => {
+    const levels: EducationLevelKey[] = ["primary", "thcs", "thpt"];
+    return levels
+      .map((levelKey) => {
+        const templates = provGroup.templates.filter(
+          (t) => getEducationLevelInfo(t.grade).key === levelKey
+        );
+        if (templates.length === 0) return null;
+        const levelInfo = getEducationLevelInfo(templates[0].grade);
+        return {
+          key: `${provGroup.code}_${levelKey}`,
+          code: provGroup.code,
+          provinceShort: provGroup.provinceShort,
+          region: provGroup.region,
+          levelKey,
+          levelLabel: levelInfo.label,
+          groupLabel: `[${provGroup.code}] ${provGroup.provinceShort} ▸ ${levelInfo.label} (${templates.length} mẫu)`,
+          templates,
+        };
+      })
+      .filter((g): g is ProvincialExamHierarchyGroup => g !== null);
+  });
 
 export function getProvincialTemplateById(
   id: string

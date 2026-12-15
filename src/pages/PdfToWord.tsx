@@ -1462,6 +1462,17 @@ export function PdfToWord() {
     );
   };
 
+  const handleExportWordNoTable = () => {
+    if (!resultText || !exportRef.current) return;
+    exportHtmlToWord(
+      exportRef.current,
+      `TaiLieu_DaChuyenDoi_${new Date().getTime()}_KhongDangBang.docx`,
+      'omml',
+      false,
+      { noTables: true }
+    );
+  };
+
   const handleExportLatex = () => {
     if (!resultText) return;
     const rawName = selectedFile
@@ -2093,6 +2104,14 @@ export function PdfToWord() {
                   title={isUploading ? 'Đang số hóa đầy đủ các trang theo đúng thứ tự gốc...' : 'Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng'}
                 >
                   <FileText className="w-4 h-4 text-amber-100" /> Word (Không kẻ bảng)
+                </button>
+                <button 
+                  onClick={handleExportWordNoTable}
+                  disabled={isUploading}
+                  className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm font-bold text-xs cursor-pointer"
+                  title={isUploading ? 'Đang số hóa đầy đủ các trang theo đúng thứ tự gốc...' : 'Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa'}
+                >
+                  <FileText className="w-4 h-4 text-teal-100" /> Word (Không dạng bảng)
                 </button>
                 <button 
                   onClick={handleExportLatex}

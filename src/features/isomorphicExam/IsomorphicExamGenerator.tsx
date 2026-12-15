@@ -593,7 +593,7 @@ export function IsomorphicExamGenerator() {
   };
 
   // Export Active Tab to Word (.docx)
-  const handleExportActiveTabWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
+  const handleExportActiveTabWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false, extraLayout?: "no-tables" | "two-column") => {
     if (!tabContentRef.current) return;
     setIsExportingWord(true);
     try {
@@ -603,16 +603,31 @@ export function IsomorphicExamGenerator() {
           : activeResultTab === "tab2_exam"
           ? `DeDangCau_Ma${examCode}`
           : `DapAn_HDC_Ma${examCode}`;
-      const fmtSuffix = `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const fmtSuffix = extraLayout === "no-tables"
+        ? "_KhongDangBang"
+        : extraLayout === "two-column"
+        ? "_2Cot_TietKiemGiay"
+        : `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const layoutOpts = extraLayout === "no-tables"
+        ? { noTables: true }
+        : extraLayout === "two-column"
+        ? { layout: "two-column" as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       await exportHtmlToWord(
         tabContentRef.current,
         `${tabSuffix}${fmtSuffix}.docx`,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
       showToast(
-        hideTableBorders
+        extraLayout === "no-tables"
+          ? `Đã xuất tệp Word (${tabSuffix}${fmtSuffix}.docx) không dạng bảng!`
+          : extraLayout === "two-column"
+          ? `Đã xuất tệp Word (${tabSuffix}${fmtSuffix}.docx) 2 cột tiết kiệm giấy!`
+          : hideTableBorders
           ? `Đã xuất tệp Word (${tabSuffix}${fmtSuffix}.docx) không đường kẻ bảng!`
           : mode === "mathtype"
           ? `Đã xuất tệp Word (${tabSuffix}_MathType.docx) chuẩn MathType!`
@@ -626,22 +641,37 @@ export function IsomorphicExamGenerator() {
   };
 
   // Export Full 3-in-1 Package (Ma trận + Đề thi + Đáp án & HDC) to Word (.docx)
-  const handleExportFullBundleWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false) => {
+  const handleExportFullBundleWord = async (mode: "omml" | "mathtype" = "omml", hideTableBorders: boolean = false, extraLayout?: "no-tables" | "two-column") => {
     if (!fullBundleExportRef.current) return;
     setIsExportingWord(true);
     try {
       typesetMathJax(fullBundleExportRef.current);
       await new Promise((r) => setTimeout(r, 250));
-      const fmtSuffix = `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const fmtSuffix = extraLayout === "no-tables"
+        ? "_KhongDangBang"
+        : extraLayout === "two-column"
+        ? "_2Cot_TietKiemGiay"
+        : `${mode === "mathtype" ? "_MathType" : ""}${hideTableBorders ? "_KhongKeBang" : ""}`;
+      const layoutOpts = extraLayout === "no-tables"
+        ? { noTables: true }
+        : extraLayout === "two-column"
+        ? { layout: "two-column" as const, showPageNumbers: true }
+        : hideTableBorders
+        ? { hideTableBorders: true }
+        : undefined;
       await exportHtmlToWord(
         fullBundleExportRef.current,
         `HoSo_DeDangCau_Ma${examCode}_Full_3in1${fmtSuffix}.docx`,
         mode,
         false,
-        hideTableBorders ? { hideTableBorders: true } : undefined
+        layoutOpts
       );
       showToast(
-        hideTableBorders
+        extraLayout === "no-tables"
+          ? "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu ra file Word (không dạng bảng)!"
+          : extraLayout === "two-column"
+          ? "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu ra file Word 2 cột tiết kiệm giấy!"
+          : hideTableBorders
           ? "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu ra file Word (không đường kẻ bảng)!"
           : "Đã xuất trọn bộ Hồ sơ Đề đẳng cấu (Ma trận + Đề thi + HDC) ra file Word (.docx)!"
       );
@@ -758,6 +788,34 @@ export function IsomorphicExamGenerator() {
                 <Download className="w-4 h-4" />
               )}
               <span>Word (Không kẻ bảng) 3-in-1</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportFullBundleWord("omml", false, "no-tables")}
+              disabled={isExportingWord}
+              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-teal-600/30 cursor-pointer transition-all"
+              title="Tải file Word (.docx) trọn bộ 3-in-1 dạng văn bản thuần, không dùng khung bảng"
+            >
+              {isExportingWord ? (
+                <RotateCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Word (Không dạng bảng) 3-in-1</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportFullBundleWord("omml", false, "two-column")}
+              disabled={isExportingWord}
+              className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-cyan-600/30 cursor-pointer transition-all"
+              title="Tải file Word (.docx) trọn bộ 3-in-1 bố cục 2 cột tiết kiệm giấy in ấn"
+            >
+              {isExportingWord ? (
+                <RotateCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Word 2 cột (Tiết kiệm giấy)</span>
             </button>
           </div>
         </div>
@@ -1339,6 +1397,28 @@ export function IsomorphicExamGenerator() {
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Word (Không kẻ bảng)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportActiveTabWord("omml", false, "no-tables")}
+                  disabled={isExportingWord}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                  title="Tải file Word (.docx) dạng đoạn văn bản thuần, không dùng khung bảng giúp giáo viên dễ chỉnh sửa"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Word (Không dạng bảng)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportActiveTabWord("omml", false, "two-column")}
+                  disabled={isExportingWord}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                  title="Tải file Word (.docx) bố cục 2 cột tiết kiệm giấy in ấn"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Word 2 cột (Tiết kiệm giấy)</span>
                 </button>
 
                 <button

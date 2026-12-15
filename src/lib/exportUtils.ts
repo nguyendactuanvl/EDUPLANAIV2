@@ -335,12 +335,14 @@ export interface WordExportLayoutOptions {
   layout?: 'standard' | 'two-column';
   showPageNumbers?: boolean;
   hideTableBorders?: boolean;
+  noTables?: boolean;
 }
 
 interface ExportOptions {
   mathFormat: 'omml' | 'mathtype' | 'latex' | 'image';
   isTwoColumn?: boolean;
   hideTableBorders?: boolean;
+  noTables?: boolean;
   fullWidthHeaderCountRef?: { count: number };
 }
 
@@ -1798,6 +1800,84 @@ function matchChoiceOptionText(raw: string): { letter: string; body: string } | 
 }
 
 /**
+ * Builds plain editable Word paragraphs for multiple choice options (zero <w:tbl> elements).
+ */
+function buildChoiceParagraphs(
+  optionsList: { label: string; node?: Node; text?: string }[],
+  options: ExportOptions
+): Paragraph[] {
+  const cleanOpts = optionsList.slice(0, 4);
+  const paragraphs: Paragraph[] = [];
+
+  for (const opt of cleanOpts) {
+    let childRuns: ParagraphChild[] = [];
+    const imgParagraphs: Paragraph[] = [];
+
+    if (opt.node) {
+      const hasImg = opt.node instanceof HTMLElement && !!opt.node.querySelector('img');
+      if (hasImg) {
+        const cloned = opt.node.cloneNode(true) as HTMLElement;
+        const bolds = Array.from(cloned.querySelectorAll('b, strong'));
+        for (const b of bolds) {
+          if (/^\s*(?:[-*•●]\s*)?(?:\$\$?|\\\()?(?:\*{0,2})[A-D][\.\:\)]?(?:\*{0,2})(?:\$\$?|\\\))?\s*$/i.test(b.textContent || '')) {
+            b.remove();
+          }
+        }
+        const imgs = Array.from(cloned.querySelectorAll('img'));
+        for (const imgEl of imgs) {
+          const imgRuns = parseInlineContent(imgEl, {}, options);
+          if (imgRuns.length > 0) {
+            imgParagraphs.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { line: activeDefaultLineSpacing, before: 30, after: 30 },
+                children: imgRuns,
+              })
+            );
+          }
+          imgEl.remove();
+        }
+        childRuns = parseInlineContent(cloned, {}, options);
+      } else {
+        const rawContent = getNodeLatexOrText(opt.node);
+        childRuns = parseTextWithMath(cleanOptionText(rawContent), {}, options);
+      }
+    } else if (opt.text) {
+      childRuns = parseTextWithMath(cleanOptionText(opt.text), {}, options);
+    }
+
+    paragraphs.push(
+      new Paragraph({
+        indent: { left: options.isTwoColumn ? 200 : 360 },
+        spacing: { line: activeDefaultLineSpacing, before: 20, after: options.isTwoColumn ? 30 : 50 },
+        children: [
+          new TextRun({
+            text: `${opt.label} `,
+            bold: true,
+            font: 'Times New Roman',
+            size: activeDefaultFontSize,
+          }),
+          ...childRuns,
+        ],
+      }),
+      ...imgParagraphs
+    );
+  }
+
+  return paragraphs;
+}
+
+function buildChoiceBlocks(
+  optionsList: { label: string; node?: Node; text?: string }[],
+  options: ExportOptions
+): (Paragraph | Table)[] {
+  if (options.noTables) {
+    return buildChoiceParagraphs(optionsList, options);
+  }
+  return [buildInvisibleChoiceTable(optionsList, options)];
+}
+
+/**
  * Builds a borderless Word Table for 4 multiple choice options.
  * Rule: 1 row x 4 cols (25% width each) if short, or 2 rows x 2 cols (50% width each) if long.
  */
@@ -2094,7 +2174,7 @@ function tryExtractChoiceCluster(
             children: parseTextWithMath(stemText, {}, options)
           }));
         }
-        items.push(buildInvisibleChoiceTable([
+        items.push(...buildChoiceBlocks([
           { label: 'A.', text: optA },
           nodeContainsImg(nextEls[0]) ? { label: 'B.', node: nextEls[0] } : { label: 'B.', text: optB },
           nodeContainsImg(nextEls[1]) ? { label: 'C.', node: nextEls[1] } : { label: 'C.', text: optC },
@@ -2137,14 +2217,14 @@ function tryExtractChoiceCluster(
         }
         if (hasInterveningImage) return null;
 
-        const table = buildInvisibleChoiceTable([
+        const choiceBlocks = buildChoiceBlocks([
           nodeContainsImg(currentEl) ? { label: 'A.', node: currentEl } : { label: 'A.', text: parsedA.body },
           nodeContainsImg(nextEls[0]) ? { label: 'B.', node: nextEls[0] } : { label: 'B.', text: parsedB.body },
           nodeContainsImg(nextEls[1]) ? { label: 'C.', node: nextEls[1] } : { label: 'C.', text: parsedC.body },
           nodeContainsImg(nextEls[2]) ? { label: 'D.', node: nextEls[2] } : { label: 'D.', text: parsedD.body }
         ], options);
 
-        return { consumed, items: [table] };
+        return { consumed, items: choiceBlocks };
       }
     }
   }
@@ -2264,6 +2344,62 @@ async function parseDomToDocxChildren(
       const title = el.getAttribute('data-title') || 'PHIẾU HỌC TẬP';
       const lesson = el.getAttribute('data-lesson') || '';
       const meta = el.getAttribute('data-meta') || '';
+
+      if (options.noTables) {
+        const headerParas: Paragraph[] = [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { line: 240, after: 30 },
+            children: [new TextRun({ text: `${department} — ${school}`, bold: true, font: 'Times New Roman', size: 22 })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { line: 240, after: 60 },
+            children: [new TextRun({ text: `${subjectGroup} | ${teacher}`, italics: true, font: 'Times New Roman', size: 21 })],
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { line: 260, before: 40, after: 40 },
+            children: [new TextRun({ text: title.toUpperCase(), bold: true, font: 'Times New Roman', size: 28 })],
+          }),
+        ];
+        if (lesson) {
+          headerParas.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { line: 240, after: 40 },
+              children: parseTextWithMath(lesson, { bold: true, size: 23 }, options),
+            })
+          );
+        }
+        if (meta) {
+          headerParas.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { line: 240, after: 60 },
+              children: parseTextWithMath(meta, { italics: true, size: 21 }, options),
+            })
+          );
+        }
+        headerParas.push(
+          new Paragraph({
+            spacing: { line: 260, before: 40, after: 120 },
+            children: [
+              new TextRun({
+                text: 'Họ và tên học sinh: .........................................................   Lớp: ................   Ngày: ..../..../202...',
+                italics: true,
+                font: 'Times New Roman',
+                size: 22,
+              }),
+            ],
+          })
+        );
+        result.push(...headerParas);
+        if (options.fullWidthHeaderCountRef && result.length > 0) {
+          options.fullWidthHeaderCountRef.count = result.length;
+        }
+        return;
+      }
 
       const noBorderSide = { style: BorderStyle.NONE, size: 0, color: 'auto' };
       const boxOuter = options.hideTableBorders ? noBorderSide : { style: BorderStyle.SINGLE, size: 12, color: '1E293B' };
@@ -2437,7 +2573,7 @@ async function parseDomToDocxChildren(
       if (colEls.length >= 2) {
         const leftChildren = await parseDomToDocxChildren(colEls[0], options);
         const rightChildren = await parseDomToDocxChildren(colEls[1], options);
-        if (options.isTwoColumn) {
+        if (options.isTwoColumn || options.noTables) {
           result.push(...leftChildren, ...rightChildren);
           return;
         }
@@ -2563,7 +2699,7 @@ async function parseDomToDocxChildren(
             const label = ['A.', 'B.', 'C.', 'D.'][idx] || `${String.fromCharCode(65 + idx)}.`;
             return { label, node: td };
           });
-          result.push(buildInvisibleChoiceTable(optsList, options));
+          result.push(...buildChoiceBlocks(optsList, options));
           return;
         }
       }
@@ -2585,6 +2721,52 @@ async function parseDomToDocxChildren(
           result.push(...buildTrueFalseParagraphs(stmts, options));
           return;
         }
+      }
+
+      // Flatten all general HTML tables into clean editable paragraphs when noTables is true
+      if (options.noTables) {
+        const trElements = Array.from(el.querySelectorAll('tr'));
+        for (const tr of trElements) {
+          const cells = Array.from(tr.querySelectorAll(':scope > th, :scope > td')) as HTMLElement[];
+          if (cells.length === 0) continue;
+          const isHeaderRow = cells.every((c) => c.tagName.toUpperCase() === 'TH');
+          const hasComplexCell = cells.some((c) => c.querySelector('img, p, div, ul, ol, br'));
+          if (!hasComplexCell) {
+            const lineRuns: ParagraphChild[] = [];
+            let nonEmptyCount = 0;
+            for (const cell of cells) {
+              const cellRuns = parseInlineContent(cell, { bold: isHeaderRow }, options);
+              if (cellRuns.length > 0) {
+                if (nonEmptyCount > 0) {
+                  lineRuns.push(
+                    new TextRun({
+                      text: '   |   ',
+                      font: 'Times New Roman',
+                      size: activeDefaultFontSize,
+                      color: '64748B',
+                    })
+                  );
+                }
+                lineRuns.push(...cellRuns);
+                nonEmptyCount++;
+              }
+            }
+            if (lineRuns.length > 0) {
+              result.push(
+                new Paragraph({
+                  spacing: { line: activeDefaultLineSpacing, before: isHeaderRow ? 80 : 30, after: 50 },
+                  children: lineRuns,
+                })
+              );
+            }
+          } else {
+            for (const cell of cells) {
+              const cellBlocks = await parseDomToDocxChildren(cell, options);
+              result.push(...cellBlocks);
+            }
+          }
+        }
+        return;
       }
 
       // General Tables (Header table, Matrix, Candidate box, etc.)
@@ -2976,7 +3158,7 @@ async function parseDomToDocxChildren(
           }
           return { label, text: parsed.body };
         });
-        result.push(buildInvisibleChoiceTable(optsList, options));
+        result.push(...buildChoiceBlocks(optsList, options));
         return;
       }
 
@@ -3031,7 +3213,7 @@ async function parseDomToDocxChildren(
           }
 
           result.push(
-            buildInvisibleChoiceTable(
+            ...buildChoiceBlocks(
               [
                 { label: 'A.', text: optA },
                 { label: 'B.', text: optB },
@@ -3062,7 +3244,7 @@ async function parseDomToDocxChildren(
               }
               return { label, text: parsed!.body };
             });
-            result.push(buildInvisibleChoiceTable(optsList, options));
+            result.push(...buildChoiceBlocks(optsList, options));
             i += 3;
             continue;
           }
@@ -3145,7 +3327,7 @@ async function parseDomToDocxChildren(
           }
           return { label, text: parsed.body };
         });
-        result.push(buildInvisibleChoiceTable(optsList, options));
+        result.push(...buildChoiceBlocks(optsList, options));
         return;
       }
 
@@ -3271,7 +3453,7 @@ async function parseDomToDocxChildren(
             /^\s*(?:[-*]\s*)?(?:\*{0,2})D[\.\)]/.test(tD)
           ) {
             result.push(
-              buildInvisibleChoiceTable(
+              ...buildChoiceBlocks(
                 [
                   { label: 'A.', text: rawText.replace(/^\s*(?:[-*]\s*)?(?:\*{0,2})A[\.\)](?:\*{0,2})\s*/, '').trim() },
                   { label: 'B.', text: tB.replace(/^\s*(?:[-*]\s*)?(?:\*{0,2})B[\.\)](?:\*{0,2})\s*/, '').trim() },
@@ -3319,7 +3501,7 @@ async function parseDomToDocxChildren(
 
           if (!nextIsChoiceContainer || liIdx < lineGroups.length - 1) {
             result.push(
-              buildInvisibleChoiceTable(
+              ...buildChoiceBlocks(
                 [
                   { label: 'A.', text: optA },
                   { label: 'B.', text: optB },
@@ -3527,6 +3709,7 @@ export async function exportHtmlToWord(
 
   const isTwoColumnLayout = layoutOptions?.layout === 'two-column';
   const hideTableBorders = Boolean(layoutOptions?.hideTableBorders);
+  const noTables = Boolean(layoutOptions?.noTables);
   const showPageNumbers = layoutOptions?.showPageNumbers ?? isTwoColumnLayout;
   activeDefaultFontSize = isTwoColumnLayout ? 21 : 24;
   activeDefaultLineSpacing = isTwoColumnLayout ? 252 : 288;
@@ -3549,16 +3732,27 @@ export async function exportHtmlToWord(
     loadingOverlay.style.justifyContent = 'center';
     document.body.appendChild(loadingOverlay);
   }
+  const modeBadge = noTables
+    ? ' (Không dạng bảng)'
+    : isTwoColumnLayout
+    ? ' (2 cột tiết kiệm giấy)'
+    : hideTableBorders
+    ? ' (Không kẻ bảng)'
+    : '';
   loadingOverlay.innerHTML = `
     <div style="width: 52px; height: 52px; border: 4px solid ${isMathTypeMode ? '#4f46e5' : '#10b981'}; border-bottom-color: transparent; border-radius: 50%; display: inline-block; box-sizing: border-box; animation: rotation 1s linear infinite;"></div>
     <style>@keyframes rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
-    <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)${hideTableBorders ? ' (Không kẻ bảng)' : ''}...</h2>
+    <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)${modeBadge}...</h2>
     <p style="color: #475569; font-family: sans-serif; font-size: 14px; margin-top: 6px;">${
       isMathTypeMode
         ? 'Đang chuẩn hóa công thức LaTeX tương thích Word MathType và dàn trang...'
-        : hideTableBorders
-          ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng...'
-          : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
+        : noTables
+          ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và chuyển toàn bộ nội dung sang đoạn văn bản thuần không dùng bảng...'
+          : isTwoColumnLayout
+            ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và dàn trang 2 cột tiết kiệm giấy...'
+            : hideTableBorders
+              ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng...'
+              : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
     }</p>
   `;
   loadingOverlay.style.display = 'flex';
@@ -4270,6 +4464,7 @@ export async function exportHtmlToWord(
       mathFormat: resolvedMathFormat,
       isTwoColumn: isTwoColumnLayout,
       hideTableBorders,
+      noTables,
       fullWidthHeaderCountRef,
     });
 
@@ -4281,6 +4476,7 @@ export async function exportHtmlToWord(
 
     const isMatrixOrSpecDoc =
       !isTwoColumnLayout &&
+      !noTables &&
       (hasWideTable ||
         /ma_tran|ban_dac_ta|matrix|spec|vinh_loc|dac_ta/i.test(filename) ||
         clone.querySelector('#competency-matrix-export-wrap, #matrix-table-wrap, #spec-table-wrap, #pedagogical-matrix-export-doc, #pedagogical-inline-full-export, #pedagogical-inline-only-export, #pedagogical-inline-spec-only-export, .matrix-table') !== null);
