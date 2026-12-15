@@ -5709,16 +5709,19 @@ ${cleanedSolutionText.slice(0, 40000)}
 MANDATORY 4-LAYER VERIFICATION:
 1. "Problem Transcription & Hypotheses": Cross-check the transcribed problem against the original attachment (if provided) and verify domain/validity conditions.
 2. "Calculations & Algebraic Steps": Independently re-solve every step (limits, derivatives, integrals, equations, combinatorics, probability, geometry) to detect arithmetic errors, sign errors, missing cases, or extraneous roots.
-3. "Final Answers & Choices": Verify that each final numeric result and multiple-choice letter (A, B, C, D) matches the question's exact requirement and rounding rule.
+3. "Final Answers & Consistency Above Solution": Verify that EVERY final numeric result, True/False verdict, and multiple-choice letter (A, B, C, D) matches the question's exact requirement AND strictly cross-check that the answer displayed ABOVE the solution (e.g., "**Final Answer:**", "**Answer:**", "## Quick Answer Key") 100% matches the final conclusion of the detailed derivation! If the top answer line disagrees with the solution or is wrong, treat it as an error (isCorrect=false).
 4. "LaTeX & Academic English": Verify clean LaTeX syntax ($...$, $$...$$, \\frac, \\sqrt) and clear academic English grammar.
 
 JSON OUTPUT REQUIREMENTS (Write ALL fields in clear academic English, enclosing all math expressions in $...$ or $$...$$, using \\frac instead of \\dfrac):
-- isCorrect: true if the entire problem transcription, calculations, and final answers are accurate; false if any error, missing case, or wrong conclusion is found.
+- isCorrect: true ONLY if the entire problem transcription, calculations, final answers, AND any answer line placed above the solution are 100% accurate and consistent; false if ANY error, missing case, answer change, or top-answer mismatch is found.
+- answerChanged: true if the final answer (choice letter, T/F verdicts, or final value) changed after verification; false otherwise.
+- originalAnswer: the previous answer stated in the solution before verification (empty string "" if unchanged or not applicable).
+- correctedAnswer: the exact verified final answer after checking (empty string "" if unchanged or not applicable).
 - confidenceScore: integer from 0 to 100.
-- summary: concise summary of the verification verdict in English.
+- summary: concise summary of the verification verdict in English (explicitly mentioning if the final answer was updated).
 - checks: array of exactly 4 items corresponding to the 4 layers above ({ criterion, passed, detail }).
 - issues: array of detected issues ({ step, issue, correction }). Return [] if isCorrect is true with no issues.
-- correctedSolution: If isCorrect is false (or improvements are needed), rewrite the COMPLETE corrected document in English with "## Problem Statement" and "## Detailed Solution" sections${resolvedCroppedImage ? ' (keeping [HÌNH_ẢNH_ĐỀ_BÀI] in Problem Statement and [HÌNH_ẢNH_ĐÁP_ÁN] at the start of Detailed Solution)' : ''} — preserve any [[ORIG_IMG_N]] tokens verbatim in their exact positions and NEVER redraw original figures/graphs/BBT as Markdown tables or TikZ. If isCorrect is true and no correction is needed, return "".`
+- correctedSolution: Whenever isCorrect is false OR answerChanged is true (or any error is found), you MUST rewrite the COMPLETE corrected document in English with "## Problem Statement" and "## Detailed Solution" sections${resolvedCroppedImage ? ' (keeping [HÌNH_ẢNH_ĐỀ_BÀI] in Problem Statement and [HÌNH_ẢNH_ĐÁP_ÁN] at the start of Detailed Solution)' : ''}. CRITICAL: If the document has an answer line ABOVE the solution (such as "- **Final Answer:** ..." or "**Answer:** ...") or a "## Quick Answer Key" table, you MUST update BOTH that top answer line / table AND the entire step-by-step solution so they 100% match the verified correctedAnswer! Preserve any [[ORIG_IMG_N]] tokens verbatim in their exact positions and NEVER redraw original figures/graphs/BBT as Markdown tables or TikZ. If isCorrect is true and no correction is needed, return "".`
       : `Bạn là Chuyên gia Phản biện & Giám khảo chấm thi Toán - Khoa học Tự nhiên khắt khe nhất.
 Hãy kiểm tra ĐỘC LẬP từ đầu đến cuối lời giải bài tập dưới đây để phát hiện mọi sai sót (nếu có) trước khi giáo viên sử dụng giảng dạy cho học sinh.
 
@@ -5731,18 +5734,21 @@ ${cleanedSolutionText.slice(0, 40000)}
 NHIỆM VỤ KIỂM TRA 4 LỚP BẮT BUỘC:
 1. "Đọc đề & Giả thiết": Đối chiếu đề bài trích xuất với đề gốc (nếu có file/ảnh) và kiểm tra điều kiện xác định của bài toán.
 2. "Tính toán & Biến đổi": Tự giải lại độc lập từng bước (đạo hàm, tích phân, phương trình, hệ phương trình, hình học, hóa học, vật lí...) để soát lỗi tính nhẩm, lỗi đổi dấu, lỗi quên trường hợp hoặc thiếu nghiệm/nhận nghiệm ngoại lai.
-3. "Kết luận & Đáp số": Kiểm tra đáp số cuối cùng có khớp với yêu cầu câu hỏi và phương án trắc nghiệm (nếu là câu hỏi trắc nghiệm) hay không.
+3. "Kết luận, Đáp số & Đồng bộ dòng Đáp án phía trên lời giải": Kiểm tra đáp số cuối cùng có khớp với yêu cầu câu hỏi và phương án trắc nghiệm (A/B/C/D, Đúng/Sai, Trả lời ngắn) hay không. ĐẶC BIỆT đối chiếu dòng "**Đáp án đúng:**" / "**Đáp án:**" / "**Chọn:**" đặt phía trên lời giải (và "## Bảng đáp án nhanh" nếu có) với kết quả cuối cùng trong phần lời giải chi tiết — nếu bị lệch hoặc sai thì BẮT BUỘC đánh dấu isCorrect = false và sửa đồng bộ cả hai!
 4. "Công thức & Trình bày": Kiểm tra cú pháp LaTeX ($...$, $$...$$, \\frac, \\sqrt, bảng biến thiên) và chính tả tiếng Việt.
 
 ${MATH_FORMATTING_RULES}
 
 YÊU CẦU ĐẦU RA JSON:
-- isCorrect: true nếu lời giải hoàn toàn chính xác cả về đề bài, tính toán và đáp số; false nếu phát hiện bất kỳ sai sót, nhầm lẫn số liệu, thiếu trường hợp hoặc kết luận sai nào.
+- isCorrect: true CHỈ KHI đề bài, tính toán, đáp án cuối cùng VÀ dòng đáp án đúng phía trên lời giải hoàn toàn chính xác, khớp nhau 100%; false nếu phát hiện BẤT KỲ sai sót, nhầm lẫn số liệu, đổi đáp án, thiếu trường hợp hoặc kết luận sai nào.
+- answerChanged: true nếu đáp án cuối cùng (chữ cái A/B/C/D, các ý Đúng/Sai hoặc giá trị đáp số) có thay đổi sau khi kiểm tra; false nếu giữ nguyên.
+- originalAnswer: đáp án cũ trong bài giải trước khi kiểm tra (chuỗi rỗng "" nếu không đổi).
+- correctedAnswer: đáp án ĐÚNG chuẩn xác sau khi kiểm tra (chuỗi rỗng "" nếu không đổi).
 - confidenceScore: điểm tin cậy từ 0 đến 100 (ví dụ 100 nếu hoàn toàn chuẩn xác).
-- summary: Tóm tắt ngắn gọn kết luận thẩm định bằng tiếng Việt (mọi công thức toán phải bọc trong $...$).
+- summary: Tóm tắt ngắn gọn kết luận thẩm định bằng tiếng Việt (nếu có đổi đáp án, nêu rõ đáp án cũ -> đáp án đúng mới; mọi công thức toán phải bọc trong $...$).
 - checks: Mảng gồm đúng 4 tiêu chí kiểm tra tương ứng với 4 lớp trên ({ criterion, passed, detail }).
 - issues: Mảng các lỗi phát hiện được ({ step, issue, correction }). Nếu isCorrect = true và không có lỗi, trả về mảng rỗng [].
-- correctedSolution: Nếu isCorrect = false (hoặc cần chỉnh sửa lại cho chuẩn xác hơn), BẮT BUỘC viết lại ĐẦY ĐỦ toàn bộ bài giải chuẩn xác gồm 2 phần "## Đề bài" và "## Lời giải chi tiết" theo chuẩn LaTeX $...$/$$...$$${resolvedCroppedImage ? ' (giữ nguyên thẻ [HÌNH_ẢNH_ĐỀ_BÀI] trong phần Đề bài và [HÌNH_ẢNH_ĐÁP_ÁN] ở đầu phần Lời giải chi tiết)' : ''} — giữ nguyên vẹn mọi thẻ [[ORIG_IMG_N]] đúng vị trí và TUYỆT ĐỐI KHÔNG tự vẽ lại bảng biến thiên/đồ thị/hình vẽ gốc. Nếu isCorrect = true và không cần sửa gì, trả về chuỗi rỗng "".`;
+- correctedSolution: BẤT KỲ KHI NÀO isCorrect = false HOẶC answerChanged = true (hoặc có lỗi cần sửa), BẮT BUỘC viết lại ĐẦY ĐỦ toàn bộ bài giải chuẩn xác gồm "## Đề bài" và "## Lời giải chi tiết" (và "## Bảng đáp án nhanh" nếu bản gốc có) theo chuẩn LaTeX $...$/$$...$$${resolvedCroppedImage ? ' (giữ nguyên thẻ [HÌNH_ẢNH_ĐỀ_BÀI] trong phần Đề bài và [HÌNH_ẢNH_ĐÁP_ÁN] ở đầu phần Lời giải chi tiết)' : ''}. CỰC KỲ QUAN TRỌNG: BẮT BUỘC cập nhật ĐỒNG BỘ cả dòng "**Đáp án đúng:**" / "- **Đáp án đúng:**" phía trên lời giải (cũng như bảng đáp án nhanh nếu có) VÀ toàn bộ các bước trong lời giải chi tiết sao cho khớp 100% với đáp án đúng mới! Giữ nguyên vẹn mọi thẻ [[ORIG_IMG_N]] đúng vị trí và TUYỆT ĐỐI KHÔNG tự vẽ lại bảng biến thiên/đồ thị/hình vẽ gốc. Nếu isCorrect = true và không cần sửa gì, trả về chuỗi rỗng "".`;
 
     const response = await generateWithFallback(req, {
       model: 'gemini-4-hydrogen',
@@ -5765,6 +5771,9 @@ YÊU CẦU ĐẦU RA JSON:
           type: Type.OBJECT,
           properties: {
             isCorrect: { type: Type.BOOLEAN },
+            answerChanged: { type: Type.BOOLEAN },
+            originalAnswer: { type: Type.STRING },
+            correctedAnswer: { type: Type.STRING },
             confidenceScore: { type: Type.INTEGER },
             summary: { type: Type.STRING },
             checks: {
@@ -5793,7 +5802,7 @@ YÊU CẦU ĐẦU RA JSON:
             },
             correctedSolution: { type: Type.STRING }
           },
-          required: ['isCorrect', 'confidenceScore', 'summary', 'checks', 'issues', 'correctedSolution']
+          required: ['isCorrect', 'answerChanged', 'originalAnswer', 'correctedAnswer', 'confidenceScore', 'summary', 'checks', 'issues', 'correctedSolution']
         }
       }
     });
@@ -5803,19 +5812,43 @@ YÊU CẦU ĐẦU RA JSON:
       throw new Error(isEnglish ? "Could not parse AI verification result. Please try verifying again." : "Không thể phân tích kết quả kiểm tra từ AI. Thầy cô vui lòng bấm kiểm tra lại.");
     }
 
+    const normAnsCmp = (v: string) =>
+      v
+        .replace(/[*`]/g, '')
+        .replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn(?:\s*đáp\s*án)?|đáp\s*số|final\s*answer|correct\s*answer|answer)\s*:?\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    const originalAnswer = typeof parsed.originalAnswer === 'string' ? parsed.originalAnswer.trim() : '';
+    const correctedAnswer = typeof parsed.correctedAnswer === 'string' ? parsed.correctedAnswer.trim() : '';
+    const hasAnswerDiff = Boolean(
+      correctedAnswer &&
+      (!originalAnswer || normAnsCmp(correctedAnswer) !== normAnsCmp(originalAnswer))
+    );
+    const answerChanged = Boolean(parsed.answerChanged) || hasAnswerDiff;
+    const issues = Array.isArray(parsed.issues) ? parsed.issues : [];
+    const correctedSolution = typeof parsed.correctedSolution === 'string' ? parsed.correctedSolution.trim() : '';
+    const isCorrect = answerChanged
+      ? false
+      : (issues.length > 0 && correctedSolution.length > 0 ? false : Boolean(parsed.isCorrect));
+
     const result = {
-      isCorrect: Boolean(parsed.isCorrect),
+      isCorrect,
+      answerChanged,
+      originalAnswer,
+      correctedAnswer,
       confidenceScore: typeof parsed.confidenceScore === 'number'
         ? Math.max(0, Math.min(100, Math.round(parsed.confidenceScore)))
-        : (parsed.isCorrect ? 100 : 60),
+        : (isCorrect ? 100 : 60),
       summary: typeof parsed.summary === 'string' && parsed.summary.trim()
         ? parsed.summary.trim()
-        : (parsed.isCorrect
+        : (isCorrect
             ? (isEnglish ? 'The solution has been independently verified by AI with no errors detected.' : 'Lời giải đã được AI kiểm tra độc lập và không phát hiện sai sót.')
-            : (isEnglish ? 'AI detected some steps or answers that need review.' : 'AI phát hiện một số điểm cần điều chỉnh trong lời giải.')),
+            : (isEnglish ? 'AI detected errors and updated both the final answer and solution.' : 'AI phát hiện sai sót và đã cập nhật lại đáp án đúng cùng lời giải chuẩn.')),
       checks: Array.isArray(parsed.checks) ? parsed.checks : [],
-      issues: Array.isArray(parsed.issues) ? parsed.issues : [],
-      correctedSolution: typeof parsed.correctedSolution === 'string' ? parsed.correctedSolution.trim() : ''
+      issues,
+      correctedSolution
     };
 
     return { result, customKeyFailed: response.customKeyFailed };
@@ -5869,19 +5902,23 @@ ${cleanBatchMd.slice(0, 55000)}
 
 STRICT AUDIT INSTRUCTIONS:
 1. Check EVERY SINGLE question (### Question X / ### Câu X) in the batch above.
-2. Independently re-solve each question from scratch:
+2. Independently re-solve each question from scratch AND check internal consistency across 3 places:
+   (a) The Quick Answer Key table ("## Quick Answer Key") at the top (if present),
+   (b) The "- **Final Answer:** ..." line placed right ABOVE "- **Solution:**",
+   (c) The actual mathematical result derived inside "- **Solution:**".
    - Check transcription accuracy against the original exam (signs, coefficients, exponents, domain conditions, rounding rules).
    - Re-verify all algebra, derivatives, integrals, limits, geometry, probability, statistics, and arithmetic.
    - For Multiple Choice: verify the calculated result actually matches the selected option letter (A, B, C, or D)!
    - For True/False: verify EACH sub-statement a), b), c), d) independently!
    - For Short Answer: verify exact rounding (e.g. nearest tenth/hundredth) and sign.
-3. For questions that are 100% CORRECT: set isCorrect=true and correctedBlockMarkdown="" (leave empty so we keep output fast and concise).
-4. For ANY question with an error (wrong answer, wrong choice letter, wrong T/F statement, arithmetic/sign mistake, or misread problem):
+3. For questions that are 100% CORRECT in ALL 3 places (Quick Answer Key, top Final Answer line, and Solution): set isCorrect=true and correctedBlockMarkdown="".
+4. For ANY question with an error OR any mismatch between the Quick Answer Key, the top "- **Final Answer:**" line above the solution, and the solution body:
    - Set isCorrect=false.
+   - Fill originalAnswer (the old wrong answer) and correctedAnswer (the EXACT new verified answer, e.g. "C", "a) T, b) F, c) T, d) F", or "12.5").
    - Explain clearly in issueDescription what was wrong and why.
-   - Provide correctedBlockMarkdown containing the COMPLETE corrected block starting with the EXACT original heading (e.g., "### Question 8"), keeping every [[ORIG_IMG_N]] placeholder verbatim in its original position, NEVER redrawing variation tables/graphs/figures as Markdown tables or TikZ, and enclosing ALL math in $...$ or $$...$$ using \\frac.
+   - Provide correctedBlockMarkdown containing the COMPLETE corrected block starting with the EXACT original heading (e.g., "### Question 8"), and you MUST put the updated "- **Final Answer:** <correctedAnswer>" line right ABOVE "- **Solution:**" so the top answer matches correctedAnswer AND the corrected step-by-step solution 100%! Keep every [[ORIG_IMG_N]] placeholder verbatim in its original position, NEVER redraw variation tables/graphs/figures as Markdown tables or TikZ, and enclose ALL math in $...$ or $$...$$ using \\frac.
 5. Return strictly valid JSON matching the schema.`
-      : `Bạn là Giám khảo chuyên Toán & STEM khắt khe nhất, đang thực hiện KIỂM TRA ĐỘC LẬP toàn bộ lời giải của phần đề thi${safeBatchLabel ? ` (${safeBatchLabel})` : ''} để phát hiện và tự động sửa mọi câu bị giải sai trước khi giáo viên sử dụng.
+      : `Bạn là Giám khảo chuyên Toán & STEM khắt khe nhất, đang thực hiện KIỂM TRA ĐỘC LẬP toàn bộ lời giải của phần đề thi${safeBatchLabel ? ` (${safeBatchLabel})` : ''} để phát hiện và tự động sửa mọi câu bị giải sai hoặc lệch đáp án trước khi giáo viên sử dụng.
 
 ${hasOriginalAttachment ? 'Đính kèm là ẢNH TRANG ĐỀ THI GỐC. Hãy soi trực tiếp lại từng con số, dấu cộng/trừ, số mũ, tọa độ trên đồ thị, bảng biến thiên (BBT), điều kiện xác định và các phương án A/B/C/D trên ảnh đề gốc để bắt triệt để mọi lỗi đọc nhầm đề hoặc tính sai!\n' : ''}${cleanExamText ? `VĂN BẢN ĐỀ THI GỐC:\n"""\n${cleanExamText}\n"""\n\n` : ''}NỘI DUNG LỜI GIẢI CẦN RÀ SOÁT:
 """
@@ -5890,17 +5927,24 @@ ${cleanBatchMd.slice(0, 55000)}
 
 QUY TẮC KIỂM TRA ĐỘC LẬP (RẤT NGHIÊM NGẶT):
 1. Rà soát ĐẦY ĐỦ 100% TỪNG CÂU HỎI (### Câu X) có trong phần lời giải trên, không bỏ sót bất kỳ câu nào.
-2. Với MỖI câu, tự giải lại độc lập từ đề gốc:
+2. Với MỖI câu, tự giải lại độc lập từ đề gốc VÀ kiểm tra đồng bộ tại cả 3 vị trí:
+   (a) Ô tương ứng trong "## Bảng đáp án nhanh" ở đầu bài (nếu có),
+   (b) Dòng "- **Đáp án đúng:** ..." nằm ngay PHÍA TRÊN dòng "- **Lời giải:**",
+   (c) Kết quả cuối cùng trong phần "- **Lời giải:**".
    - Kiểm tra xem đã chép đúng số liệu, dấu (+ / -), điều kiện xác định, đơn vị và yêu cầu làm tròn (hàng phần mười, hàng phần trăm, hàng đơn vị...) chưa.
    - Tự tính lại toàn bộ đạo hàm, nguyên hàm, tích phân, phương trình, hệ phương trình, hình học tọa độ $Oxyz$, xác suất, thống kê.
-   - Với Trắc nghiệm nhiều phương án: kiểm tra kết quả tính được có khớp CHÍNH XÁC với chữ cái đáp án (A, B, C, D) đã chọn hay không (rất hay nhầm chọn chữ cái!).
+   - Với Trắc nghiệm nhiều phương án: kiểm tra kết quả tính được có khớp CHÍNH XÁC với chữ cái đáp án (A, B, C, D) đã ghi ở dòng "- **Đáp án đúng:**" và Bảng đáp án nhanh hay không (rất hay nhầm chọn chữ cái!).
    - Với Trắc nghiệm Đúng/Sai: kiểm tra độc lập TỪNG ý a), b), c), d) xem Đúng hay Sai.
    - Với Trắc nghiệm Trả lời ngắn: kiểm tra kỹ phép làm tròn và dấu âm/dương.
-3. Với những câu ĐÃ CHÍNH XÁC 100%: đặt isCorrect = true và để correctedBlockMarkdown = "" (chuỗi rỗng).
-4. CHỈ với những câu PHÁT HIỆN SAI (sai đáp án, nhầm chữ cái A/B/C/D, sai 1 trong các ý a/b/c/d, sai bước tính toán hoặc đọc nhầm số liệu đề gốc):
-   - Đặt isCorrect = false.
-   - Ghi rõ originalAnswer (đáp án cũ bị sai), correctedAnswer (đáp án đúng sau khi kiểm tra), và issueDescription (chỉ rõ sai ở bước nào/tại sao).
-   - Viết đầy đủ correctedBlockMarkdown cho ĐÚNG câu đó, bắt đầu bằng ĐÚNG tiêu đề gốc (ví dụ "### Câu 8"), giữ nguyên vẹn cấu trúc (- **Đề bài:**, - **Đáp án đúng:**, - **Lời giải:**), GIỮ NGUYÊN MỌI THẺ [[ORIG_IMG_N]] đúng vị trí (nếu câu đó có ảnh gốc), TUYỆT ĐỐI KHÔNG tự ý vẽ lại bảng biến thiên hay đồ thị bằng bảng Markdown hay TikZ, và bọc 100% công thức/biến số trong $...$ hoặc $$...$$ (dùng \\frac).
+3. Với những câu ĐÃ CHÍNH XÁC 100% ở cả 3 vị trí trên: đặt isCorrect = true và để correctedBlockMarkdown = "" (chuỗi rỗng).
+4. Với BẤT KỲ câu nào PHÁT HIỆN SAI (sai đáp án, nhầm chữ cái A/B/C/D, sai 1 trong các ý a/b/c/d, sai bước tính toán, đọc nhầm số liệu đề gốc, HOẶC dòng "- **Đáp án đúng:**" phía trên lời giải bị lệch so với lời giải đúng):
+   - BẮT BUỘC đặt isCorrect = false.
+   - Ghi rõ originalAnswer (đáp án cũ bị sai), correctedAnswer (đáp án ĐÚNG chuẩn xác sau khi kiểm tra, ví dụ "B", "a) Đ, b) S, c) Đ, d) Đ", hoặc "$12,5$"), và issueDescription (chỉ rõ sai ở bước nào/tại sao).
+   - BẮT BUỘC viết đầy đủ correctedBlockMarkdown cho ĐÚNG câu đó, bắt đầu bằng ĐÚNG tiêu đề gốc (ví dụ "### Câu 8"), giữ chuẩn cấu trúc:
+     - **Đề bài:** ...
+     - **Đáp án đúng:** [BẮT BUỘC ghi CHÍNH XÁC correctedAnswer mới ngay tại dòng này phía trên lời giải!]
+     - **Lời giải:** [Lời giải chi tiết chuẩn xác từng bước khớp 100% với correctedAnswer!]
+   - GIỮ NGUYÊN MỌI THẺ [[ORIG_IMG_N]] đúng vị trí (nếu câu đó có ảnh gốc), TUYỆT ĐỐI KHÔNG tự ý vẽ lại bảng biến thiên hay đồ thị bằng bảng Markdown hay TikZ, và bọc 100% công thức/biến số trong $...$ hoặc $$...$$ (dùng \\frac).
 ${MATH_FORMATTING_RULES}
 5. Trả về đúng định dạng JSON theo schema.`;
 
@@ -5969,16 +6013,35 @@ ${MATH_FORMATTING_RULES}
       );
     }
 
+    const normAnsCmp = (v: string) =>
+      v
+        .replace(/[*`]/g, '')
+        .replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn(?:\s*đáp\s*án)?|đáp\s*số|final\s*answer|correct\s*answer|answer)\s*:?\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
     const rawFindings = Array.isArray(parsed.findings) ? parsed.findings : [];
-    const findings = rawFindings.map((f: any) => ({
-      questionHeading: typeof f?.questionHeading === 'string' ? f.questionHeading.trim() : '',
-      sectionLabel: typeof f?.sectionLabel === 'string' ? f.sectionLabel.trim() : '',
-      isCorrect: Boolean(f?.isCorrect),
-      originalAnswer: typeof f?.originalAnswer === 'string' ? f.originalAnswer.trim() : '',
-      correctedAnswer: typeof f?.correctedAnswer === 'string' ? f.correctedAnswer.trim() : '',
-      issueDescription: typeof f?.issueDescription === 'string' ? f.issueDescription.trim() : '',
-      correctedBlockMarkdown: typeof f?.correctedBlockMarkdown === 'string' ? f.correctedBlockMarkdown.trim() : '',
-    }));
+    const findings = rawFindings.map((f: any) => {
+      const originalAnswer = typeof f?.originalAnswer === 'string' ? f.originalAnswer.trim() : '';
+      const correctedAnswer = typeof f?.correctedAnswer === 'string' ? f.correctedAnswer.trim() : '';
+      const correctedBlockMarkdown = typeof f?.correctedBlockMarkdown === 'string' ? f.correctedBlockMarkdown.trim() : '';
+      const answerDiff = Boolean(
+        correctedAnswer &&
+        originalAnswer &&
+        normAnsCmp(correctedAnswer) !== normAnsCmp(originalAnswer)
+      );
+      const isCorrect = (answerDiff || correctedBlockMarkdown.length > 0) ? false : Boolean(f?.isCorrect);
+      return {
+        questionHeading: typeof f?.questionHeading === 'string' ? f.questionHeading.trim() : '',
+        sectionLabel: typeof f?.sectionLabel === 'string' ? f.sectionLabel.trim() : '',
+        isCorrect,
+        originalAnswer,
+        correctedAnswer,
+        issueDescription: typeof f?.issueDescription === 'string' ? f.issueDescription.trim() : '',
+        correctedBlockMarkdown,
+      };
+    });
 
     const incorrectCount = findings.filter((f: any) => !f.isCorrect).length;
     const totalChecked =
@@ -5999,6 +6062,266 @@ ${MATH_FORMATTING_RULES}
             : (isEnglish
                 ? `Audited ${totalChecked} questions and corrected ${incorrectCount} question(s).`
                 : `Đã kiểm tra ${totalChecked} câu hỏi, phát hiện và sửa ${incorrectCount} câu có sai sót.`),
+      findings,
+    };
+
+    return { result, customKeyFailed: response.customKeyFailed };
+  });
+});
+
+app.all("/api/verify-generated-exam", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  return keepAliveExecute(req, res, async () => {
+    const {
+      questions = [],
+      subject = 'Toán học',
+      grade = 12,
+      examName = 'Đề kiểm tra',
+      saMaxChars = 0,
+    } = req.body || {};
+
+    if (!Array.isArray(questions) || questions.length === 0) {
+      throw new Error('Chưa có danh sách câu hỏi để kiểm tra chất lượng.');
+    }
+
+    const compactQuestions = questions.map((q: any) => ({
+      index: typeof q?.index === 'number' ? q.index : 0,
+      label: typeof q?.label === 'string' ? q.label : `Câu ${(q?.index ?? 0) + 1}`,
+      type: typeof q?.type === 'string' ? q.type : 'mc',
+      content: typeof q?.content === 'string' ? q.content : '',
+      options: Array.isArray(q?.options) ? q.options : [],
+      correctOptionIndex: typeof q?.correctOptionIndex === 'number' ? q.correctOptionIndex : -1,
+      correctAnswer: typeof q?.correctAnswer === 'string' ? q.correctAnswer : '',
+      tfStatements: Array.isArray(q?.tfStatements)
+        ? q.tfStatements.map((s: any) => ({
+            key: typeof s?.key === 'string' ? s.key : '',
+            statement: typeof s?.statement === 'string' ? s.statement : '',
+            correct: Boolean(s?.correct),
+            solution: typeof s?.solution === 'string' ? s.solution : '',
+          }))
+        : [],
+      solution: typeof q?.solution === 'string' ? q.solution : '',
+    }));
+
+    const auditPrompt = `Bạn là Hội đồng Thẩm định Đề thi Quốc gia & Chuyên gia Toán - STEM (${subject}, lớp ${grade}) khắt khe nhất.
+Hãy thực hiện KIỂM TRA ĐỘC LẬP 100% từng câu hỏi trong lô đề thi "${examName}" dưới đây và TỰ ĐỘNG CHỈNH SỬA NGAY bất kỳ câu nào có sai sót về mặt Toán học, đề bài, phương án nhiễu, đáp án, hoặc lời giải!
+
+DANH SÁCH CÂU HỎI CẦN THẨM ĐỊNH (JSON):
+${JSON.stringify(compactQuestions, null, 2)}
+
+QUY TRÌNH THẨM ĐỊNH & TỰ SỬA BẮT BUỘC CHO TỪNG CÂU HỎI:
+1. Kiểm tra tính chặt chẽ & chính xác Toán học của ĐỀ BÀI:
+   - Giả thiết có đủ, không mâu thuẫn, không vô nghiệm vô lý hoặc mơ hồ không?
+   - Điều kiện xác định, tập xác định, đơn vị đo, yêu cầu làm tròn (hàng phần mười, hàng phần trăm...) đã rõ ràng chưa?
+   - Nếu đề bài bị sai số liệu hoặc mâu thuẫn dẫn đến không có đáp án đúng, hãy sửa lại số liệu/đề bài cho chuẩn đẹp, chặt chẽ, đúng trình độ lớp ${grade}!
+2. TỰ GIẢI LẠI ĐỘC LẬP TỪ ĐẦU ĐẾN CUỐI mọi bước tính toán (đạo hàm, tích phân, nguyên hàm, giới hạn, phương trình, bất phương trình, hình học $Oxy$/$Oxyz$, xác suất, thống kê, lượng giác, logarit...).
+3. Kiểm tra ĐÁP ÁN theo từng dạng câu hỏi:
+   - Dạng \`mc\` (Trắc nghiệm nhiều lựa chọn):
+     * BẮT BUỘC có ĐÚNG 01 phương án đúng duy nhất trong 4 phương án (index $0, 1, 2, 3$ tương ứng $A, B, C, D$).
+     * Không được có 2 phương án cùng đúng hoặc không có phương án nào đúng! Nếu phát hiện lỗi này, hãy sửa lại \`correctedOptions\` (đủ 4 phương án sạch, KHÔNG ghi tiền tố "A.", "B.", "C.", "D." bên trong chuỗi phương án), đặt chính xác \`correctedOptionIndex\` ($0..3$), và ghi \`correctedAnswer\` là chữ cái "A"/"B"/"C"/"D".
+     * Kiểm tra \`correctOptionIndex\` và \`correctAnswer\` có khớp 100% với kết quả tính được trong lời giải hay không!
+   - Dạng \`tf\` (Trắc nghiệm Đúng – Sai, 4 ý a, b, c, d):
+     * Tự kiểm tra độc lập TỪNG mệnh đề a), b), c), d) xem thực sự Đúng (\`true\`) hay Sai (\`false\`).
+     * Nếu có BẤT KỲ mệnh đề nào sai nhãn Đúng/Sai, mâu thuẫn, hoặc lời giải sai: đặt \`isCorrect = false\`, trả về đủ 4 phần tử chuẩn xác trong \`correctedTfStatements\` (\`{ statement, correct, solution }\`) và ghi \`correctedAnswer\` dạng "a) Đ, b) S, c) Đ, d) S".
+   - Dạng \`sa\` (Trả lời ngắn):
+     * Kiểm tra đáp số cuối cùng (dấu âm/dương, làm tròn chuẩn theo đề${saMaxChars > 0 ? `, tối đa ${saMaxChars} kí tự tính cả dấu trừ và dấu phẩy` : ''}).
+     * Kiểm tra \`correctAnswer\` có khớp 100% với kết luận trong \`solution\` hay không. Nếu sai, cập nhật cả \`correctedShortAnswer\`, \`correctedAnswer\` và \`correctedSolution\`.
+   - Dạng \`essay\` (Tự luận):
+     * Kiểm tra từng bước lập luận, điều kiện, trường hợp biên và kết luận cuối cùng trong \`solution\`.
+4. BẢO TOÀN ĐỒ THỊ & HÌNH VẼ GỐC:
+   - TUYỆT ĐỐI GIỮ NGUYÊN MỌI THẺ \`[[ORIG_MEDIA_N]]\` đúng vị trí trong \`correctedContent\` và \`correctedSolution\` (nếu câu đó có thẻ \`[[ORIG_MEDIA_N]]\`).
+   - Bọc 100% công thức, biến số đơn lẻ ($x, y, m, a, b...$) trong \`$...$\` hoặc \`$$...$$\`, luôn dùng \`\\frac\` (không dùng \`\\dfrac\`), giữ tiếng Việt chuẩn UTF-8.
+5. QUY TẮC TRẢ VỀ JSON:
+   - Với câu ĐÃ CHÍNH XÁC 100% (đề chuẩn, tính toán đúng, đáp án & lời giải khớp 100%, không lỗi phương án): đặt \`isCorrect = true\`, \`errorType = "NONE"\`, \`issueDescription = ""\`, \`correctedContent = ""\`, \`correctedOptions = []\`, \`correctedOptionIndex = -1\`, \`correctedTfStatements = []\`, \`correctedShortAnswer = ""\`, \`correctedSolution = ""\`.
+   - Với BẤT KỲ câu nào CÓ SAI SÓT (dù nhỏ nhất về tính toán, đáp án, phương án nhiễu, nhãn Đúng/Sai hay lời giải):
+     * BẮT BUỘC đặt \`isCorrect = false\`.
+     * Điền đầy đủ \`originalAnswer\`, \`correctedAnswer\`, \`issueDescription\` (nêu ngắn gọn sai ở đâu & đã sửa thành gì), VÀ điền đầy đủ các trường \`correctedContent\`, \`correctedOptions\` (nếu \`mc\`), \`correctedOptionIndex\` (nếu \`mc\`), \`correctedTfStatements\` (nếu \`tf\`), \`correctedShortAnswer\` (nếu \`sa\`), \`correctedSolution\` để hệ thống cập nhật trực tiếp vào đề gốc!
+   - Trả về đúng 1 phần tử trong mảng \`findings\` cho MỖI câu trong danh sách đầu vào (giữ chính xác trường \`index\` gốc).`;
+
+    const response = await generateWithFallback(req, {
+      model: 'gemini-4-hydrogen',
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: auditPrompt }],
+        },
+      ],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            totalChecked: { type: Type.INTEGER },
+            allCorrect: { type: Type.BOOLEAN },
+            summary: { type: Type.STRING },
+            findings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  index: { type: Type.INTEGER },
+                  label: { type: Type.STRING },
+                  isCorrect: { type: Type.BOOLEAN },
+                  errorType: { type: Type.STRING },
+                  issueDescription: { type: Type.STRING },
+                  originalAnswer: { type: Type.STRING },
+                  correctedAnswer: { type: Type.STRING },
+                  correctedContent: { type: Type.STRING },
+                  correctedOptions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  correctedOptionIndex: { type: Type.INTEGER },
+                  correctedTfStatements: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        statement: { type: Type.STRING },
+                        correct: { type: Type.BOOLEAN },
+                        solution: { type: Type.STRING },
+                      },
+                      required: ['statement', 'correct', 'solution'],
+                    },
+                  },
+                  correctedShortAnswer: { type: Type.STRING },
+                  correctedSolution: { type: Type.STRING },
+                },
+                required: [
+                  'index',
+                  'label',
+                  'isCorrect',
+                  'errorType',
+                  'issueDescription',
+                  'originalAnswer',
+                  'correctedAnswer',
+                  'correctedContent',
+                  'correctedOptions',
+                  'correctedOptionIndex',
+                  'correctedTfStatements',
+                  'correctedShortAnswer',
+                  'correctedSolution',
+                ],
+              },
+            },
+          },
+          required: ['totalChecked', 'allCorrect', 'summary', 'findings'],
+        },
+      },
+    });
+
+    const parsed = safeJsonParse<any>(response.text || '{}', null);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Không thể phân tích kết quả thẩm định đề thi từ AI. Vui lòng thử lại.');
+    }
+
+    const normAns = (v: string) =>
+      (v || '')
+        .replace(/[*`]/g, '')
+        .replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn|đáp\s*số)\s*:?\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    const stripOptionLetterPrefix = (opt: string) =>
+      (opt || '').replace(/^\s*(?:\*{0,2}[A-D]\*{0,2})\s*[\.\)\:]\s*/i, '').trim();
+
+    const inputByIndex = new Map<number, any>();
+    compactQuestions.forEach((cq: any) => inputByIndex.set(cq.index, cq));
+
+    const rawFindings = Array.isArray(parsed.findings) ? parsed.findings : [];
+    const findings = rawFindings.map((f: any) => {
+      const idx = typeof f?.index === 'number' ? f.index : -1;
+      const src = inputByIndex.get(idx);
+      const originalAnswer = typeof f?.originalAnswer === 'string' ? f.originalAnswer.trim() : '';
+      let correctedAnswer = typeof f?.correctedAnswer === 'string' ? f.correctedAnswer.trim() : '';
+      const correctedContent = typeof f?.correctedContent === 'string' ? f.correctedContent.trim() : '';
+      const correctedOptions = Array.isArray(f?.correctedOptions)
+        ? f.correctedOptions.map((o: any) => stripOptionLetterPrefix(String(o ?? ''))).filter(Boolean)
+        : [];
+      let correctedOptionIndex = typeof f?.correctedOptionIndex === 'number' ? f.correctedOptionIndex : -1;
+      const correctedTfStatements = Array.isArray(f?.correctedTfStatements)
+        ? f.correctedTfStatements
+            .filter((s: any) => s && typeof s.statement === 'string' && s.statement.trim())
+            .map((s: any) => ({
+              statement: s.statement.trim(),
+              correct: Boolean(s.correct),
+              solution: typeof s.solution === 'string' ? s.solution.trim() : '',
+            }))
+        : [];
+      const correctedShortAnswer = typeof f?.correctedShortAnswer === 'string' ? f.correctedShortAnswer.trim() : '';
+      const correctedSolution = typeof f?.correctedSolution === 'string' ? f.correctedSolution.trim() : '';
+
+      if (src?.type === 'mc') {
+        if (correctedOptionIndex < 0 || correctedOptionIndex > 3) {
+          const letterMatch = correctedAnswer.match(/\b([A-D])\b/i);
+          if (letterMatch) {
+            correctedOptionIndex = 'ABCD'.indexOf(letterMatch[1].toUpperCase());
+          }
+        }
+        if (correctedOptionIndex >= 0 && correctedOptionIndex <= 3 && !correctedAnswer) {
+          correctedAnswer = ['A', 'B', 'C', 'D'][correctedOptionIndex];
+        }
+      }
+
+      const hasPayloadCorrection = Boolean(
+        correctedContent ||
+        correctedOptions.length === 4 ||
+        (src?.type === 'mc' && correctedOptionIndex >= 0 && correctedOptionIndex <= 3 && correctedOptionIndex !== src.correctOptionIndex) ||
+        correctedTfStatements.length > 0 ||
+        correctedShortAnswer ||
+        correctedSolution
+      );
+      const hasAnswerDiff = Boolean(
+        correctedAnswer &&
+        originalAnswer &&
+        normAns(correctedAnswer) !== normAns(originalAnswer)
+      );
+
+      const isCorrect = (hasAnswerDiff || hasPayloadCorrection) ? false : Boolean(f?.isCorrect);
+
+      return {
+        index: idx,
+        label: (typeof f?.label === 'string' && f.label.trim()) || src?.label || `Câu ${idx + 1}`,
+        isCorrect,
+        errorType: typeof f?.errorType === 'string' ? f.errorType.trim() : (isCorrect ? 'NONE' : 'WRONG_ANSWER'),
+        issueDescription: typeof f?.issueDescription === 'string' ? f.issueDescription.trim() : '',
+        originalAnswer,
+        correctedAnswer,
+        correctedContent,
+        correctedOptions,
+        correctedOptionIndex,
+        correctedTfStatements,
+        correctedShortAnswer,
+        correctedSolution,
+      };
+    });
+
+    const incorrectCount = findings.filter((f: any) => !f.isCorrect).length;
+    const totalChecked =
+      typeof parsed.totalChecked === 'number' && parsed.totalChecked > 0
+        ? Math.round(parsed.totalChecked)
+        : compactQuestions.length;
+
+    const result = {
+      totalChecked,
+      allCorrect: incorrectCount === 0,
+      summary:
+        typeof parsed.summary === 'string' && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : incorrectCount === 0
+            ? `Đã thẩm định độc lập ${totalChecked} câu hỏi — Đề chính xác 100% về mặt Toán học và đáp án!`
+            : `Đã thẩm định ${totalChecked} câu hỏi, phát hiện và tự động chỉnh sửa chuẩn xác ${incorrectCount} câu có sai sót.`,
       findings,
     };
 

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "NODE_OPTIONS=--max-old-space-size=2048 vite build",
+    "build": "NODE_OPTIONS=--max-old-space-size=1856 vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit"

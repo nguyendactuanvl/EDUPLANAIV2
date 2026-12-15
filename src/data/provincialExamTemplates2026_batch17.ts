@@ -703,7 +703,7 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17: ProvincialExamTemplate[] = 
   {
     id: "prov_dng_2026_toan12_ck1",
     optionLabel:
-      "[THPT • Sở GD Đà Nẵng 2026-2027] Cuối HK1 - Toán 12 (4 phần • 27 câu/ý • 3,0đ Tự luận: 90 phút)",
+      "[THPT • Sở GD Đà Nẵng 2026-2027] Cuối HK1 - Toán 12 (Ma trận bạn đọc tham khảo ôn tập – Sẽ cập nhật khi có ma trận chính thức)",
     provinceShort: "TP. Đà Nẵng",
     departmentHeader: "SỞ GIÁO DỤC VÀ ĐÀO TẠO THÀNH PHỐ ĐÀ NẴNG",
     schoolSubHeader: "TRƯỜNG THPT ....................................",
@@ -714,7 +714,7 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17: ProvincialExamTemplate[] = 
     subject: "Toán",
     durationMinutes: 90,
     legalBasis:
-      "Khung Ma trận chuẩn Sở GD&ĐT TP. Đà Nẵng năm học 2026–2027 (Cấu trúc 4 phần: 70% TNKQ – 30% Tự luận • 27 câu/ý)",
+      "Ma trận bạn đọc tham khảo ôn tập – Sẽ cập nhật khi có ma trận chính thức của Sở GD&ĐT TP. Đà Nẵng năm học 2026–2027 (Cấu trúc 4 phần: 70% TNKQ – 30% Tự luận • 27 câu/ý)",
     totalQuestionsText:
       "27 câu/ý (12 NLC + 2 Đ/S [8 ý] + 4 TLN + 3 Tự luận) / 10,0 điểm",
     levelRatioText:
@@ -903,6 +903,15 @@ export const PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17: ProvincialExamTemplate[] = 
         specTH: "Tính khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$ từ bảng tần số ghép nhóm (1 TLN Hiểu).",
       },
     ],
+    selectionNotes: {
+      title: "Lưu ý nguồn Ma trận (TP. Đà Nẵng)",
+      items: [
+        {
+          symbol: "Tham khảo",
+          rule: "Ma trận bạn đọc tham khảo ôn tập – Sẽ cập nhật khi có ma trận chính thức từ Sở GD&ĐT TP. Đà Nẵng.",
+        },
+      ],
+    },
     summarySubTable: [
       { levelLabel: "Biết", detailText: "12 câu NLC (3,0đ) + 4 ý Đ/S (1,0đ)", pointsText: "4,0đ", percentText: "40%" },
       { levelLabel: "Hiểu", detailText: "4 ý Đ/S (1,0đ) + 2 câu TLN (1,0đ) + 1 câu Tự luận (1,0đ)", pointsText: "3,0đ", percentText: "30%" },

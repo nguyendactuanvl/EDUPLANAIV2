@@ -54,6 +54,8 @@ import { UploadTeacherExamModal } from "../components/UploadTeacherExamModal";
 import { WordEquationModal } from "../components/WordEquationModal";
 import { ExamDiffViewer } from "../components/ExamDiffViewer";
 import { ExamAiInspectorModal } from "../components/ExamAiInspectorModal";
+import { ExamQualityAuditPanel } from "../components/ExamQualityAuditPanel";
+import { auditExamQuestionsWithAI, GeneratedExamAuditReport } from "../lib/examQualityAudit";
 import { SimilarExamsModal } from "../components/SimilarExamsModal";
 import { QuestionEditModal } from "../components/QuestionEditModal";
 import { HeaderConfigModal } from "../components/HeaderConfigModal";
@@ -1034,6 +1036,15 @@ export function ExamGenerator() {
   const [showDiffViewer, setShowDiffViewer] = useState(false);
   const [showInspectorModal, setShowInspectorModal] = useState(false);
   const [inspectorCodeTarget, setInspectorCodeTarget] = useState<string | undefined>(undefined);
+
+  // AI tự động thẩm định chất lượng Toán học & tự chỉnh sửa sai sót 100% cho đề tạo ra
+  const [autoVerifyExamAfterGenerate, setAutoVerifyExamAfterGenerate] = useState<boolean>(true);
+  const [isAuditingExam, setIsAuditingExam] = useState<boolean>(false);
+  const [examAuditProgressText, setExamAuditProgressText] = useState<string>("");
+  const [examAuditProgressPercent, setExamAuditProgressPercent] = useState<number>(0);
+  const [examAuditError, setExamAuditError] = useState<string | null>(null);
+  const [examAuditReport, setExamAuditReport] = useState<GeneratedExamAuditReport | null>(null);
+  const [preAuditQuestionsBackup, setPreAuditQuestionsBackup] = useState<Question[] | null>(null);
   
   // Tùy chọn Ưu tiên câu hỏi bối cảnh thực tế (Chuẩn GDPT 2018)
   const [enableRealWorld, setEnableRealWorld] = useState<boolean>(true);
@@ -1723,6 +1734,16 @@ ${pin ? `🔑 Hoặc vào trang: ${publicBase} và nhập Mã phòng thi: ${pin}
     setQPoints({ mc: "0.25", tf: "1", sa: "0.5", essay: "1" });
   };
 
+  const applyPerSectionNumbering = (rawList: any[]): Question[] => {
+    const metas = computePerSectionMeta(rawList);
+    return metas.map((m, i) => ({
+      ...m.question,
+      id: m.question.id || i + 1,
+      section: m.section,
+      partNumber: m.partNumber
+    }));
+  };
+
   const handleGenerate = async (bypassCacheParam: boolean | any = false) => {
     const bypassCache = typeof bypassCacheParam === 'boolean' ? bypassCacheParam : false;
     const isStrictMatrixMode = generateMode === "from_matrix_file";
@@ -1733,6 +1754,10 @@ ${pin ? `🔑 Hoặc vào trang: ${publicBase} và nhập Mã phòng thi: ${pin}
 
     setIsGenerating(true);
     setError(null);
+    setExamAuditReport(null);
+    setExamAuditError(null);
+    setPreAuditQuestionsBackup(null);
+    let newlyGeneratedForAudit: { questions: Question[]; examTitle: string; cacheKey: string } | null = null;
     try {
       let detectedSa = qEnabled.sa ? qCounts.sa : 0;
       const combinedMatrixCheck = `${matrix || ''} ${customPrompt || ''}`;
@@ -1826,16 +1851,6 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
       };
 
       const cacheKey = generateHashKey('exam', requestPayload);
-
-      const applyPerSectionNumbering = (rawList: any[]): Question[] => {
-        const metas = computePerSectionMeta(rawList);
-        return metas.map((m, i) => ({
-          ...m.question,
-          id: m.question.id || i + 1,
-          section: m.section,
-          partNumber: m.partNumber
-        }));
-      };
 
       // Check Cache unless explicitly bypassed
       if (!bypassCache) {
@@ -1945,6 +1960,11 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
         }
 
         setActiveTab("exam");
+        newlyGeneratedForAudit = {
+          questions: formatted,
+          examTitle: resolvedExamName,
+          cacheKey,
+        };
       } else {
         throw new Error("Không tìm thấy danh sách câu hỏi trong phản hồi của AI. Thầy cô có thể bấm nút 'Tải đề mẫu' bên dưới để dùng ngay hoặc thử tạo lại.");
       }
@@ -1957,6 +1977,116 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     } finally {
       setIsGenerating(false);
     }
+
+    if (newlyGeneratedForAudit && autoVerifyExamAfterGenerate) {
+      void handleVerifyGeneratedExam(
+        newlyGeneratedForAudit.questions,
+        newlyGeneratedForAudit.examTitle,
+        newlyGeneratedForAudit.cacheKey
+      );
+    }
+  };
+
+  const syncShuffledExamsFromQuestions = (nextQuestions: Question[]) => {
+    if (shuffledExams.length === 0 || nextQuestions.length === 0) return;
+    const processedQuestions = nextQuestions.map((q: any) => ({
+      ...q,
+      content: autoEnrichTextWithVisuals(q.content || q.question || q.text || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
+      solution: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true),
+      explanation: autoEnrichTextWithVisuals(q.solution || q.explanation || '', true)
+    }));
+    const remixed = mixExam(processedQuestions as any[], {
+      numCodes: Math.min(Math.max(1, numCodes), 24),
+      groupBySection: outputConfig.groupBySection !== false,
+      shuffleQuestions: outputConfig.shuffleQuestions !== false,
+      shuffleOptions: outputConfig.shuffleOptions !== false,
+      startCode: startCode || 1001
+    });
+    setShuffledExams(remixed as any[]);
+  };
+
+  const handleVerifyGeneratedExam = async (
+    questionsOverride?: Question[],
+    titleOverride?: string,
+    cacheKeyOverride?: string
+  ) => {
+    const targetQuestions = questionsOverride ?? questions;
+    if (!targetQuestions || targetQuestions.length === 0) return;
+
+    setIsAuditingExam(true);
+    setExamAuditError(null);
+    setExamAuditProgressPercent(8);
+    setExamAuditProgressText("AI đang khởi tạo quy trình tự giải độc lập & thẩm định Toán học toàn đề...");
+
+    try {
+      const { updatedQuestions, report, appliedCount } = await auditExamQuestionsWithAI(
+        targetQuestions,
+        {
+          subject,
+          grade,
+          examName: titleOverride || examName,
+          batchSize: 10,
+          onProgress: (msg, percent) => {
+            setExamAuditProgressText(msg);
+            setExamAuditProgressPercent(percent);
+          },
+        }
+      );
+
+      setExamAuditReport(report);
+
+      if (appliedCount > 0) {
+        setPreAuditQuestionsBackup(targetQuestions);
+        const enrichedFixed = updatedQuestions.map((q: any) => ({
+          ...q,
+          content: autoEnrichTextWithVisuals(q.content || '', false, q.options, q.correctOptionIndex ?? q.correctAnswer, q.solution || q.explanation),
+          solution: autoEnrichTextWithVisuals((q.solution || q.explanation || '').trim(), true),
+          explanation: autoEnrichTextWithVisuals((q.solution || q.explanation || '').trim(), true),
+        }));
+        const renumbered = applyPerSectionNumbering(enrichedFixed);
+        setQuestions(renumbered);
+        syncShuffledExamsFromQuestions(renumbered);
+
+        if (cacheKeyOverride) {
+          try {
+            await aiCacheService.set(
+              cacheKeyOverride,
+              'exam',
+              { examName: titleOverride || examName, questions: renumbered, extractedBlueprint: extractedBlueprintInfo || null },
+              titleOverride || examName
+            );
+          } catch {
+            // Non-critical cache sync
+          }
+        }
+
+        setToastMessage(
+          `✅ AI đã tự rà soát & chỉnh sửa chuẩn xác ${appliedCount} câu hỏi trong đề${shuffledExams.length > 0 ? ' (đã đồng bộ lại các mã đề trộn)' : ''}!`
+        );
+        setTimeout(() => setToastMessage(null), 5000);
+      } else {
+        setPreAuditQuestionsBackup(null);
+        setToastMessage(`✅ AI đã kiểm tra độc lập ${report.totalChecked} câu — Đề đạt chuẩn chính xác 100%!`);
+        setTimeout(() => setToastMessage(null), 4000);
+      }
+    } catch (err: any) {
+      setExamAuditError(
+        err?.message || "Không thể kết nối AI thẩm định đề thi. Vui lòng thử lại."
+      );
+    } finally {
+      setIsAuditingExam(false);
+      setExamAuditProgressPercent(100);
+    }
+  };
+
+  const handleUndoExamAudit = () => {
+    if (!preAuditQuestionsBackup) return;
+    setQuestions(preAuditQuestionsBackup);
+    syncShuffledExamsFromQuestions(preAuditQuestionsBackup);
+    setPreAuditQuestionsBackup(null);
+    setExamAuditReport(null);
+    setToastMessage("↩️ Đã hoàn tác toàn bộ câu hỏi về trạng thái trước khi AI tự sửa.");
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleAutoEnrichAllVisuals = () => {
@@ -3028,8 +3158,25 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                          </div>
                        </div>
                      )}
+                     <label className="flex items-start gap-2.5 p-3 rounded-xl bg-purple-50/80 border border-purple-200 cursor-pointer hover:bg-purple-50 transition-colors">
+                       <input
+                         type="checkbox"
+                         checked={autoVerifyExamAfterGenerate}
+                         onChange={(e) => setAutoVerifyExamAfterGenerate(e.target.checked)}
+                         className="w-4 h-4 text-purple-600 rounded border-purple-300 mt-0.5 shrink-0"
+                       />
+                       <div className="text-xs leading-relaxed">
+                         <span className="font-extrabold text-purple-950 flex items-center gap-1.5">
+                           <ShieldCheck className="w-4 h-4 text-purple-600 shrink-0" />
+                           AI tự động thẩm định chất lượng Toán học &amp; tự sửa sai 100% ngay sau khi tạo đề
+                         </span>
+                         <span className="text-purple-800/90 block mt-0.5">
+                           AI tự giải độc lập từng câu hỏi, kiểm tra tính duy nhất của đáp án (A/B/C/D), từng ý Đúng/Sai, đáp số Trả lời ngắn và tự động chỉnh sửa ngay nếu phát hiện bất kỳ sai sót nào.
+                         </span>
+                       </div>
+                     </label>
                      <div className="flex flex-wrap items-center gap-4">
-                     <button onClick={() => handleGenerate(false)} disabled={isGenerating} className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg flex items-center gap-2 transition-colors disabled:opacity-70 shadow-sm cursor-pointer">
+                     <button onClick={() => handleGenerate(false)} disabled={isGenerating || isAuditingExam} className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg flex items-center gap-2 transition-colors disabled:opacity-70 shadow-sm cursor-pointer">
                         {isGenerating ? <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : <Sparkles className="w-5 h-5" />} 
                         {isGenerating ? "ĐANG TẠO ĐỀ..." : "+ TẠO ĐỀ BẰNG AI"}
                      </button>
@@ -4082,6 +4229,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             </div>
                             <button
                               type="button"
+                              disabled={isAuditingExam || questions.length === 0}
+                              onClick={() => handleVerifyGeneratedExam()}
+                              className="px-3 py-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-60 text-white border border-purple-500 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer active:scale-95"
+                              title="AI tự giải độc lập từng câu hỏi, rà soát sai sót Toán học & đáp án và tự động chỉnh sửa ngay 100%"
+                            >
+                              {isAuditingExam ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-100" />
+                              ) : (
+                                <ShieldCheck className="w-3.5 h-3.5 text-purple-100" />
+                              )}
+                              <span>{isAuditingExam ? "Đang thẩm định đề..." : "AI Kiểm tra & Sửa đề 100%"}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 setQuestions(prev => prev.map((q: any) => ({
                                   ...q,
@@ -4182,6 +4343,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         </div>
                       </div>
                     )}
+                    <ExamQualityAuditPanel
+                      isAuditing={isAuditingExam}
+                      progressText={examAuditProgressText}
+                      progressPercent={examAuditProgressPercent}
+                      error={examAuditError}
+                      report={examAuditReport}
+                      canUndo={Boolean(preAuditQuestionsBackup)}
+                      onUndo={handleUndoExamAudit}
+                      onRetry={() => handleVerifyGeneratedExam()}
+                      onDismiss={() => {
+                        setExamAuditError(null);
+                        setExamAuditReport(null);
+                      }}
+                    />
                     {extractedBlueprintInfo && (
                       <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5 no-print">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4712,14 +4887,43 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       />
                     </div>
                     <button
+                      type="button"
+                      onClick={() => handleVerifyGeneratedExam()}
+                      disabled={questions.length === 0 || isAuditingExam}
+                      className="px-3.5 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs sm:text-sm rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                      title="AI tự rà soát Toán học & đáp án đề gốc, tự chỉnh sửa sai sót và đồng bộ ngay sang tất cả mã đề trộn"
+                    >
+                      {isAuditingExam ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4" />
+                      )}
+                      <span>{isAuditingExam ? "Đang thẩm định..." : "AI Kiểm tra & Sửa đề 100%"}</span>
+                    </button>
+                    <button
                       onClick={handleShuffle}
-                      disabled={questions.length === 0}
+                      disabled={questions.length === 0 || isAuditingExam}
                       className="px-4 py-2 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
                     >
                       <Shuffle className="w-4 h-4" /> {shuffledExams.length > 0 ? "Trộn lại đề" : "Thực hiện Trộn Đề"}
                     </button>
                   </div>
                 </div>
+
+                <ExamQualityAuditPanel
+                  isAuditing={isAuditingExam}
+                  progressText={examAuditProgressText}
+                  progressPercent={examAuditProgressPercent}
+                  error={examAuditError}
+                  report={examAuditReport}
+                  canUndo={Boolean(preAuditQuestionsBackup)}
+                  onUndo={handleUndoExamAudit}
+                  onRetry={() => handleVerifyGeneratedExam()}
+                  onDismiss={() => {
+                    setExamAuditError(null);
+                    setExamAuditReport(null);
+                  }}
+                />
 
                 <div className="space-y-2.5 pt-1">
                   <label className="flex items-start gap-3 p-3 rounded-lg border border-emerald-200 bg-emerald-50/50 cursor-pointer transition-colors hover:bg-emerald-50">

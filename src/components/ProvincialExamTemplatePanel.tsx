@@ -45,6 +45,11 @@ import {
   generateFourShuffledExams,
   stripOptionPrefix,
 } from "../utils/provincialExamShuffler";
+import {
+  auditProvincialExamWithAI,
+  GeneratedExamAuditReport,
+} from "../lib/examQualityAudit";
+import { ExamQualityAuditPanel } from "./ExamQualityAuditPanel";
 
 interface ProvincialExamTemplatePanelProps {
   templateId: string;
@@ -446,7 +451,15 @@ function buildGeminiSpecPrompt(
     : "";
 
   const isLanguageSubject = template.subject === "Ngữ văn" || template.subject === "Tiếng Việt";
-  const systemInstruction = isLanguageSubject
+  const isEnglishSubject = template.subject === "Tiếng Anh";
+  const systemInstruction = isEnglishSubject
+    ? `Bạn là Chuyên gia ra đề kiểm tra môn Tiếng Anh lớp ${template.grade} GDPT 2018 của ${template.departmentHeader}.
+QUY TẮC BẮT BUỘC:
+1. Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (không thêm giải thích ngoài JSON). Xuống dòng trong chuỗi JSON bằng ký tự \\n (KHÔNG xuống dòng thô trong chuỗi JSON).
+2. TUYỆT ĐỐI KHÔNG dùng ký hiệu LaTeX ($...$) hay công thức Toán học; soạn câu hỏi, bài nghe (kèm Audio Script ngắn gọn rõ ràng cho giáo viên), bài đọc, bài tập ngôn ngữ và bài viết bằng tiếng Anh tự nhiên, chuẩn xác về ngữ pháp và từ vựng theo chương trình Tiếng Anh lớp ${template.grade} GDPT 2018.
+3. Tuân thủ CHÍNH XÁC tuyệt đối số lượng câu hỏi của từng mảng trong JSON theo đúng Ma trận của Sở GD&ĐT (ví dụ bài thi chung 32 câu = 8,0 điểm thì CHỈ sinh đúng 24 câu mc + 8 câu essay = 32 câu, KHÔNG tự ý sinh thêm thành 40 câu).
+4. Trong trường "solution" của mỗi câu, trình bày rõ Đáp án đúng và giải thích ngắn gọn (bằng tiếng Việt hoặc song ngữ Anh – Việt) giúp giáo viên và học sinh đối chiếu dễ dàng.`
+    : isLanguageSubject
     ? `Bạn là Chuyên gia ra đề kiểm tra môn ${template.subject} lớp ${template.grade} GDPT 2018 của ${template.departmentHeader}.
 QUY TẮC BẮT BUỘC:
 1. Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (không thêm giải thích ngoài JSON). Xuống dòng trong chuỗi JSON bằng ký tự \\n (KHÔNG xuống dòng thô trong chuỗi JSON).
@@ -1337,7 +1350,9 @@ function buildExamPaperHtml(
       sectionsHtml += `
         <div style="font-family:'Times New Roman',serif; font-size:12pt; margin-bottom:8px;">
           ${buildQuestionStemBlockHtml(`<strong>Câu ${num}.</strong>`, q.stem)}
-          <p style="margin:2px 0 2px 14px;"><strong>A.</strong> ${q.options[0]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>B.</strong> ${q.options[1]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>C.</strong> ${q.options[2]} &nbsp;&nbsp;&nbsp;&nbsp; <strong>D.</strong> ${q.options[3]}</p>
+          <p style="margin:2px 0 2px 14px;">${q.options
+            .map((opt, oIdx) => `<strong>${["A", "B", "C", "D"][oIdx] || String.fromCharCode(65 + oIdx)}.</strong> ${opt}`)
+            .join(" &nbsp;&nbsp;&nbsp;&nbsp; ")}</p>
         </div>
       `;
     });
@@ -1589,6 +1604,22 @@ export function ProvincialExamTemplatePanel({
   const baseExam = examsByTemplate[template.id] || null;
   const [showBaseSolutions, setShowBaseSolutions] = useState(true);
 
+  // AI tự động thẩm định & chỉnh sửa sai sót Toán học 100% cho Đề gốc (tự đồng bộ cả 04 mã đề trộn)
+  const [autoVerifyBaseExam, setAutoVerifyBaseExam] = useState<boolean>(true);
+  const [isAuditingBaseExam, setIsAuditingBaseExam] = useState<boolean>(false);
+  const [baseAuditProgressText, setBaseAuditProgressText] = useState<string>("");
+  const [baseAuditProgressPercent, setBaseAuditProgressPercent] = useState<number>(0);
+  const [baseAuditError, setBaseAuditError] = useState<string | null>(null);
+  const [baseAuditReportByTemplate, setBaseAuditReportByTemplate] = useState<
+    Record<string, GeneratedExamAuditReport | null>
+  >({});
+  const [preAuditExamBackupByTemplate, setPreAuditExamBackupByTemplate] = useState<
+    Record<string, ProvincialExamData | null>
+  >({});
+
+  const currentBaseAuditReport = baseAuditReportByTemplate[template.id] || null;
+  const currentPreAuditBackup = preAuditExamBackupByTemplate[template.id] || null;
+
   // Shuffler controls (Frontend-only, zero API cost)
   const [examCodes, setExamCodes] = useState<[string, string, string, string]>(
     template.defaultExamCodes
@@ -1600,6 +1631,7 @@ export function ProvincialExamTemplatePanel({
   useEffect(() => {
     setExamCodes(template.defaultExamCodes);
     setGenError(null);
+    setBaseAuditError(null);
     setPreviewShuffledIdx(0);
     setOptionalSelection(
       template.optionalSelectionRules
@@ -1666,9 +1698,80 @@ export function ProvincialExamTemplatePanel({
   // =========================================================================
   // GENERATE BASE EXAM VIA EXISTING GEMINI API SERVICE (BYOK)
   // =========================================================================
+  const handleVerifyBaseExam = async (
+    examOverride?: ProvincialExamData,
+    templateOverride?: ProvincialExamTemplate
+  ) => {
+    const tpl = templateOverride || template;
+    const targetExam = examOverride || examsByTemplate[tpl.id];
+    if (!targetExam) return;
+
+    setIsAuditingBaseExam(true);
+    setBaseAuditError(null);
+    setBaseAuditProgressPercent(8);
+    setBaseAuditProgressText(
+      `AI đang tự giải độc lập & thẩm định chuẩn xác 100% Đề gốc ${tpl.provinceShort}...`
+    );
+
+    try {
+      const { updatedExam, report, appliedCount } = await auditProvincialExamWithAI(
+        targetExam,
+        {
+          subject: tpl.subject || "Toán học",
+          grade: tpl.grade,
+          examName: tpl.examTitle,
+          saMaxChars: tpl.saMaxChars || 0,
+          batchSize: 10,
+          onProgress: (msg, percent) => {
+            setBaseAuditProgressText(msg);
+            setBaseAuditProgressPercent(percent);
+          },
+        }
+      );
+
+      setBaseAuditReportByTemplate((prev) => ({ ...prev, [tpl.id]: report }));
+
+      if (appliedCount > 0) {
+        setPreAuditExamBackupByTemplate((prev) => ({
+          ...prev,
+          [tpl.id]: targetExam,
+        }));
+        setExamsByTemplate((prev) => ({ ...prev, [tpl.id]: updatedExam }));
+        showToast(
+          `✅ AI đã tự rà soát & sửa chuẩn xác ${appliedCount} câu vào Đề gốc và đồng bộ ngay sang 04 mã đề trộn!`
+        );
+      } else {
+        setPreAuditExamBackupByTemplate((prev) => ({ ...prev, [tpl.id]: null }));
+        showToast(
+          `✅ AI đã kiểm tra độc lập ${report.totalChecked} câu — Đề gốc & 04 mã đề trộn đạt chuẩn xác 100%!`
+        );
+      }
+    } catch (err: any) {
+      setBaseAuditError(
+        err?.message || "Không thể kết nối AI thẩm định đề gốc. Vui lòng thử lại."
+      );
+    } finally {
+      setIsAuditingBaseExam(false);
+      setBaseAuditProgressPercent(100);
+    }
+  };
+
+  const handleUndoBaseExamAudit = () => {
+    const backup = preAuditExamBackupByTemplate[template.id];
+    if (!backup) return;
+    setExamsByTemplate((prev) => ({ ...prev, [template.id]: backup }));
+    setPreAuditExamBackupByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    setBaseAuditReportByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    showToast("↩️ Đã hoàn tác Đề gốc (và 04 mã đề trộn) về trạng thái trước khi AI tự sửa.");
+  };
+
   const handleGenerateBaseExam = async () => {
     setIsGenerating(true);
     setGenError(null);
+    setBaseAuditError(null);
+    setBaseAuditReportByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    setPreAuditExamBackupByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    let generatedForAudit: ProvincialExamData | null = null;
     try {
       const { systemInstruction, prompt } = buildGeminiSpecPrompt(
         template,
@@ -1681,7 +1784,12 @@ export function ProvincialExamTemplatePanel({
       const normalized = parseAiExamPayload(parsedObj, template);
       setExamsByTemplate((prev) => ({ ...prev, [template.id]: normalized }));
       setActiveTab("base_exam");
-      showToast("Đã sinh đề gốc chuẩn đặc tả & lời giải chi tiết!");
+      generatedForAudit = normalized;
+      showToast(
+        autoVerifyBaseExam
+          ? "Đã sinh đề gốc — AI đang tự động rà soát & thẩm định Toán học 100%..."
+          : "Đã sinh đề gốc chuẩn đặc tả & lời giải chi tiết!"
+      );
     } catch (err: any) {
       setGenError(
         err?.message ||
@@ -1689,6 +1797,10 @@ export function ProvincialExamTemplatePanel({
       );
     } finally {
       setIsGenerating(false);
+    }
+
+    if (generatedForAudit && autoVerifyBaseExam) {
+      void handleVerifyBaseExam(generatedForAudit, template);
     }
   };
 
@@ -3377,27 +3489,68 @@ export function ProvincialExamTemplatePanel({
                   Tự động truyền chính xác từng mã câu/lệnh, ràng buộc liên bài Đúng/Sai{template.hasCompetencyCodes ? ", mã Năng lực TD/GQ/MH" : ""}{template.saMaxChars ? `, giới hạn tối đa ${template.saMaxChars} kí tự P.III` : ""}{template.referenceExamStyle ? `, khuôn mẫu ${template.referenceExamStyle.codeTitle}` : ""} vào Gemini API (BYOK).
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={handleGenerateBaseExam}
-                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all shrink-0"
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Đang sinh đề chuẩn Sở {template.provinceShort}...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>
-                      {baseExam ? "Sinh lại Đề gốc mới (Gemini AI)" : "Sinh Đề gốc theo Đặc tả (Gemini AI)"}
-                    </span>
-                  </>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {baseExam && (
+                  <button
+                    type="button"
+                    disabled={isAuditingBaseExam || isGenerating}
+                    onClick={() => handleVerifyBaseExam()}
+                    className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                    title="AI tự giải độc lập từng câu hỏi, tự phát hiện và chỉnh sửa ngay sai sót Toán học & đáp án (tự đồng bộ cả 04 mã đề trộn)"
+                  >
+                    {isAuditingBaseExam ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Đang thẩm định...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>AI Kiểm tra &amp; Sửa đề 100%</span>
+                      </>
+                    )}
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  disabled={isGenerating || isAuditingBaseExam}
+                  onClick={handleGenerateBaseExam}
+                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang sinh đề chuẩn Sở {template.provinceShort}...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {baseExam ? "Sinh lại Đề gốc mới (Gemini AI)" : "Sinh Đề gốc theo Đặc tả (Gemini AI)"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+
+            <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-purple-50/80 border border-purple-200 cursor-pointer hover:bg-purple-50 transition-colors">
+              <input
+                type="checkbox"
+                checked={autoVerifyBaseExam}
+                onChange={(e) => setAutoVerifyBaseExam(e.target.checked)}
+                className="w-4 h-4 text-purple-600 rounded border-purple-300 mt-0.5 shrink-0"
+              />
+              <div className="text-xs leading-relaxed">
+                <span className="font-extrabold text-purple-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-purple-600 shrink-0" />
+                  AI tự động thẩm định chất lượng Toán học &amp; tự chỉnh sửa sai sót 100% ngay sau khi sinh đề
+                </span>
+                <span className="text-purple-800/90 block mt-0.5">
+                  Kiểm tra độc lập đáp án duy nhất Phần I, từng ý Đúng/Sai Phần II, giá trị làm tròn/kí tự Phần III và lời giải Tự luận — tự cập nhật ngay sang Đề gốc &amp; cả 04 mã đề trộn.
+                </span>
+              </div>
+            </label>
 
             {/* Optional 1*, 1**, 1*** Chapter Selector & Randomizer (Tây Ninh) */}
             {template.optionalSelectionRules && optionalSelection && (() => {
@@ -3681,6 +3834,21 @@ export function ProvincialExamTemplatePanel({
               </div>
             )}
           </div>
+
+          <ExamQualityAuditPanel
+            isAuditing={isAuditingBaseExam}
+            progressText={baseAuditProgressText}
+            progressPercent={baseAuditProgressPercent}
+            error={baseAuditError}
+            report={currentBaseAuditReport}
+            canUndo={Boolean(currentPreAuditBackup)}
+            onUndo={handleUndoBaseExamAudit}
+            onRetry={() => handleVerifyBaseExam()}
+            onDismiss={() => {
+              setBaseAuditError(null);
+              setBaseAuditReportByTemplate((prev) => ({ ...prev, [template.id]: null }));
+            }}
+          />
 
           {!baseExam ? (
             <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2.5">

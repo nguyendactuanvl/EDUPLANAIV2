@@ -984,6 +984,8 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/solve-exercise',
   '/api/solve-full-exam',
   '/api/verify-exercise-solution',
+  '/api/verify-full-exam-solution',
+  '/api/verify-generated-exam',
   '/api/translate-exercise-solution',
   '/api/analyze-student-mistakes',
   '/api/extract-file-text',

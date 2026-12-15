@@ -98,10 +98,251 @@ const getAuditBlockSection = (text: string, pos: number): string => {
   return normalizeAuditSection(matches[matches.length - 1][0]);
 };
 
+const normalizeAnswerForCompare = (raw?: string): string => {
+  if (!raw) return '';
+  return raw
+    .replace(/[*`]/g, '')
+    .replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn(?:\s*đáp\s*án)?|đáp\s*số|kết\s*quả|final\s*answer|correct\s*answer|answer)\s*:?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+
+/**
+ * Guarantees that the answer line right ABOVE "- **Lời giải:**" / "- **Solution:**"
+ * inside a question block matches `correctedAnswer` 100%, even if the LLM forgot to
+ * update that top answer line when rewriting the solution body.
+ */
+const enforceAnswerLineAboveSolution = (
+  blockMd: string,
+  correctedAnswer: string,
+  isEnglish: boolean
+): string => {
+  const cleanAns = (correctedAnswer || '').trim();
+  if (!blockMd || !cleanAns) return blockMd;
+
+  // Match the first answer line inside the question block (before or above Lời giải / Solution)
+  const solHeadingMatch = blockMd.match(
+    /(?:^|\n)[ \t]*(?:[-*•]\s*)?\*{0,2}(?:Lời\s*giải|Hướng\s*dẫn\s*giải|Detailed\s*Solution|Solution)\s*:?\*{0,2}/i
+  );
+  const searchEnd = solHeadingMatch && typeof solHeadingMatch.index === 'number'
+    ? solHeadingMatch.index
+    : blockMd.length;
+
+  const upperPart = blockMd.slice(0, searchEnd);
+  const lowerPart = blockMd.slice(searchEnd);
+
+  const ansLineRe =
+    /(^|\n)([ \t]*(?:[-*•]\s*)?\*{0,2}(?:Đáp\s*án\s*đúng|Đáp\s*án|Đáp\s*số|Chọn\s*đáp\s*án|Chọn|Final\s*Answer|Correct\s*Answer|Answer)\s*:?\*{0,2}[ \t]*:?[ \t]*)([^\n]*)/i;
+
+  if (ansLineRe.test(upperPart)) {
+    const updatedUpper = upperPart.replace(ansLineRe, (_m, lead, label) => {
+      // Preserve clean colon formatting after label
+      const cleanLabel = label.replace(/:+\s*$/, ': ').replace(/\*{2}\s*:\s*$/, ':** ');
+      const sep = cleanLabel.endsWith(' ') ? '' : ' ';
+      return `${lead}${cleanLabel}${sep}${cleanAns}`;
+    });
+    return updatedUpper + lowerPart;
+  }
+
+  // If no answer line existed above Lời giải / Solution, insert it right above Lời giải / Solution
+  if (solHeadingMatch && typeof solHeadingMatch.index === 'number') {
+    const answerBullet = isEnglish
+      ? `- **Final Answer:** ${cleanAns}`
+      : `- **Đáp án đúng:** ${cleanAns}`;
+    const trimmedUpper = upperPart.replace(/\s+$/, '');
+    const trimmedLower = lowerPart.replace(/^\n+/, '');
+    return `${trimmedUpper}\n${answerBullet}\n${trimmedLower}`;
+  }
+
+  // Fallback: replace any answer line anywhere in the block
+  if (ansLineRe.test(blockMd)) {
+    return blockMd.replace(ansLineRe, (_m, lead, label) => {
+      const cleanLabel = label.replace(/:+\s*$/, ': ').replace(/\*{2}\s*:\s*$/, ':** ');
+      const sep = cleanLabel.endsWith(' ') ? '' : ' ';
+      return `${lead}${cleanLabel}${sep}${cleanAns}`;
+    });
+  }
+
+  return blockMd;
+};
+
+/**
+ * Extracts the answer value from a question block's "- **Đáp án đúng:** ..." line (if any).
+ */
+const extractAnswerLineFromBlock = (blockMd: string): string => {
+  const m = blockMd.match(
+    /(?:^|\n)[ \t]*(?:[-*•]\s*)?\*{0,2}(?:Đáp\s*án\s*đúng|Đáp\s*án|Đáp\s*số|Final\s*Answer|Correct\s*Answer|Answer)\s*:?\*{0,2}[ \t]*:?[ \t]*([^\n]+)/i
+  );
+  return m ? m[1].replace(/^\*{1,2}|\*{1,2}$/g, '').trim() : '';
+};
+
+/**
+ * Synchronizes a question's corrected answer inside "## Bảng đáp án nhanh" / "## Quick Answer Key"
+ * across horizontal tables, vertical tables, True/False 4-row tables, and bulleted quick-answer lists.
+ */
+const syncAnswerInQuickTable = (
+  markdown: string,
+  qNum: string,
+  targetSec: string,
+  correctedAnswer: string
+): string => {
+  const cleanAnswer = (correctedAnswer || '').replace(/\|/g, '/').trim();
+  if (!markdown || !qNum || !cleanAnswer) return markdown;
+
+  const ansSecRe = /(##{1,2}\s*(?:Bảng đáp án|Quick Answer Key|Đáp án nhanh)[\s\S]*?)(?=\n##\s|$)/gi;
+  return markdown.replace(ansSecRe, (tableSection) => {
+    const lines = tableSection.split('\n');
+    const qCellRe = new RegExp(`^\\*{0,2}(?:Câu|Bài|Question)?\\s*${qNum}[\\.:\\)]?\\*{0,2}$`, 'i');
+    const sepRowRe = /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
+
+    const splitRow = (line: string): string[] | null => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return null;
+      return trimmed.slice(1, -1).split('|').map((c) => c.trim());
+    };
+    const joinRow = (cells: string[]): string => `| ${cells.join(' | ')} |`;
+
+    let curSec = '';
+    let updatedAny = false;
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const secMatch = line.match(/(?:PHẦN|PART)\s*(IV|III|II|I|[1-4])\b/i);
+      if (secMatch) {
+        curSec = normalizeAuditSection(secMatch[1]);
+      }
+
+      // Detect start of a GFM table: header line followed by separator line
+      if (i + 1 < lines.length && splitRow(line) && sepRowRe.test(lines[i + 1])) {
+        const headerIdx = i;
+        const headerCells = splitRow(lines[headerIdx])!;
+        let endIdx = i + 2;
+        while (endIdx < lines.length && splitRow(lines[endIdx])) {
+          endIdx++;
+        }
+
+        const sectionMatches = !targetSec || !curSec || curSec === targetSec;
+        if (sectionMatches) {
+          // Case 1: Horizontal table where question numbers sit in the header row (colIdx >= 1)
+          const colIdx = headerCells.findIndex((cell, idx) => idx >= 1 && qCellRe.test(cell));
+          if (colIdx >= 1 && endIdx > headerIdx + 2) {
+            const dataRows = lines.slice(headerIdx + 2, endIdx).map((r) => splitRow(r)!);
+            const normTfLabel = (rawCell: string) =>
+              rawCell
+                .replace(/[\*\.\)\:\s]/g, '')
+                .replace(/^ý/i, '')
+                .toLowerCase();
+            const isTrueFalseTable =
+              dataRows.length >= 4 &&
+              normTfLabel(dataRows[0]?.[0] || '') === 'a' &&
+              normTfLabel(dataRows[1]?.[0] || '') === 'b';
+
+            if (isTrueFalseTable) {
+              const tfMap: Record<string, string> = {};
+              const keyed = [
+                ...cleanAnswer.matchAll(
+                  /(?:^|[\s,;\.\(\|\/])([abcd])\s*[\)\.\:\-]\s*(Đúng|Sai|Đ|S|True|False|T|F)(?=$|[\s,;\.\-\)\|\/])/gi
+                ),
+              ];
+              for (const m of keyed) {
+                const val = /^(?:Đ|Đúng|T|True)/i.test(m[2]) ? 'Đ' : 'S';
+                tfMap[m[1].toLowerCase()] = val;
+              }
+              if (Object.keys(tfMap).length === 0) {
+                const seq = [
+                  ...cleanAnswer.matchAll(
+                    /(?:^|[\s,;\.\:\-\(\|\/])(Đúng|Sai|Đ|S|True|False|T|F)(?=$|[\s,;\.\-\)\|\/])/gi
+                  ),
+                ];
+                if (seq.length === 4) {
+                  ['a', 'b', 'c', 'd'].forEach((k, idx) => {
+                    tfMap[k] = /^(?:Đ|Đúng|T|True)/i.test(seq[idx][1]) ? 'Đ' : 'S';
+                  });
+                }
+              }
+              if (Object.keys(tfMap).length > 0) {
+                for (let r = headerIdx + 2; r < endIdx; r++) {
+                  const rowCells = splitRow(lines[r]);
+                  if (!rowCells || colIdx >= rowCells.length) continue;
+                  const label = normTfLabel(rowCells[0]);
+                  if (tfMap[label]) {
+                    rowCells[colIdx] = tfMap[label];
+                    lines[r] = joinRow(rowCells);
+                    updatedAny = true;
+                  }
+                }
+                if (updatedAny) break;
+              }
+            } else {
+              // Single answer row below header (e.g. | Chọn | A | ... | or | Đáp án | 12 | ... |)
+              let targetRowIdx = headerIdx + 2;
+              for (let r = headerIdx + 2; r < endIdx; r++) {
+                const rowCells = splitRow(lines[r]);
+                if (
+                  rowCells &&
+                  /^(?:Chọn|Đáp\s*án(?:\s*đúng)?|Đáp\s*số|Answer|Key|KQ|Kết\s*quả)$/i.test(
+                    rowCells[0].replace(/[\*\:]/g, '').trim()
+                  )
+                ) {
+                  targetRowIdx = r;
+                  break;
+                }
+              }
+              const rowCells = splitRow(lines[targetRowIdx]);
+              if (rowCells && colIdx < rowCells.length) {
+                rowCells[colIdx] = cleanAnswer;
+                lines[targetRowIdx] = joinRow(rowCells);
+                updatedAny = true;
+                break;
+              }
+            }
+          } else {
+            // Case 2: Vertical table where each data row starts with | Câu N | Answer |
+            for (let r = headerIdx + 2; r < endIdx; r++) {
+              const rowCells = splitRow(lines[r]);
+              if (rowCells && rowCells.length >= 2 && qCellRe.test(rowCells[0])) {
+                rowCells[1] = cleanAnswer;
+                lines[r] = joinRow(rowCells);
+                updatedAny = true;
+                break;
+              }
+            }
+            if (updatedAny) break;
+          }
+        }
+
+        i = endIdx;
+        continue;
+      }
+
+      // Case 3: Bulleted/inline quick answer line (e.g. "- **Câu 8:** A" or "Câu 8: B")
+      const sectionMatchesInline = !targetSec || !curSec || curSec === targetSec;
+      if (sectionMatchesInline) {
+        const inlineAnsRe = new RegExp(
+          `^([ \\t]*(?:[-*•]\\s*)?\\*{0,2}(?:Câu|Bài|Question)\\s+${qNum}\\b\\*{0,2}\\s*[:\\-\\.]\\s*)(.+)$`,
+          'i'
+        );
+        if (inlineAnsRe.test(line)) {
+          lines[i] = line.replace(inlineAnsRe, `$1${cleanAnswer}`);
+          updatedAny = true;
+          break;
+        }
+      }
+
+      i++;
+    }
+
+    return lines.join('\n');
+  });
+};
+
 const patchExamBatchWithFindings = (
   batchMd: string,
   findings: ExamAuditFinding[],
-  imgs: string[]
+  imgs: string[],
+  isEnglish: boolean = false
 ): { updatedMd: string; appliedCount: number; updatedFindings: ExamAuditFinding[] } => {
   let updated = batchMd;
   let appliedCount = 0;
@@ -109,9 +350,22 @@ const patchExamBatchWithFindings = (
 
   for (const rawFinding of findings) {
     const finding: ExamAuditFinding = { ...rawFinding, applied: false };
-    if (finding.isCorrect || !finding.correctedBlockMarkdown.trim()) {
+    const hasAnswerChange = Boolean(
+      finding.correctedAnswer &&
+      (!finding.originalAnswer ||
+        normalizeAnswerForCompare(finding.correctedAnswer) !== normalizeAnswerForCompare(finding.originalAnswer))
+    );
+    const hasCorrectedBlock = Boolean(finding.correctedBlockMarkdown && finding.correctedBlockMarkdown.trim());
+    const needsFix = !finding.isCorrect || hasAnswerChange || hasCorrectedBlock;
+
+    if (!needsFix) {
       updatedFindings.push(finding);
       continue;
+    }
+
+    // Ensure isCorrect reflects that a fix is being applied
+    if (hasAnswerChange || hasCorrectedBlock) {
+      finding.isCorrect = false;
     }
 
     const qNumMatch = finding.questionHeading.match(/(?:Câu|Bài|Question|Problem)\s*(\d+)/i);
@@ -128,6 +382,15 @@ const patchExamBatchWithFindings = (
     );
     const matches = Array.from(updated.matchAll(headingRe));
     if (matches.length === 0) {
+      // Even if the heading is in another batch, still sync the Quick Answer Key if present in this batch
+      if (finding.correctedAnswer) {
+        const synced = syncAnswerInQuickTable(updated, qNum, targetSec, finding.correctedAnswer);
+        if (synced !== updated) {
+          updated = synced;
+          finding.applied = true;
+          appliedCount += 1;
+        }
+      }
       updatedFindings.push(finding);
       continue;
     }
@@ -155,149 +418,44 @@ const patchExamBatchWithFindings = (
       candidates[0];
 
     if (chosen) {
-      let replacement = restoreOriginalImages(finding.correctedBlockMarkdown.trim(), imgs);
-      // Guarantee every original <img> in the replaced block stays intact even if AI omitted a token
-      const oldImgs = chosen.block.match(/<img\b[^>]*\/?>/gi) || [];
-      const missingOldImgs = oldImgs.filter((tag) => !replacement.includes(tag));
-      if (missingOldImgs.length > 0) {
-        const imgBundle = `\n\n${missingOldImgs.join('\n\n')}\n\n`;
-        const optMatch = replacement.match(/\n[ \t]*(?:[-*•]\s*)?\*{0,2}(?:A[\.\)]|a\)|Đáp\s*án|Lời\s*giải|Final\s*Answer|Solution)/i);
-        if (optMatch && typeof optMatch.index === 'number') {
-          replacement = replacement.slice(0, optMatch.index) + imgBundle + replacement.slice(optMatch.index);
-        } else {
-          replacement = `${replacement}${imgBundle}`;
+      let replacement = '';
+      if (hasCorrectedBlock) {
+        replacement = restoreOriginalImages(finding.correctedBlockMarkdown.trim(), imgs);
+        // Guarantee every original <img> in the replaced block stays intact even if AI omitted a token
+        const oldImgs = chosen.block.match(/<img\b[^>]*\/?>/gi) || [];
+        const missingOldImgs = oldImgs.filter((tag) => !replacement.includes(tag));
+        if (missingOldImgs.length > 0) {
+          const imgBundle = `\n\n${missingOldImgs.join('\n\n')}\n\n`;
+          const optMatch = replacement.match(/\n[ \t]*(?:[-*•]\s*)?\*{0,2}(?:A[\.\)]|a\)|Đáp\s*án|Lời\s*giải|Final\s*Answer|Solution)/i);
+          if (optMatch && typeof optMatch.index === 'number') {
+            replacement = replacement.slice(0, optMatch.index) + imgBundle + replacement.slice(optMatch.index);
+          } else {
+            replacement = `${replacement}${imgBundle}`;
+          }
         }
+        // Deterministically enforce that the "- **Đáp án đúng:**" line right ABOVE "- **Lời giải:**" matches correctedAnswer
+        if (finding.correctedAnswer) {
+          replacement = enforceAnswerLineAboveSolution(replacement, finding.correctedAnswer, isEnglish);
+        }
+      } else if (finding.correctedAnswer) {
+        // AI returned a correctedAnswer without rewriting the whole block: still update the top answer line above the solution!
+        replacement = enforceAnswerLineAboveSolution(chosen.block, finding.correctedAnswer, isEnglish);
       }
 
-      updated = updated.slice(0, chosen.start) + replacement + updated.slice(chosen.end);
-      finding.applied = true;
-      appliedCount += 1;
+      if (replacement) {
+        updated = updated.slice(0, chosen.start) + replacement + updated.slice(chosen.end);
+        finding.applied = true;
+        appliedCount += 1;
 
-      // Also update matching cell in "## Bảng đáp án nhanh" / "## Quick Answer Key" if present in this batch.
-      // Supports both horizontal tables (| Câu | 1 | 2 | ... | 8 | ... | / | Chọn | A | ... |)
-      // and vertical tables (| Câu 8 | A |) without ever overwriting header column numbers.
-      if (finding.correctedAnswer && finding.correctedAnswer !== finding.originalAnswer) {
-        const ansSecRe = /(##\s*(?:Bảng đáp án|Quick Answer Key)[\s\S]*?)(?=\n##\s|$)/i;
-        updated = updated.replace(ansSecRe, (tableSection) => {
-          const lines = tableSection.split('\n');
-          const cleanAnswer = finding.correctedAnswer.replace(/\|/g, '/').trim();
-          const qCellRe = new RegExp(`^\\*{0,2}(?:Câu|Bài|Question)?\\s*${qNum}\\*{0,2}$`, 'i');
-          const sepRowRe = /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
-
-          const splitRow = (line: string): string[] | null => {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return null;
-            return trimmed.slice(1, -1).split('|').map((c) => c.trim());
-          };
-          const joinRow = (cells: string[]): string => `| ${cells.join(' | ')} |`;
-
-          let curSec = '';
-          let i = 0;
-          while (i < lines.length) {
-            const line = lines[i];
-            const secMatch = line.match(/(?:PHẦN|PART)\s*(IV|III|II|I|[1-4])\b/i);
-            if (secMatch) {
-              curSec = normalizeAuditSection(secMatch[1]);
-            }
-
-            // Detect start of a GFM table: header line followed by separator line
-            if (i + 1 < lines.length && splitRow(line) && sepRowRe.test(lines[i + 1])) {
-              const headerIdx = i;
-              const headerCells = splitRow(lines[headerIdx])!;
-              let endIdx = i + 2;
-              while (endIdx < lines.length && splitRow(lines[endIdx])) {
-                endIdx++;
-              }
-
-              const sectionMatches = !targetSec || !curSec || curSec === targetSec;
-              if (sectionMatches) {
-                // Case 1: Horizontal table where question numbers sit in the header row (colIdx >= 1)
-                const colIdx = headerCells.findIndex((cell, idx) => idx >= 1 && qCellRe.test(cell));
-                if (colIdx >= 1 && endIdx > headerIdx + 2) {
-                  const dataRows = lines.slice(headerIdx + 2, endIdx).map((r) => splitRow(r)!);
-                  const isTrueFalseTable =
-                    dataRows.length >= 4 &&
-                    /^a$/i.test(dataRows[0]?.[0] || '') &&
-                    /^b$/i.test(dataRows[1]?.[0] || '');
-
-                  if (isTrueFalseTable) {
-                    // Parse True/False answers like "a) Đ, b) S, c) Đ, d) S" or "Đ-S-Đ-S"
-                    const tfMap: Record<string, string> = {};
-                    const keyed = [
-                      ...cleanAnswer.matchAll(
-                        /(?:^|[\s,;\.\(\|\/])([abcd])\s*[\)\.\:\-]\s*(Đúng|Sai|Đ|S|True|False|T|F)(?=$|[\s,;\.\-\)\|\/])/gi
-                      ),
-                    ];
-                    for (const m of keyed) {
-                      const val = /^(?:Đ|Đúng|T|True)/i.test(m[2]) ? 'Đ' : 'S';
-                      tfMap[m[1].toLowerCase()] = val;
-                    }
-                    if (Object.keys(tfMap).length === 0) {
-                      const seq = [
-                        ...cleanAnswer.matchAll(
-                          /(?:^|[\s,;\.\:\-\(\|\/])(Đúng|Sai|Đ|S|True|False|T|F)(?=$|[\s,;\.\-\)\|\/])/gi
-                        ),
-                      ];
-                      if (seq.length === 4) {
-                        ['a', 'b', 'c', 'd'].forEach((k, idx) => {
-                          tfMap[k] = /^(?:Đ|Đúng|T|True)/i.test(seq[idx][1]) ? 'Đ' : 'S';
-                        });
-                      }
-                    }
-                    if (Object.keys(tfMap).length > 0) {
-                      for (let r = headerIdx + 2; r < endIdx; r++) {
-                        const rowCells = splitRow(lines[r]);
-                        if (!rowCells || colIdx >= rowCells.length) continue;
-                        const label = rowCells[0].replace(/[\*\.\)]/g, '').trim().toLowerCase();
-                        if (tfMap[label]) {
-                          rowCells[colIdx] = tfMap[label];
-                          lines[r] = joinRow(rowCells);
-                        }
-                      }
-                      break;
-                    }
-                  } else {
-                    // Single answer row below header (e.g. | Chọn | A | ... | or | Đáp án | 12 | ... |)
-                    let targetRowIdx = headerIdx + 2;
-                    for (let r = headerIdx + 2; r < endIdx; r++) {
-                      const rowCells = splitRow(lines[r]);
-                      if (rowCells && /^(?:Chọn|Đáp án|Answer|Key|KQ)$/i.test(rowCells[0].replace(/\*/g, '').trim())) {
-                        targetRowIdx = r;
-                        break;
-                      }
-                    }
-                    const rowCells = splitRow(lines[targetRowIdx]);
-                    if (rowCells && colIdx < rowCells.length) {
-                      rowCells[colIdx] = cleanAnswer;
-                      lines[targetRowIdx] = joinRow(rowCells);
-                      break;
-                    }
-                  }
-                } else {
-                  // Case 2: Vertical table where each data row starts with | Câu N | Answer |
-                  let updatedVertical = false;
-                  for (let r = headerIdx + 2; r < endIdx; r++) {
-                    const rowCells = splitRow(lines[r]);
-                    if (rowCells && rowCells.length >= 2 && qCellRe.test(rowCells[0])) {
-                      rowCells[1] = cleanAnswer;
-                      lines[r] = joinRow(rowCells);
-                      updatedVertical = true;
-                      break;
-                    }
-                  }
-                  if (updatedVertical) break;
-                }
-              }
-
-              i = endIdx;
-              continue;
-            }
-
-            i++;
+        // Derive the final verified answer for syncing "## Bảng đáp án nhanh"
+        const effectiveCorrectedAnswer =
+          finding.correctedAnswer || extractAnswerLineFromBlock(replacement);
+        if (effectiveCorrectedAnswer) {
+          if (!finding.correctedAnswer) {
+            finding.correctedAnswer = effectiveCorrectedAnswer;
           }
-
-          return lines.join('\n');
-        });
+          updated = syncAnswerInQuickTable(updated, qNum, targetSec, effectiveCorrectedAnswer);
+        }
       }
     }
 
@@ -1279,7 +1437,8 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
         const { updatedMd, appliedCount, updatedFindings } = patchExamBatchWithFindings(
           batchMd,
           batchFindings,
-          imgs
+          imgs,
+          language === 'en'
         );
 
         if (appliedCount > 0) {
@@ -1290,6 +1449,33 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
         }
 
         allFindings.push(...updatedFindings);
+      }
+
+      // Cross-batch Quick Answer Key synchronization: if Batch 1 holds a combined answer table for questions in later batches, keep it 100% in sync!
+      const findingsWithAnswerChange = allFindings.filter(
+        (f) => !f.isCorrect && Boolean(f.correctedAnswer && f.correctedAnswer.trim())
+      );
+      if (findingsWithAnswerChange.length > 0 && updatedSections.length > 1) {
+        let crossSynced = false;
+        for (let sIdx = 0; sIdx < updatedSections.length; sIdx++) {
+          let secText = updatedSections[sIdx];
+          if (!/##{1,2}\s*(?:Bảng đáp án|Quick Answer Key|Đáp án nhanh)/i.test(secText)) continue;
+          for (const f of findingsWithAnswerChange) {
+            const qm = f.questionHeading.match(/(?:Câu|Bài|Question|Problem)\s*(\d+)/i);
+            if (!qm) continue;
+            const tSec = normalizeAuditSection(f.sectionLabel || f.questionHeading);
+            const nextSecText = syncAnswerInQuickTable(secText, qm[1], tSec, f.correctedAnswer);
+            if (nextSecText !== secText) {
+              secText = nextSecText;
+              crossSynced = true;
+            }
+          }
+          updatedSections[sIdx] = secText;
+        }
+        if (crossSynced) {
+          session.combinedSections = [...updatedSections];
+          setFullSolution(updatedSections.join('\n\n---\n\n'));
+        }
       }
 
       if (totalFixed > 0) {
@@ -1306,7 +1492,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
         summary:
           incorrectFindings.length === 0
             ? `AI đã tự giải lại độc lập ${totalChecked} câu hỏi — Không phát hiện sai sót nào!`
-            : `AI đã kiểm tra ${totalChecked} câu hỏi, phát hiện ${incorrectFindings.length} câu có sai sót và đã tự động cập nhật chuẩn xác ${totalFixed} câu vào bài giải.`,
+            : `AI đã kiểm tra ${totalChecked} câu hỏi, phát hiện ${incorrectFindings.length} câu có sai sót và đã tự động cập nhật đồng bộ cả Đáp án đúng (bảng đáp án nhanh & dòng đáp án phía trên lời giải) lẫn Lời giải chuẩn cho ${totalFixed} câu.`,
       });
     } catch (err: any) {
       setVerifyError(err?.message || 'Không thể hoàn tất kiểm tra lời giải lúc này. Thầy/cô vui lòng thử lại.');

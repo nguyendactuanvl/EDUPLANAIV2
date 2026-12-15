@@ -162,6 +162,57 @@ export const injectCroppedImageIntoSolution = (rawSolution: string, imgDataUrl: 
   return text;
 };
 
+const normalizeExerciseAnswerCmp = (raw?: string): string => {
+  if (!raw) return '';
+  return raw
+    .replace(/[*`]/g, '')
+    .replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn(?:\s*đáp\s*án)?|đáp\s*số|kết\s*quả|final\s*answer|correct\s*answer|answer)\s*:?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+
+/**
+ * Ensures any top answer line placed above the detailed solution (e.g. "**Đáp án đúng:** ...",
+ * "- **Đáp án đúng:** ...", "**Final Answer:** ...") is deterministically updated to `correctedAnswer`
+ * for single-problem solutions so the displayed answer above the solution never remains stale.
+ */
+const syncTopAnswerInExerciseSolution = (
+  solutionMd: string,
+  correctedAnswer: string,
+  originalAnswer?: string
+): string => {
+  const cleanAns = (correctedAnswer || '').trim();
+  if (!solutionMd || !cleanAns) return solutionMd;
+
+  // Avoid blindly overwriting multiple separate questions' answers if this document has >= 2 H3 questions
+  const questionHeadings = solutionMd.match(/(?:^|\n)###\s+(?:Câu|Bài|Question|Problem)\b/gi) || [];
+  if (questionHeadings.length > 1) {
+    return solutionMd;
+  }
+
+  const ansLineRe =
+    /(^|\n)([ \t]*(?:[-*•]\s*)?\*{0,2}(?:Đáp\s*án\s*đúng|Đáp\s*án|Đáp\s*số|Chọn\s*đáp\s*án|Chọn|Final\s*Answer|Correct\s*Answer|Answer)\s*:?\*{0,2}[ \t]*:?[ \t]*)([^\n]*)/gi;
+
+  const normNew = normalizeExerciseAnswerCmp(cleanAns);
+  const normOld = normalizeExerciseAnswerCmp(originalAnswer);
+
+  let replaced = false;
+  const updated = solutionMd.replace(ansLineRe, (full, lead, label, currentVal) => {
+    const normCur = normalizeExerciseAnswerCmp(currentVal);
+    if (normCur === normNew) return full;
+    if (!replaced && (!normOld || normCur === normOld || normCur.includes(normOld) || questionHeadings.length <= 1)) {
+      replaced = true;
+      const cleanLabel = label.replace(/:+\s*$/, ': ').replace(/\*{2}\s*:\s*$/, ':** ');
+      const sep = cleanLabel.endsWith(' ') ? '' : ' ';
+      return `${lead}${cleanLabel}${sep}${cleanAns}`;
+    }
+    return full;
+  });
+
+  return updated;
+};
+
 export function ExerciseSolver() {
   const [showCalculator, setShowCalculator] = useState(false);
   const [showGeoGebra, setShowGeoGebra] = useState(false);
@@ -202,6 +253,9 @@ export function ExerciseSolver() {
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifyResult, setVerifyResult] = useState<{
     isCorrect: boolean;
+    answerChanged?: boolean;
+    originalAnswer?: string;
+    correctedAnswer?: string;
     confidenceScore: number;
     summary: string;
     checks: { criterion: string; passed: boolean; detail: string }[];
@@ -967,7 +1021,7 @@ export function ExerciseSolver() {
     setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
   };
 
-  const handleVerifySolution = async (overrideSolution?: string, autoApplyOnError: boolean = false) => {
+  const handleVerifySolution = async (overrideSolution?: string, autoApplyOnError: boolean = true) => {
     const targetSolution = typeof overrideSolution === 'string' ? overrideSolution : solution;
     if (!targetSolution || isVerifyingSolution) return;
 
@@ -1028,17 +1082,54 @@ export function ExerciseSolver() {
         throw new Error('Dữ liệu kết quả kiểm tra chưa hợp lệ.');
       }
 
+      const hasAnswerChanged = Boolean(
+        result.answerChanged ||
+        (result.correctedAnswer &&
+          (!result.originalAnswer ||
+            normalizeExerciseAnswerCmp(result.correctedAnswer) !==
+              normalizeExerciseAnswerCmp(result.originalAnswer)))
+      );
+      if (hasAnswerChanged) {
+        result.answerChanged = true;
+        result.isCorrect = false;
+      }
+
       // Restore original image tags inside correctedSolution before saving to state
-      if (typeof result.correctedSolution === 'string' && result.correctedSolution.trim() && origImgs.length > 0) {
-        result.correctedSolution = result.correctedSolution.replace(/\[\[ORIG_IMG_(\d+)\]\]/g, (full: string, idxStr: string) => {
-          const idx = Number(idxStr);
-          return Number.isInteger(idx) && idx >= 0 && idx < origImgs.length ? origImgs[idx] : full;
-        });
+      if (typeof result.correctedSolution === 'string' && result.correctedSolution.trim()) {
+        if (origImgs.length > 0) {
+          result.correctedSolution = result.correctedSolution.replace(/\[\[ORIG_IMG_(\d+)\]\]/g, (full: string, idxStr: string) => {
+            const idx = Number(idxStr);
+            return Number.isInteger(idx) && idx >= 0 && idx < origImgs.length ? origImgs[idx] : full;
+          });
+        }
+        // Deterministically ensure the top answer line above the solution matches correctedAnswer
+        if (hasAnswerChanged && result.correctedAnswer) {
+          result.correctedSolution = syncTopAnswerInExerciseSolution(
+            result.correctedSolution,
+            result.correctedAnswer,
+            result.originalAnswer
+          );
+        }
+      } else if (hasAnswerChanged && result.correctedAnswer) {
+        // Fallback: if AI changed the answer without returning full correctedSolution, still sync the top answer line
+        const patched = syncTopAnswerInExerciseSolution(
+          targetSolution,
+          result.correctedAnswer,
+          result.originalAnswer
+        );
+        if (patched !== targetSolution) {
+          result.correctedSolution = patched;
+        }
       }
 
       setVerifyResult(result);
 
-      if (autoApplyOnError && !result.isCorrect && result.correctedSolution && result.correctedSolution.trim()) {
+      const shouldAutoApply =
+        autoApplyOnError &&
+        Boolean(result.correctedSolution && result.correctedSolution.trim()) &&
+        (!result.isCorrect || hasAnswerChanged || (Array.isArray(result.issues) && result.issues.length > 0));
+
+      if (shouldAutoApply) {
         await applyCorrectedSolutionText(result.correctedSolution, targetSolution, origImgs, true);
       }
     } catch (err: any) {
@@ -2880,6 +2971,20 @@ export function ExerciseSolver() {
                           <MathView content={verifyResult.summary} />
                         </ErrorBoundary>
                       </div>
+                      {verifyResult.answerChanged && (verifyResult.originalAnswer || verifyResult.correctedAnswer) && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                          {verifyResult.originalAnswer && (
+                            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 line-through">
+                              Đáp án cũ: {verifyResult.originalAnswer}
+                            </span>
+                          )}
+                          {verifyResult.correctedAnswer && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
+                              Đáp án đúng mới: {verifyResult.correctedAnswer}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2970,8 +3075,8 @@ export function ExerciseSolver() {
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80">
                     <span className="text-xs text-slate-700 font-medium">
                       {wasAutoCorrected
-                        ? 'AI đã tự động phát hiện sai sót và cập nhật bản lời giải chuẩn xác vào bài giải bên dưới.'
-                        : 'AI đã biên soạn lại bản lời giải chuẩn xác để thay thế các điểm sai sót vừa phát hiện.'}
+                        ? 'AI đã tự động phát hiện sai sót và cập nhật đồng bộ cả đáp án đúng (phía trên lời giải) lẫn toàn bộ lời giải chuẩn vào bài làm bên dưới.'
+                        : 'AI đã biên soạn lại bản lời giải chuẩn xác kèm đáp án đúng mới để thay thế các điểm sai sót vừa phát hiện.'}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {hasAppliedCorrection && preVerifyBackup && (

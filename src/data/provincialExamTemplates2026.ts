@@ -22,6 +22,7 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH15 } from "./provincialExamTemplate
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH16 } from "./provincialExamTemplates2026_batch16";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17 } from "./provincialExamTemplates2026_batch17";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18 } from "./provincialExamTemplates2026_batch18";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH19 } from "./provincialExamTemplates2026_batch19";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -81,7 +82,12 @@ export type ProvincialTemplateId =
   | "prov_na_2026_van12_ck1"
   | "prov_dng_2026_toan12_ck1"
   | "prov_dt_2026_toan12_ck1"
-  | "prov_gl_2026_toan12_ck1";
+  | "prov_gl_2026_toan12_ck1"
+  | "prov_hy_2026_toan9_ck1"
+  | "prov_hy_2026_van9_ck1"
+  | "prov_hy_2026_anh9_ck1"
+  | "prov_hy_2026_van12_ck1"
+  | "prov_hy_2026_anh12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -310,7 +316,7 @@ export interface ProvincialExamTemplate {
   semesterLabel?: string; // e.g. "Cuối HK1" | "Cuối HK2"
   schoolYear: string;
   grade: 5 | 9 | 10 | 11 | 12;
-  subject: "Toán" | "Ngữ văn" | "Tiếng Việt";
+  subject: "Toán" | "Ngữ văn" | "Tiếng Việt" | "Tiếng Anh";
   durationMinutes: number;
   legalBasis: string;
   totalQuestionsText: string;
@@ -2459,6 +2465,7 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH16,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH19,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
@@ -2470,7 +2477,8 @@ function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
 function getSubjectSortRank(subject: ProvincialExamTemplate["subject"]): number {
   if (subject === "Toán") return 1;
   if (subject === "Tiếng Việt") return 2;
-  return 3;
+  if (subject === "Ngữ văn") return 3;
+  return 4;
 }
 
 export type EducationLevelKey = "primary" | "thcs" | "thpt";

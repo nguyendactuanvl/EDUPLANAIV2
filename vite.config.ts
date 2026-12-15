@@ -58,6 +58,7 @@ export default defineConfig(() => {
         maxParallelFileOps: 1,
         output: {
           manualChunks(id) {
+            if (id.includes('provincialExamTemplates2026')) return 'data-provincial-2026';
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('three')) return 'vendor-three';
             if (id.includes('pdfjs-dist')) return 'vendor-pdfjs';
