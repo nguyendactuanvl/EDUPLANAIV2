@@ -5,8 +5,10 @@ import { useState, useEffect, useCallback } from 'react';
  * Optional properties ensure zero compilation errors on both Web (Vercel/Vite) and Electron.
  */
 export interface ElectronMathTypeExportPayload {
-  htmlOrLatexContent: string;
+  docxBase64: string;
   fileName: string;
+  /** Optional legacy field kept optional for backward compatibility */
+  htmlOrLatexContent?: string;
 }
 
 export interface ElectronMathTypeExportResult {
@@ -67,11 +69,49 @@ export function isMathTypeBackgroundExporting(): boolean {
   return mathTypeExportInFlight;
 }
 
+export function beginMathTypeBackgroundExport(message: string = MATHTYPE_LOADING_MESSAGE): void {
+  setMathTypeBackgroundState(true, message);
+  showMathTypeLoadingOverlay(message);
+}
+
+export function endMathTypeBackgroundExport(dismissToast: boolean = false): void {
+  if (dismissToast) {
+    hideMathTypeLoadingOverlay();
+  }
+  setMathTypeBackgroundState(false, null);
+}
+
 export function subscribeMathTypeExportState(listener: MathTypeBgListener): () => void {
   mathTypeBgListeners.add(listener);
   return () => {
     mathTypeBgListeners.delete(listener);
   };
+}
+
+/**
+ * Converts a .docx Blob to a pure Base64 string (without data:...;base64, prefix) safely for large files.
+ */
+export async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Không thể chuyển đổi file .docx sang Base64'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 /**
@@ -204,23 +244,75 @@ interface ParsedMathSegment {
   value: string;
 }
 
+function isWrappedInSingleBraceGroup(tex: string): boolean {
+  if (!tex.startsWith('{') || !tex.endsWith('}')) return false;
+  let depth = 0;
+  for (let i = 0; i < tex.length; i++) {
+    const ch = tex[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0 && i < tex.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/**
+ * Wraps inline math expressions that MathType Toggle TeX might otherwise misparse:
+ * - Single numbers: $10$ -> ${10}$, $-3,5$ -> ${-3,5}$
+ * - Intervals/segments starting with [: $[a; b]$ -> ${[a; b]}$
+ */
+export function wrapSpecialInlineMathForMathType(cleanInner: string): string {
+  if (!cleanInner) return '';
+  if (isWrappedInSingleBraceGroup(cleanInner)) return cleanInner;
+  if (/\\begin\s*\{/.test(cleanInner)) return cleanInner;
+
+  // 1. Bọc số đơn trong ngoặc nhọn (VD: 10, -5, 3.5, 3,5, 3{,}5 -> {10})
+  if (/^[+-]?\d+(?:(?:[.,]|\{,\})\d+)?$/.test(cleanInner)) {
+    return `{${cleanInner}}`;
+  }
+
+  // 2. Bọc khoảng/đoạn bắt đầu bằng [ trong ngoặc nhọn (VD: [a; b], [0; +\infty) -> {[a; b]})
+  if (cleanInner.startsWith('[')) {
+    return `{${cleanInner}}`;
+  }
+
+  return cleanInner;
+}
+
+/**
+ * Inserts a space after choice labels A. B. C. D. if immediately followed by opening $ (e.g., A.$x$ -> A. $x$).
+ */
+export function ensureSpaceAfterChoiceLabelsBeforeMath(text: string): string {
+  if (!text) return '';
+  return text.replace(/(^|[\s(\[>])([A-D]\.)(?=\$)/g, '$1$2 ');
+}
+
 /**
  * Preprocesses a single LaTeX math expression (without outer delimiters) for MathType Toggle TeX:
  * - Normalizes classic LaTeX macros (\dfrac -> \frac, \geqslant -> \geq, \leqslant -> \leq).
- * - Automatically extracts Vietnamese accented text inside \text{...}, \mathrm{...}, etc.
- *   (as well as naked accented Vietnamese words) outside $...$ delimiters so MathType Toggle TeX
- *   only ever sees pure ASCII math & standard LaTeX commands inside delimiters.
- * - Cleans redundant \quad / \qquad / spacing macros right before/after extracted text and moves
- *   enclosing parentheses around Vietnamese conditions (e.g. \quad (\text{với } n \ge 2)) outside $...$.
- *
- * Example:
- *   "u_n = u_1 + (n - 1)d \quad (\text{với } n \ge 2)"
- *   -> "$u_n = u_1 + (n - 1)d$ (với $n \ge 2$)"
+ * - Unwraps stray $...$ spans containing accented Vietnamese with NO LaTeX backslash command (currency $ leak).
+ * - Automatically extracts Vietnamese accented text inside \text{...}, \mathrm{...}, etc. outside $...$,
+ *   cleaning redundant \quad / \qquad spacing and moving enclosing parentheses around Vietnamese conditions outside $...$.
+ * - Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$) in braces.
  */
 export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean = false): string {
   if (!rawTex) return '';
 
-  const inner = normalizeClassicLatexForMathType(stripOuterMathDelimiters(rawTex.normalize('NFC')))
+  const normalizedRaw = rawTex.normalize('NFC');
+  const rawInner = normalizedRaw
+    .replace(/^(?:\$\$|\\\[|\\\(|(?<!\\)\$)+/, '')
+    .replace(/(?:\$\$|\\\]|\\\)|(?<!\\)\$)+$/, '');
+  const hadLeadingSpace = /^[ \t]+/.test(rawInner);
+  const hadTrailingSpace = /[ \t]+$/.test(rawInner);
+
+  const inner = normalizeClassicLatexForMathType(stripOuterMathDelimiters(normalizedRaw))
     .replace(/(?<!\\)\$/g, '')
     .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
     .replace(/[\r\n]+/g, ' ')
@@ -229,9 +321,15 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
   if (!inner) return '';
 
+  // Rule 4: Nếu cụm $...$ chứa chữ tiếng Việt có dấu nhưng KHÔNG chứa lệnh LaTeX (\) (do lẻ dấu $ tiền tệ),
+  // gỡ cặp $ để trả về văn bản thuần (giữ nguyên khoảng trắng biên để tránh dính chữ), tránh MathType nuốt chữ tiếng Việt.
+  if (VIETNAMESE_DIACRITIC_RE.test(inner) && !inner.includes('\\')) {
+    return `${hadLeadingSpace ? ' ' : ''}${inner}${hadTrailingSpace ? ' ' : ''}`;
+  }
+
   // Fast path: pure ASCII / standard math symbols (including ASCII units like \text{cm})
   if (!VIETNAMESE_DIACRITIC_RE.test(inner)) {
-    return isBlock ? `$$${inner}$$` : `$${inner}$`;
+    return isBlock ? `$$${inner}$$` : `$${wrapSpecialInlineMathForMathType(inner)}$`;
   }
 
   // Step 1: Tokenize inner LaTeX into math vs. Vietnamese text segments at top-level (braceDepth === 0, envDepth === 0)
@@ -523,7 +621,9 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
   for (let idx = 0; idx < cleaned.length; idx++) {
     const seg = cleaned[idx];
     if (seg.kind === 'math') {
-      const wrapped = useDisplayDelimiter ? `$$${seg.value}$$` : `$${seg.value}$`;
+      const wrapped = useDisplayDelimiter
+        ? `$$${seg.value}$$`
+        : `$${wrapSpecialInlineMathForMathType(seg.value)}$`;
       if (output && !/[\s(\[{]$/.test(output)) {
         output += ' ';
       }
@@ -551,12 +651,17 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
 /**
  * Preprocesses an entire HTML or plain-text string containing LaTeX delimiters
- * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron).
+ * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron):
+ * 1. Ensures space after A. B. C. D. before opening $.
+ * 2. Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$).
+ * 3. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
+ * 4. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
  */
 export function preprocessLatexStringForMathType(content: string): string {
   if (!content) return '';
 
-  return content
+  const spaced = ensureSpaceAfterChoiceLabelsBeforeMath(content);
+  const processed = spaced
     .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
       preprocessMathTokenForMathType(inner, true)
     )
@@ -569,6 +674,8 @@ export function preprocessLatexStringForMathType(content: string): string {
     .replace(/(?<!\$)\$(?!\$)([^$\r\n]+?)(?<!\$)\$(?!\$)/g, (_m, inner: string) =>
       preprocessMathTokenForMathType(inner, false)
     );
+
+  return ensureSpaceAfterChoiceLabelsBeforeMath(processed);
 }
 
 /**
@@ -851,39 +958,32 @@ export function showMathTypeElectronSuccessToast(filePath?: string): void {
   });
 }
 
-export interface RunElectronMathTypeOptions {
-  element: HTMLElement;
+export interface SendDocxBlobToElectronOptions {
+  docxBlob: Blob;
   fileName: string;
-  htmlOrLatexContent?: string;
   timeoutMs?: number;
+  alreadyMarkedInFlight?: boolean;
   fallbackToOmml: () => Promise<unknown>;
   onStatusChange?: (status: string | null) => void;
 }
 
 /**
- * Case A orchestrator:
- * - Checks window.electronAPI.checkMathTypeAvailable() and window.electronAPI.exportMathTypeDocx.
- * - If unavailable (Web or MathType not installed), returns { handled: false } so caller executes Case B.
- * - If available, displays "Đang chuyển đổi công thức sang MathType...", invokes Electron conversion
- *   with timeout protection, and automatically falls back to OMML + notifies user if it fails or times out.
+ * Sends a complete .docx Blob (built in 'latex' mode preserving A4 layout, headers, tables, PNG graphs,
+ * and pure cleaned LaTeX $...$ / $$...$$ with zero <m:oMath>) as Base64 to Electron's MathType bridge.
+ *
+ * - Non-blocking bottom-right floating toast (never locks the UI).
+ * - Timeout defaults to 180000 ms (3 minutes).
+ * - Stops silently without OMML fallback if Electron returns "Đã hủy lưu file.".
+ * - Automatically falls back to OMML export with a gentle warning toast on error or timeout.
  */
-export async function runElectronMathTypeExportIfAvailable(
-  options: RunElectronMathTypeOptions
+export async function sendDocxBlobToElectronMathType(
+  options: SendDocxBlobToElectronOptions
 ): Promise<MathTypeExportAttemptResult> {
-  // Chống bấm đúp khi đang có tiến trình chuyển đổi MathType chạy nền
-  if (mathTypeExportInFlight) {
-    return {
-      handled: true,
-      mode: 'electron-mathtype',
-      success: false,
-      error: 'Đang chuyển đổi MathType ở chế độ nền',
-    };
-  }
-
-  const available = await checkElectronMathTypeAvailable();
   const exportFn = typeof window !== 'undefined' ? window.electronAPI?.exportMathTypeDocx : undefined;
-
-  if (!available || typeof exportFn !== 'function') {
+  if (typeof exportFn !== 'function') {
+    if (options.alreadyMarkedInFlight) {
+      endMathTypeBackgroundExport(true);
+    }
     return {
       handled: false,
       mode: 'web-latex-docx',
@@ -896,18 +996,24 @@ export async function runElectronMathTypeExportIfAvailable(
     ? options.fileName
     : `${options.fileName.replace(/\.(docx?|DOCX?)$/i, '')}.docx`;
 
-  setMathTypeBackgroundState(true, MATHTYPE_LOADING_MESSAGE);
-  showMathTypeLoadingOverlay(MATHTYPE_LOADING_MESSAGE);
+  if (!options.alreadyMarkedInFlight) {
+    if (mathTypeExportInFlight) {
+      return {
+        handled: true,
+        mode: 'electron-mathtype',
+        success: false,
+        error: 'Đang chuyển đổi MathType ở chế độ nền',
+      };
+    }
+    beginMathTypeBackgroundExport(MATHTYPE_LOADING_MESSAGE);
+  }
   options.onStatusChange?.(MATHTYPE_LOADING_MESSAGE);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const htmlOrLatexContent = options.htmlOrLatexContent
-      ? preprocessLatexStringForMathType(options.htmlOrLatexContent)
-      : extractCleanHtmlWithLatex(options.element);
-
+    const docxBase64 = await blobToBase64(options.docxBlob);
     const exportPromise = Promise.resolve(
-      exportFn({ htmlOrLatexContent, fileName: cleanFileName })
+      exportFn({ docxBase64, fileName: cleanFileName })
     );
 
     const result =
@@ -940,7 +1046,6 @@ export async function runElectronMathTypeExportIfAvailable(
     }
 
     const reason = (result?.error || 'lỗi xử lý MathType').trim();
-    // Nếu người dùng tự bấm Cancel trên hộp thoại Save Dialog -> đóng thông báo im lặng, không tải bản OMML
     if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
       hideMathTypeLoadingOverlay();
       setMathTypeBackgroundState(false, null);
@@ -993,6 +1098,50 @@ export async function runElectronMathTypeExportIfAvailable(
     setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
   }
+}
+
+export interface RunElectronMathTypeOptions {
+  element: HTMLElement;
+  fileName: string;
+  docxBlob?: Blob;
+  htmlOrLatexContent?: string;
+  timeoutMs?: number;
+  fallbackToOmml: () => Promise<unknown>;
+  onStatusChange?: (status: string | null) => void;
+}
+
+/**
+ * Backward-compatible orchestrator: prefers sending complete docxBase64 when docxBlob is provided.
+ */
+export async function runElectronMathTypeExportIfAvailable(
+  options: RunElectronMathTypeOptions
+): Promise<MathTypeExportAttemptResult> {
+  const available = await checkElectronMathTypeAvailable();
+  const exportFn = typeof window !== 'undefined' ? window.electronAPI?.exportMathTypeDocx : undefined;
+
+  if (!available || typeof exportFn !== 'function') {
+    return {
+      handled: false,
+      mode: 'web-latex-docx',
+      success: false,
+    };
+  }
+
+  if (options.docxBlob) {
+    return sendDocxBlobToElectronMathType({
+      docxBlob: options.docxBlob,
+      fileName: options.fileName,
+      timeoutMs: options.timeoutMs,
+      fallbackToOmml: options.fallbackToOmml,
+      onStatusChange: options.onStatusChange,
+    });
+  }
+
+  return {
+    handled: false,
+    mode: 'web-latex-docx',
+    success: false,
+  };
 }
 
 /**

@@ -59,11 +59,16 @@ import {
 import { getTikzSvg } from '../components/TikzRenderer';
 import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels } from './globalMath';
 import {
-  runElectronMathTypeExportIfAvailable,
+  checkElectronMathTypeAvailable,
+  isMathTypeBackgroundExporting,
+  beginMathTypeBackgroundExport,
+  endMathTypeBackgroundExport,
+  sendDocxBlobToElectronMathType,
   showMathTypeWebGuideToast,
   preprocessLatexStringForMathType,
   preprocessMathTokenForMathType,
-  hasVietnameseDiacritics,
+  wrapSpecialInlineMathForMathType,
+  ensureSpaceAfterChoiceLabelsBeforeMath,
 } from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
@@ -121,113 +126,29 @@ function isWrappedInSingleBraceGroup(tex: string): boolean {
  * không bị bỏ sót số hoặc chuỗi chữ cái thường.
  */
 function wrapInlineTexForMathType(cleanTex: string): string {
-  if (!cleanTex) return '';
-  if (isWrappedInSingleBraceGroup(cleanTex)) return cleanTex;
-  if (/\\begin\s*\{/.test(cleanTex)) return cleanTex;
-
-  const hasBackslashCmd = /\\[a-zA-Z]+/.test(cleanTex);
-  const startsWithNumberOrSign = /^[+-]?\d/.test(cleanTex);
-  const onlyTextOrUnitCmd =
-    hasBackslashCmd &&
-    !cleanTex
-      .replace(/\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}/g, '')
-      .replace(/\\(?:circ|degree|quad|qquad)(?![a-zA-Z])/g, '')
-      .match(/\\[a-zA-Z]+/);
-
-  if (!hasBackslashCmd || startsWithNumberOrSign || onlyTextOrUnitCmd) {
-    return `{${cleanTex}}`;
-  }
-  return cleanTex;
+  return wrapSpecialInlineMathForMathType(cleanTex);
 }
 
 /**
- * Chuẩn hóa toàn bộ nội dung LaTeX cho MathType trước khi tạo file .docx:
- * - Chuyển công thức display $$ ... $$ thành \[ ... \] (xóa khoảng trắng thừa ở 2 đầu bên trong).
- * - Giữ nguyên công thức inline $ ... $ và xóa khoảng trắng thừa sát dấu $ bên trong (ví dụ $ x^2 $ -> ${x^2}$).
- * - Bọc {} cho các công thức inline dạng chữ/số/tọa độ (${ABC}$, ${12}$, ${Oxy}$...) để MathType nhận diện chuẩn.
- * - Quy đổi các lệnh KaTeX/MathJax đặc thù sang chuẩn LaTeX cổ điển của MathType:
- *   \dfrac và \tfrac -> \frac, \geqslant -> \geq, \leqslant -> \leq.
+ * Chuẩn hóa toàn bộ nội dung LaTeX cho MathType Toggle TeX trước khi tạo file .docx ở chế độ 'latex':
+ * 1. Bọc số đơn trong ngoặc nhọn (VD: $10$ -> ${10}$).
+ * 2. Bọc các khoảng/đoạn bắt đầu bằng $[ trong ngoặc nhọn (VD: $[a; b]$ -> ${[a; b]}$).
+ * 3. Chèn dấu cách sau A. B. C. D. nếu dính sát vào $ mở (VD: A.$x$ -> A. $x$).
+ * 4. Gỡ cặp $ nếu cụm $...$ chứa chữ tiếng Việt có dấu nhưng không có lệnh LaTeX (\) (lẻ dấu $ tiền tệ).
+ * 5. Tách \text{...}/\mathrm{...} chứa chữ tiếng Việt có dấu ra ngoài cặp $...$ và xóa \quad/\qquad thừa.
  */
 export function normalizeLatexForMathType(text: string): string {
   if (!text) return '';
-
-  // 0. Tách toàn bộ chữ tiếng Việt có dấu trong \text{...}/\mathrm{...} ra ngoài cặp $...$ trước khi chuẩn hóa
-  let result = hasVietnameseDiacritics(text) ? preprocessLatexStringForMathType(text) : text;
-
-  // 1. Quy đổi các lệnh KaTeX/MathJax đặc thù sang chuẩn LaTeX cổ điển của MathType
-  result = normalizeLatexCommandsForMathType(result);
-
-  // 2. Giữ nguyên công thức display $$ ... $$ (xóa khoảng trắng thừa ở 2 đầu bên trong)
-  result = result.replace(/\$\$([\s\S]*?)\$\$/g, (_match, inner: string) => {
-    const cleanInner = normalizeLatexCommandsForMathType(inner)
-      .replace(/(?<!\\)\$/g, '')
-      .replace(/\\\[|\\\]/g, '')
-      .replace(/[\r\n]+/g, ' ')
-      .trim();
-    return cleanInner ? `$$${cleanInner}$$` : '';
-  });
-
-  // Chuẩn hóa các khối \[ ... \] sang $$ ... $$ (đồng nhất chuẩn $...$ và $$...$$)
-  result = result.replace(/\\\[([\s\S]*?)\\\]/g, (_match, inner: string) => {
-    const cleanInner = normalizeLatexCommandsForMathType(inner)
-      .replace(/(?<!\\)\$/g, '')
-      .replace(/\\\[|\\\]/g, '')
-      .replace(/[\r\n]+/g, ' ')
-      .trim();
-    return cleanInner ? `$$${cleanInner}$$` : '';
-  });
-
-  // Chuẩn hóa công thức inline \( ... \) sang $...$
-  result = result.replace(/\\\(([\s\S]*?)\\\)/g, (_match, inner: string) => {
-    const cleanInner = normalizeLatexCommandsForMathType(inner)
-      .replace(/(?<!\\)\$/g, '')
-      .replace(/\\\(|\\\)/g, '')
-      .replace(/[\r\n]+/g, ' ')
-      .trim();
-    return cleanInner ? `$${wrapInlineTexForMathType(cleanInner)}$` : '';
-  });
-
-  // 3. Giữ nguyên công thức inline $ ... $ và xóa khoảng trắng thừa sát dấu $ bên trong (ví dụ $ ABC $ -> ${ABC}$)
-  result = result.replace(/\$([^$\r\n]+?)\$/g, (_match, inner: string) => {
-    const cleanInner = normalizeLatexCommandsForMathType(inner)
-      .replace(/(?<!\\)\$/g, '')
-      .replace(/\\\[|\\\]/g, '')
-      .trim();
-    return cleanInner ? `$${wrapInlineTexForMathType(cleanInner)}$` : '';
-  });
-
-  return result;
+  return ensureSpaceAfterChoiceLabelsBeforeMath(preprocessLatexStringForMathType(text));
 }
 
 /**
- * Định dạng một token toán học đơn lẻ sang chuỗi chuẩn MathType ($...$ hoặc $$...$$).
- * Loại bỏ mọi dấu phân cách $ / \[ / \] thừa bên trong để lệnh Toggle TeX
- * của MathType không bao giờ bắt cặp sai xuyên qua hình ảnh hoặc đoạn văn khác.
+ * Định dạng một token toán học đơn lẻ sang chuỗi chuẩn MathType ($...$ hoặc $$...$$),
+ * áp dụng đầy đủ các quy tắc làm sạch cho Toggle TeX (số đơn, khoảng $[, gỡ $ tiền tệ, tách tiếng Việt).
  */
 function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
   if (!rawTex) return '';
-
-  // Nếu công thức chứa ký tự tiếng Việt có dấu (trong \text{...}, \mathrm{...} hoặc trực tiếp),
-  // tự động tách phần tiếng Việt ra ngoài dấu $ và xóa \quad/\qquad thừa ngay trước chữ vừa tách
-  if (hasVietnameseDiacritics(rawTex)) {
-    return preprocessMathTokenForMathType(rawTex, Boolean(isBlock));
-  }
-
-  let inner = rawTex.trim();
-  // Gỡ vỏ phân cách bên ngoài (kể cả khi bị lệch 1 đầu)
-  inner = inner
-    .replace(/^(?:\$\$|\\\[|\\\(|(?<!\\)\$)+/, '')
-    .replace(/(?:\$\$|\\\]|\\\)|(?<!\\)\$)+$/, '');
-
-  const cleanTex = normalizeLatexCommandsForMathType(inner)
-    .replace(/(?<!\\)\$/g, '')
-    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
-
-  if (!cleanTex) return '';
-  return isBlock ? `$$${cleanTex}$$` : `$${wrapInlineTexForMathType(cleanTex)}$`;
+  return preprocessMathTokenForMathType(rawTex, Boolean(isBlock));
 }
 
 /**
@@ -353,6 +274,8 @@ export interface WordExportLayoutOptions {
   showPageNumbers?: boolean;
   hideTableBorders?: boolean;
   noTables?: boolean;
+  /** Chế độ xuất công thức: 'omml' (Word Equation mặc định) hoặc 'latex' (giữ $...$/$$...$$ thuần chuẩn MathType, không tạo <m:oMath>) */
+  mathMode?: 'omml' | 'latex';
 }
 
 interface ExportOptions {
@@ -1637,12 +1560,27 @@ function parseInlineContent(
 
       const isBlock = el.classList.contains('katex-display') || el.getAttribute('display') === 'true' || el.getAttribute('data-block') === '1' || (tagName === 'MJX-CONTAINER' && el.getAttribute('display') === 'true');
 
-      if (tex && (options.mathFormat === 'mathtype' || options.mathFormat === 'latex')) {
-        const mathText = formatMathTokenForMathType(tex, isBlock);
-        if (!mathText) return [];
+      if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
+        if (tex) {
+          const mathText = formatMathTokenForMathType(tex, isBlock);
+          if (!mathText) return [];
+          return [
+            new TextRun({
+              text: mathText,
+              font: style.font || 'Times New Roman',
+              size: style.size || activeDefaultFontSize,
+              bold: style.bold,
+              italics: style.italics,
+              color: style.color,
+            }),
+          ];
+        }
+        // TUYỆT ĐỐI KHÔNG chuyển công thức sang <m:oMath> khi ở chế độ 'latex' / 'mathtype'
+        const fallbackPlain = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!fallbackPlain) return [];
         return [
           new TextRun({
-            text: mathText,
+            text: sanitizePlainTextForMathType(fallbackPlain),
             font: style.font || 'Times New Roman',
             size: style.size || activeDefaultFontSize,
             bold: style.bold,
@@ -3719,10 +3657,18 @@ export async function exportHtmlToWord(
   skipDownload: boolean = false,
   layoutOptions?: WordExportLayoutOptions
 ) {
-  let resolvedMathFormat: 'omml' | 'mathtype' | 'image' = 'omml';
-  if (mathFormat === 'image') resolvedMathFormat = 'image';
-  else if (mathFormat === 'mathtype' || mathFormat === true || mathFormat === 'latex') resolvedMathFormat = 'mathtype';
-  else resolvedMathFormat = 'omml';
+  let resolvedMathFormat: 'omml' | 'latex' | 'image' = 'omml';
+  if (layoutOptions?.mathMode === 'latex') {
+    resolvedMathFormat = 'latex';
+  } else if (layoutOptions?.mathMode === 'omml') {
+    resolvedMathFormat = 'omml';
+  } else if (mathFormat === 'image') {
+    resolvedMathFormat = 'image';
+  } else if (mathFormat === 'mathtype' || mathFormat === true || mathFormat === 'latex') {
+    resolvedMathFormat = 'latex';
+  } else {
+    resolvedMathFormat = 'omml';
+  }
 
   const isTwoColumnLayout = layoutOptions?.layout === 'two-column';
   const hideTableBorders = Boolean(layoutOptions?.hideTableBorders);
@@ -3731,68 +3677,74 @@ export async function exportHtmlToWord(
   activeDefaultFontSize = isTwoColumnLayout ? 21 : 24;
   activeDefaultLineSpacing = isTwoColumnLayout ? 252 : 288;
 
-  const isMathTypeMode = resolvedMathFormat === 'mathtype';
+  const isMathTypeMode = resolvedMathFormat === 'latex';
 
-  // Trường hợp A: Nếu đang chạy trong Electron có window.electronAPI & MathType khả dụng,
-  // tự động chuyển đổi sang đối tượng MathType thật (tự động fallback về OMML nếu lỗi/timeout).
+  // Trường hợp A: Kiểm tra Electron + MathType trước khi dựng file .docx ở chế độ 'latex'.
+  // Nếu khả dụng, KHÔNG hiển thị modal che màn hình — chỉ hiện toast nổi gọn nhẹ ở góc dưới bên phải.
+  let canUseElectronMathType = false;
+  let handedOffToElectron = false;
   if (isMathTypeMode && !skipDownload) {
-    const cleanBase = filename.replace(/\.(docx?|DOCX?)$/i, '').replace(/[:\\/*?"<>|]+/g, '_');
-    const safeFinalName = `${cleanBase}.docx`;
-    const electronAttempt = await runElectronMathTypeExportIfAvailable({
-      element,
-      fileName: safeFinalName,
-      fallbackToOmml: () => exportHtmlToWord(element, safeFinalName, 'omml', false, layoutOptions),
-    });
-    if (electronAttempt.handled) {
-      return new Blob([], {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      });
+    const hasElectronExportApi =
+      typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function';
+    if (hasElectronExportApi) {
+      canUseElectronMathType = await checkElectronMathTypeAvailable();
+    }
+    if (canUseElectronMathType) {
+      if (isMathTypeBackgroundExporting()) {
+        return new Blob([], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+      }
+      beginMathTypeBackgroundExport();
     }
   }
 
-  let loadingOverlay = document.getElementById('word-export-loading');
-  if (!loadingOverlay) {
-    loadingOverlay = document.createElement('div');
-    loadingOverlay.id = 'word-export-loading';
-    loadingOverlay.style.position = 'fixed';
-    loadingOverlay.style.top = '0';
-    loadingOverlay.style.left = '0';
-    loadingOverlay.style.width = '100vw';
-    loadingOverlay.style.height = '100vh';
-    loadingOverlay.style.backgroundColor = 'rgba(255, 255, 255, 0.85)';
-    loadingOverlay.style.zIndex = '999999';
+  let loadingOverlay: HTMLElement | null = null;
+  if (!canUseElectronMathType) {
+    loadingOverlay = document.getElementById('word-export-loading');
+    if (!loadingOverlay) {
+      loadingOverlay = document.createElement('div');
+      loadingOverlay.id = 'word-export-loading';
+      loadingOverlay.style.position = 'fixed';
+      loadingOverlay.style.top = '0';
+      loadingOverlay.style.left = '0';
+      loadingOverlay.style.width = '100vw';
+      loadingOverlay.style.height = '100vh';
+      loadingOverlay.style.backgroundColor = 'rgba(255, 255, 255, 0.85)';
+      loadingOverlay.style.zIndex = '999999';
+      loadingOverlay.style.display = 'flex';
+      loadingOverlay.style.flexDirection = 'column';
+      loadingOverlay.style.alignItems = 'center';
+      loadingOverlay.style.justifyContent = 'center';
+      document.body.appendChild(loadingOverlay);
+    }
+    const modeBadge = noTables
+      ? ' (Không dạng bảng)'
+      : isTwoColumnLayout
+      ? ' (2 cột tiết kiệm giấy)'
+      : hideTableBorders
+      ? ' (Không kẻ bảng)'
+      : '';
+    loadingOverlay.innerHTML = `
+      <div style="width: 52px; height: 52px; border: 4px solid ${isMathTypeMode ? '#4f46e5' : '#10b981'}; border-bottom-color: transparent; border-radius: 50%; display: inline-block; box-sizing: border-box; animation: rotation 1s linear infinite;"></div>
+      <style>@keyframes rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
+      <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)${modeBadge}...</h2>
+      <p style="color: #475569; font-family: sans-serif; font-size: 14px; margin-top: 6px;">${
+        isMathTypeMode
+          ? 'Đang chuẩn hóa công thức LaTeX tương thích Word MathType và dàn trang...'
+          : noTables
+            ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và chuyển toàn bộ nội dung sang đoạn văn bản thuần không dùng bảng...'
+            : isTwoColumnLayout
+              ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và dàn trang 2 cột tiết kiệm giấy...'
+              : hideTableBorders
+                ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng...'
+                : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
+      }</p>
+    `;
     loadingOverlay.style.display = 'flex';
-    loadingOverlay.style.flexDirection = 'column';
-    loadingOverlay.style.alignItems = 'center';
-    loadingOverlay.style.justifyContent = 'center';
-    document.body.appendChild(loadingOverlay);
   }
-  const modeBadge = noTables
-    ? ' (Không dạng bảng)'
-    : isTwoColumnLayout
-    ? ' (2 cột tiết kiệm giấy)'
-    : hideTableBorders
-    ? ' (Không kẻ bảng)'
-    : '';
-  loadingOverlay.innerHTML = `
-    <div style="width: 52px; height: 52px; border: 4px solid ${isMathTypeMode ? '#4f46e5' : '#10b981'}; border-bottom-color: transparent; border-radius: 50%; display: inline-block; box-sizing: border-box; animation: rotation 1s linear infinite;"></div>
-    <style>@keyframes rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
-    <h2 style="margin-top: 20px; color: #0f172a; font-family: 'Times New Roman', serif; font-size: 18px; font-weight: bold;">Đang xử lý xuất file Word (.docx)${modeBadge}...</h2>
-    <p style="color: #475569; font-family: sans-serif; font-size: 14px; margin-top: 6px;">${
-      isMathTypeMode
-        ? 'Đang chuẩn hóa công thức LaTeX tương thích Word MathType và dàn trang...'
-        : noTables
-          ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và chuyển toàn bộ nội dung sang đoạn văn bản thuần không dùng bảng...'
-          : isTwoColumnLayout
-            ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và dàn trang 2 cột tiết kiệm giấy...'
-            : hideTableBorders
-              ? 'Đang biên dịch công thức toán chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng...'
-              : 'Đang biên dịch công thức toán sang chuẩn Equation (OMML) và dàn trang...'
-    }</p>
-  `;
-  loadingOverlay.style.display = 'flex';
 
-  // Yield briefly so browser paints the loading overlay cleanly before heavy processing starts
+  // Yield briefly so browser paints the loading indicator cleanly before heavy processing starts
   await yieldToMain(25);
 
   activeOmmlXmlCache = new Map<string, string>();
@@ -4658,7 +4610,21 @@ export async function exportHtmlToWord(
 
     if (!skipDownload) {
       if (isMathTypeMode) {
-        if (typeof window !== 'undefined' && window.electronMathType?.isSupported) {
+        if (canUseElectronMathType) {
+          // Trường hợp A (Electron + MathType): gửi file .docx hoàn chỉnh (dạng Base64)
+          // giữ nguyên khung header, bảng biểu, khổ A4 và hình vẽ/đồ thị PNG.
+          handedOffToElectron = true;
+          await sendDocxBlobToElectronMathType({
+            docxBlob: docBlob,
+            fileName: finalFilename,
+            alreadyMarkedInFlight: true,
+            fallbackToOmml: () =>
+              exportHtmlToWord(element, finalFilename, 'omml', false, {
+                ...layoutOptions,
+                mathMode: 'omml',
+              }),
+          });
+        } else if (typeof window !== 'undefined' && window.electronMathType?.isSupported) {
           try {
             const arrayBuffer = await docBlob.arrayBuffer();
             const result = await window.electronMathType.convertAndSave(arrayBuffer, finalFilename);
@@ -4673,7 +4639,7 @@ export async function exportHtmlToWord(
             showMathTypeWebGuideToast();
           }
         } else {
-          // Trường hợp B (Web hoặc máy chưa cài MathType): tải .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
+          // Trường hợp B (Web hoặc máy chưa cài MathType): tải trực tiếp file .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
           saveAs(docBlob, finalFilename);
           showMathTypeWebGuideToast();
         }
@@ -4693,6 +4659,9 @@ export async function exportHtmlToWord(
     activeDefaultLineSpacing = 288;
     if (loadingOverlay) {
       loadingOverlay.style.display = 'none';
+    }
+    if (canUseElectronMathType && !handedOffToElectron) {
+      endMathTypeBackgroundExport(true);
     }
   }
 }
