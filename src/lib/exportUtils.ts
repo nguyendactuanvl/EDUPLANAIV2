@@ -69,6 +69,8 @@ import {
   preprocessMathTokenForMathType,
   wrapSpecialInlineMathForMathType,
   ensureSpaceAfterChoiceLabelsBeforeMath,
+  normalizeClassicLatexForMathType,
+  sanitizeUtf8ForDocx,
 } from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
@@ -88,12 +90,7 @@ declare global {
  */
 export function normalizeLatexCommandsForMathType(tex: string): string {
   if (!tex) return '';
-  return tex
-    .replace(/\\(?:d|t)frac(?![a-zA-Z])/g, '\\frac')
-    .replace(/\\geqslant(?![a-zA-Z])/g, '\\geq')
-    .replace(/\\leqslant(?![a-zA-Z])/g, '\\leq')
-    .replace(/\\ge\s+slant(?![a-zA-Z])/g, '\\geq')
-    .replace(/\\le\s+slant(?![a-zA-Z])/g, '\\leq');
+  return normalizeClassicLatexForMathType(tex);
 }
 
 /**
@@ -157,7 +154,7 @@ function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
  */
 function sanitizePlainTextForMathType(text: string): string {
   if (!text) return '';
-  return text
+  return sanitizeUtf8ForDocx(text)
     .replace(/(?<!\\)\$/g, '')
     .replace(/\\\[/g, '\\ [')
     .replace(/\\\]/g, '\\ ]')
@@ -1231,10 +1228,34 @@ function normalizeRawMathSymbols(text: string): string {
  */
 function createTextRunsWithMathFont(
   rawText: string,
-  style: RunStyle = {}
+  style: RunStyle = {},
+  skipUnicodeMathConversion: boolean = false
 ): TextRun[] {
   if (!rawText) return [];
-  const collapsedNewlines = rawText.replace(/[\r\n]+/g, ' ');
+  const collapsedNewlines = sanitizeUtf8ForDocx(rawText).replace(/[\r\n]+/g, ' ');
+  if (skipUnicodeMathConversion) {
+    return [
+      new TextRun({
+        text: collapsedNewlines,
+        font: style.font || 'Times New Roman',
+        size: style.size || activeDefaultFontSize,
+        bold: style.bold,
+        italics: style.italics,
+        superScript: style.superScript,
+        subScript: style.subScript,
+        color: style.color,
+        ...(style.shadingFill
+          ? {
+              shading: {
+                fill: style.shadingFill,
+                type: ShadingType.CLEAR,
+                color: 'auto',
+              },
+            }
+          : {}),
+      }),
+    ];
+  }
   const normalized = normalizeRawMathSymbols(collapsedNewlines);
   const parts = normalized.split(MATH_SYMBOL_SPLIT_REGEX);
   const runs: TextRun[] = [];
@@ -1273,7 +1294,8 @@ function createTextRunsWithMathFont(
 function pushMarkdownFormattedTextRuns(
   rawSegment: string,
   style: RunStyle,
-  runs: ParagraphChild[]
+  runs: ParagraphChild[],
+  skipUnicodeMathConversion: boolean = false
 ) {
   if (!rawSegment) return;
   // Convert paired **bold** or *italic* if literal markdown markers remain in plain text
@@ -1288,13 +1310,38 @@ function pushMarkdownFormattedTextRuns(
           inner,
           isPatriotismTag
             ? { ...style, bold: true, color: '991B1B', shadingFill: 'FEF2F2' }
-            : { ...style, bold: true }
+            : { ...style, bold: true },
+          skipUnicodeMathConversion
         )
       );
     } else {
-      runs.push(...createTextRunsWithMathFont(part.replace(/\*{2,}/g, ''), style));
+      runs.push(
+        ...createTextRunsWithMathFont(
+          part.replace(/\*{2,}/g, ''),
+          style,
+          skipUnicodeMathConversion
+        )
+      );
     }
   }
+}
+
+function parsePureArrowConnectorToLatex(raw: string): string | null {
+  const cleaned = sanitizeUtf8ForDocx(raw).trim().replace(/^\$+|\$+$/g, '').trim();
+  if (!cleaned) return null;
+  if (cleaned === '⇔' || cleaned === '⟺' || cleaned === '<=>' || /^\\(?:Leftrightarrow|LeftRightArrow|iff)$/i.test(cleaned)) {
+    return '\\Leftrightarrow';
+  }
+  if (cleaned === '⇒' || cleaned === '⟹' || cleaned === '=>' || /^\\(?:Rightarrow|RightArrow|implies)$/i.test(cleaned)) {
+    return '\\Rightarrow';
+  }
+  if (cleaned === '⇐' || cleaned === '⟸' || /^\\(?:Leftarrow|LeftArrow)$/i.test(cleaned)) {
+    return '\\Leftarrow';
+  }
+  if (cleaned === '→' || cleaned === '⟶' || /^\\(?:to|rightarrow)$/i.test(cleaned)) {
+    return '\\to';
+  }
+  return null;
 }
 
 /**
@@ -1305,8 +1352,90 @@ function tokensToRuns(
   style: RunStyle = {},
   options: ExportOptions
 ): ParagraphChild[] {
+  const isMathType = options.mathFormat === 'mathtype' || options.mathFormat === 'latex';
+
   // Clone tokens so we don't mutate input
-  const tokens = rawTokens.map(t => ({ ...t }));
+  let tokens = rawTokens.map(t => ({ ...t }));
+
+  // In MathType ('latex') mode, keep arrow chains (\Leftrightarrow, \Rightarrow, \Leftarrow, ⇔, ⇒, ⇐)
+  // merged inside ONE single inline $...$ token so MathType translates the chain as 1 continuous equation.
+  if (isMathType && tokens.length > 1) {
+    const mergedTokens: TextOrMathToken[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const cur = tokens[i];
+      if (cur.type === 'math' && !cur.isBlock) {
+        let combined = cur.content.trim();
+        while (i + 1 < tokens.length) {
+          const next = tokens[i + 1];
+          const next2 = i + 2 < tokens.length ? tokens[i + 2] : null;
+          // Case 1: math + whitespace + math (where either edge is an arrow)
+          if (
+            next.type === 'text' &&
+            /^[ \t]*$/.test(next.content) &&
+            next2 &&
+            next2.type === 'math' &&
+            !next2.isBlock
+          ) {
+            const next2Trim = next2.content.trim();
+            const curEndsArrow = /(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies))\s*$/.test(combined);
+            const next2StartsArrow = /^\s*(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)(?![a-zA-Z]))/.test(next2Trim);
+            if (curEndsArrow || next2StartsArrow) {
+              combined = `${combined} ${next2Trim}`;
+              i += 2;
+              continue;
+            }
+          }
+          // Case 2: math + arrow-only text + math
+          if (next.type === 'text' && next2 && next2.type === 'math' && !next2.isBlock) {
+            const arrow = parsePureArrowConnectorToLatex(next.content);
+            if (arrow) {
+              combined = `${combined} ${arrow} ${next2.content.trim()}`;
+              i += 2;
+              continue;
+            }
+          }
+          // Case 3: math + arrow-only math + math
+          if (next.type === 'math' && !next.isBlock) {
+            const arrow = parsePureArrowConnectorToLatex(next.content);
+            if (arrow && next2 && next2.type === 'math' && !next2.isBlock) {
+              combined = `${combined} ${arrow} ${next2.content.trim()}`;
+              i += 2;
+              continue;
+            }
+            const nextTrim = next.content.trim();
+            const curEndsArrow = /(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies))\s*$/.test(combined);
+            const nextStartsArrow = /^\s*(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)(?![a-zA-Z]))/.test(nextTrim);
+            if (curEndsArrow || nextStartsArrow) {
+              combined = `${combined} ${nextTrim}`;
+              i += 1;
+              continue;
+            }
+          }
+          break;
+        }
+        mergedTokens.push({ type: 'math', content: combined, isBlock: false });
+      } else if (
+        cur.type === 'text' &&
+        i + 1 < tokens.length &&
+        tokens[i + 1].type === 'math' &&
+        !tokens[i + 1].isBlock
+      ) {
+        const arrow = parsePureArrowConnectorToLatex(cur.content);
+        if (arrow) {
+          tokens[i + 1] = {
+            type: 'math',
+            content: `${arrow} ${tokens[i + 1].content.trim()}`,
+            isBlock: false,
+          };
+          continue;
+        }
+        mergedTokens.push(cur);
+      } else {
+        mergedTokens.push(cur);
+      }
+    }
+    tokens = mergedTokens;
+  }
 
   // Ensure spacing between text and math so formulas never stick to Vietnamese words,
   // and strip stray spaces immediately before closing punctuation (.,:;?!%)]})
@@ -1333,8 +1462,6 @@ function tokensToRuns(
 
   const runs: ParagraphChild[] = [];
 
-  const isMathType = options.mathFormat === 'mathtype' || options.mathFormat === 'latex';
-
   for (const token of tokens) {
     if (token.type === 'text') {
       const safeTokenText = isMathType ? sanitizePlainTextForMathType(token.content) : token.content;
@@ -1342,16 +1469,20 @@ function tokensToRuns(
       if (qMatch && !style.bold) {
         const cleanLabel = qMatch[1].replace(/\*\*/g, '').trim();
         runs.push(
-          ...createTextRunsWithMathFont(`${cleanLabel} `, {
-            ...style,
-            bold: true,
-            font: style.font || 'Times New Roman',
-            size: style.size || activeDefaultFontSize,
-          })
+          ...createTextRunsWithMathFont(
+            `${cleanLabel} `,
+            {
+              ...style,
+              bold: true,
+              font: style.font || 'Times New Roman',
+              size: style.size || activeDefaultFontSize,
+            },
+            isMathType
+          )
         );
         const rest = qMatch[2].replace(/^\s+/, '');
         if (rest) {
-          pushMarkdownFormattedTextRuns(rest, style, runs);
+          pushMarkdownFormattedTextRuns(rest, style, runs, isMathType);
         }
       } else {
         // Kiểm tra nếu text bắt đầu bằng nhãn phương án A-D (in hoa) hoặc a-d) (Đúng/Sai - giữ nguyên chữ thường!)
@@ -1361,12 +1492,16 @@ function tokensToRuns(
           const rawLabel = optMatch[2].trim();
           const cleanLabel = /^[a-d]\)/.test(rawLabel) ? rawLabel.toLowerCase() : rawLabel.toUpperCase();
           runs.push(
-            ...createTextRunsWithMathFont(`${cleanLabel} `, {
-              ...style,
-              bold: true,
-              font: style.font || 'Times New Roman',
-              size: style.size || activeDefaultFontSize,
-            })
+            ...createTextRunsWithMathFont(
+              `${cleanLabel} `,
+              {
+                ...style,
+                bold: true,
+                font: style.font || 'Times New Roman',
+                size: style.size || activeDefaultFontSize,
+              },
+              isMathType
+            )
           );
           const hadTrailingSpace = /[ \t]$/.test(optMatch[3]);
           let rest = optMatch[3].replace(/^[\s\*_•●]+/, '').replace(/[\*_]+$/, '');
@@ -1374,7 +1509,7 @@ function tokensToRuns(
             rest += ' ';
           }
           if (rest) {
-            pushMarkdownFormattedTextRuns(rest, style, runs);
+            pushMarkdownFormattedTextRuns(rest, style, runs, isMathType);
           }
         } else {
           // Chỉ chuẩn hóa nhãn phương án A., B., C., D. IN HOA ở đầu dòng/tách biệt (KHÔNG dùng /i trên lowercase a), b), c), d) và KHÔNG nuốt dấu ngoặc mở '(')
@@ -1382,12 +1517,12 @@ function tokensToRuns(
             .replace(/(^|\n)[ \t]*(?:[-*•●]\s*)?(?:\*{1,3}|<b>)?(?:\(([A-D])\)|([A-D])[\.\:\)])(?:\*{1,3}|<\/b>)?[ \t]*/g, (_m, p1, g1, g2) => `${p1}${g1 || g2}. `)
             .replace(/(?<=\b[A-D][\.\:\)])\s*\*\*+(?=\s|$)/g, '')
             .replace(/\*\*+(?=[A-D][\.\:\)])/g, '');
-          pushMarkdownFormattedTextRuns(cleanedContent, style, runs);
+          pushMarkdownFormattedTextRuns(cleanedContent, style, runs, isMathType);
         }
       }
     } else {
       // Math token
-      if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
+      if (isMathType) {
         const mathText = formatMathTokenForMathType(token.content, token.isBlock);
         if (mathText) {
           runs.push(
@@ -1456,16 +1591,171 @@ function isInlineMathElement(node: Node): boolean {
   );
 }
 
+function extractInlineMathTexForMerge(node: Node): string | null {
+  if (!isInlineMathElement(node)) return null;
+  const el = node as HTMLElement;
+  const tagName = el.tagName.toUpperCase();
+  const isBlock =
+    el.classList.contains('katex-display') ||
+    el.getAttribute('display') === 'true' ||
+    el.getAttribute('data-block') === '1' ||
+    (tagName === 'MJX-CONTAINER' && el.getAttribute('display') === 'true');
+  if (isBlock) return null;
+
+  let tex = el.getAttribute('data-latex') || el.getAttribute('data-tex') || '';
+  if (!tex) {
+    const ann =
+      el.querySelector("annotation[encoding='application/x-tex']") ||
+      el.querySelector('annotation') ||
+      el.querySelector("script[type*='math/tex']");
+    tex = ann ? ann.textContent || '' : '';
+  }
+  if (!tex) return null;
+  try {
+    tex = decodeURIComponent(tex).trim();
+  } catch {
+    tex = tex.trim();
+  }
+  return tex ? normalizeClassicLatexForMathType(tex) : null;
+}
+
+function isPureWhitespaceInlineNode(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return /^[ \t]*$/.test(node.textContent || '');
+  }
+  return false;
+}
+
+function extractInlineArrowConnectorFromNode(node: Node): string | null {
+  const mathTex = extractInlineMathTexForMerge(node);
+  if (mathTex) {
+    return parsePureArrowConnectorToLatex(mathTex);
+  }
+  if (node.nodeType === Node.TEXT_NODE) {
+    return parsePureArrowConnectorToLatex(node.textContent || '');
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as HTMLElement;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'SPAN' && el.children.length === 0) {
+      return parsePureArrowConnectorToLatex(el.textContent || '');
+    }
+  }
+  return null;
+}
+
 function parseInlineChildSequence(
   childNodes: Node[],
   style: RunStyle,
   options: ExportOptions
 ): ParagraphChild[] {
   const runs: ParagraphChild[] = [];
+  const isMathType = options.mathFormat === 'mathtype' || options.mathFormat === 'latex';
   let prevWasMath = false;
 
   for (let i = 0; i < childNodes.length; i++) {
     const child = childNodes[i];
+
+    // In MathType ('latex') mode, coalesce consecutive inline math DOM elements connected by
+    // arrows (⇔, ⇒, ⇐, →, \Leftrightarrow, \Rightarrow, \Leftarrow) into ONE single $...$ TextRun.
+    if (isMathType) {
+      let startTex = extractInlineMathTexForMerge(child);
+      let consumedEnd = i;
+      const startIdx = i;
+
+      // Also handle leading arrow node followed immediately by an inline math node: ⇔ $n = 35$
+      if (!startTex) {
+        const leadArrow = extractInlineArrowConnectorFromNode(child);
+        if (leadArrow) {
+          let probe = i + 1;
+          while (probe < childNodes.length && isPureWhitespaceInlineNode(childNodes[probe])) {
+            probe++;
+          }
+          if (probe < childNodes.length) {
+            const nextTex = extractInlineMathTexForMerge(childNodes[probe]);
+            if (nextTex) {
+              startTex = `${leadArrow} ${nextTex}`;
+              consumedEnd = probe;
+            }
+          }
+        }
+      }
+
+      if (startTex) {
+        let mergedTex = startTex;
+        while (consumedEnd + 1 < childNodes.length) {
+          let probe = consumedEnd + 1;
+          while (probe < childNodes.length && isPureWhitespaceInlineNode(childNodes[probe])) {
+            probe++;
+          }
+          if (probe >= childNodes.length) break;
+
+          const maybeArrow = extractInlineArrowConnectorFromNode(childNodes[probe]);
+          if (maybeArrow) {
+            let afterArrow = probe + 1;
+            while (afterArrow < childNodes.length && isPureWhitespaceInlineNode(childNodes[afterArrow])) {
+              afterArrow++;
+            }
+            if (afterArrow < childNodes.length) {
+              const rhsTex = extractInlineMathTexForMerge(childNodes[afterArrow]);
+              if (rhsTex) {
+                mergedTex = `${mergedTex} ${maybeArrow} ${rhsTex}`;
+                consumedEnd = afterArrow;
+                continue;
+              }
+            }
+            // Trailing arrow right after inline math
+            mergedTex = `${mergedTex} ${maybeArrow}`;
+            consumedEnd = probe;
+            continue;
+          }
+
+          const adjacentTex = extractInlineMathTexForMerge(childNodes[probe]);
+          if (adjacentTex) {
+            const curEndsArrow = /(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies))\s*$/.test(mergedTex);
+            const nextStartsArrow = /^\s*(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)(?![a-zA-Z]))/.test(adjacentTex);
+            if (curEndsArrow || nextStartsArrow) {
+              mergedTex = `${mergedTex} ${adjacentTex}`;
+              consumedEnd = probe;
+              continue;
+            }
+          }
+          break;
+        }
+
+        if (consumedEnd > startIdx) {
+          const mathText = formatMathTokenForMathType(mergedTex, false);
+          if (mathText) {
+            if (runs.length > 0 && !prevWasMath && startIdx > 0) {
+              const prevTxt = childNodes[startIdx - 1]?.textContent || '';
+              if (prevTxt && !/\s$/.test(prevTxt) && !/[([{<"'\''“]$/.test(prevTxt)) {
+                runs.push(
+                  new TextRun({
+                    text: ' ',
+                    font: style.font || 'Times New Roman',
+                    size: style.size || activeDefaultFontSize,
+                  })
+                );
+              }
+            }
+            runs.push(
+              new TextRun({
+                text: mathText,
+                font: style.font || 'Times New Roman',
+                size: style.size || activeDefaultFontSize,
+                bold: style.bold,
+                italics: style.italics,
+                color: style.color,
+              })
+            );
+            prevWasMath = true;
+          }
+          i = consumedEnd;
+          continue;
+        }
+      }
+    }
+
     const currIsMath = isInlineMathElement(child);
     let effectiveChild = child;
 

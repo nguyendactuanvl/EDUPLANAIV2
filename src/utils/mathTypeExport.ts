@@ -145,16 +145,128 @@ export async function checkElectronMathTypeAvailable(
 }
 
 /**
- * Normalizes KaTeX/MathJax-only commands to classic LaTeX commands supported by MathType.
+ * Strips Unicode Replacement Character (U+FFFD), unpaired UTF-16 surrogates, and invalid XML 1.0
+ * control characters while normalizing to UTF-8 NFC so generated .docx XML is 100% clean.
+ */
+export function sanitizeUtf8ForDocx(text: string): string {
+  if (!text) return '';
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    // Drop Unicode Replacement Character U+FFFD and BOM/non-characters U+FFFE/U+FFFF
+    if (code === 0xfffd || code === 0xfffe || code === 0xffff) {
+      continue;
+    }
+    // Drop invalid XML 1.0 control chars (keep \t=0x09, \n=0x0A, \r=0x0D)
+    if (
+      (code >= 0x00 && code <= 0x08) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f)
+    ) {
+      continue;
+    }
+    // Validate UTF-16 surrogate pairs so lone surrogates never turn into U+FFFD during UTF-8 encoding
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i] + text[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += text[i];
+  }
+  return out.normalize('NFC');
+}
+
+const UNICODE_MATH_BINARY_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/[⇔⟺]/g, '\\Leftrightarrow'],
+  [/[⇒⟹]/g, '\\Rightarrow'],
+  [/[⇐⟸]/g, '\\Leftarrow'],
+  [/[→⟶]/g, '\\to'],
+  [/[≤⩽]/g, '\\le'],
+  [/[≥⩾]/g, '\\ge'],
+  [/≠/g, '\\ne'],
+  [/∈/g, '\\in'],
+  [/∉/g, '\\notin'],
+  [/±/g, '\\pm'],
+  [/[·⋅]/g, '\\cdot'],
+  [/×/g, '\\times'],
+  [/÷/g, '\\div'],
+  [/≈/g, '\\approx'],
+  [/≡/g, '\\equiv'],
+  [/⊂/g, '\\subset'],
+  [/⊆/g, '\\subseteq'],
+  [/∪/g, '\\cup'],
+  [/∩/g, '\\cap'],
+  [/⊥/g, '\\perp'],
+  [/∥/g, '\\parallel'],
+];
+
+const UNICODE_MATH_ATOM_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/∞/g, '\\infty'],
+  [/∅/g, '\\emptyset'],
+  [/∀/g, '\\forall'],
+  [/∃/g, '\\exists'],
+  [/ℝ/g, '\\mathbb{R}'],
+  [/ℕ/g, '\\mathbb{N}'],
+  [/ℤ/g, '\\mathbb{Z}'],
+  [/ℚ/g, '\\mathbb{Q}'],
+  [/−/g, '-'],
+];
+
+/**
+ * Converts all Unicode math symbols (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞, etc.)
+ * into standard ASCII LaTeX commands (\Leftrightarrow, \Rightarrow, \Leftarrow, \to,
+ * \le, \ge, \ne, \in, \pm, \cdot, \times, \infty) BEFORE Vietnamese text cleaning.
+ */
+export function convertUnicodeMathSymbolsToLatex(tex: string): string {
+  if (!tex) return '';
+  let out = sanitizeUtf8ForDocx(tex);
+
+  for (const [pattern, cmd] of UNICODE_MATH_BINARY_MAP) {
+    out = out.replace(pattern, ` ${cmd} `);
+  }
+  for (const [pattern, cmd] of UNICODE_MATH_ATOM_MAP) {
+    out = out.replace(pattern, (match, offset: number, full: string) => {
+      if (cmd === '-') return '-';
+      const prev = offset > 0 ? full[offset - 1] : '';
+      const next = offset + match.length < full.length ? full[offset + match.length] : '';
+      const needLeadSpace = /[a-zA-Z0-9]/.test(prev);
+      const needTrailSpace = /[a-zA-Z]/.test(next);
+      return `${needLeadSpace ? ' ' : ''}${cmd}${needTrailSpace ? ' ' : ''}`;
+    });
+  }
+
+  // Tidy whitespace around converted operators (keep unary +\infty, -\infty, (\pm 1) tight)
+  return out
+    .replace(/\(\s*\\pm\s+/g, '(\\pm ')
+    .replace(/([=+\-(,;\[])\s+\\pm\s+/g, '$1 \\pm ')
+    .replace(/([+\-(,;\[])\s+\\infty\b/g, '$1\\infty')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+/**
+ * Normalizes Unicode math symbols and KaTeX/MathJax-only commands into classic ASCII LaTeX
+ * commands fully supported by MathType Toggle TeX.
  */
 export function normalizeClassicLatexForMathType(tex: string): string {
   if (!tex) return '';
-  return tex
+  return convertUnicodeMathSymbolsToLatex(tex)
     .replace(/\\(?:d|t)frac(?![a-zA-Z])/g, '\\frac')
-    .replace(/\\geqslant(?![a-zA-Z])/g, '\\geq')
-    .replace(/\\leqslant(?![a-zA-Z])/g, '\\leq')
-    .replace(/\\ge\s+slant(?![a-zA-Z])/g, '\\geq')
-    .replace(/\\le\s+slant(?![a-zA-Z])/g, '\\leq');
+    .replace(/\\geqslant(?![a-zA-Z])/g, '\\ge')
+    .replace(/\\leqslant(?![a-zA-Z])/g, '\\le')
+    .replace(/\\ge\s+slant(?![a-zA-Z])/g, '\\ge')
+    .replace(/\\le\s+slant(?![a-zA-Z])/g, '\\le')
+    .replace(/\\LeftRightArrow(?![a-zA-Z])/gi, '\\Leftrightarrow')
+    .replace(/\\RightArrow(?![a-zA-Z])/g, '\\Rightarrow')
+    .replace(/\\LeftArrow(?![a-zA-Z])/g, '\\Leftarrow')
+    .replace(/\\iff(?![a-zA-Z])/g, '\\Leftrightarrow')
+    .replace(/\\implies(?![a-zA-Z])/g, '\\Rightarrow');
 }
 
 function stripOuterMathDelimiters(raw: string): string {
@@ -305,13 +417,15 @@ export function ensureSpaceAfterChoiceLabelsBeforeMath(text: string): string {
 export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean = false): string {
   if (!rawTex) return '';
 
-  const normalizedRaw = rawTex.normalize('NFC');
+  const normalizedRaw = sanitizeUtf8ForDocx(rawTex);
   const rawInner = normalizedRaw
     .replace(/^(?:\$\$|\\\[|\\\(|(?<!\\)\$)+/, '')
     .replace(/(?:\$\$|\\\]|\\\)|(?<!\\)\$)+$/, '');
   const hadLeadingSpace = /^[ \t]+/.test(rawInner);
   const hadTrailingSpace = /[ \t]+$/.test(rawInner);
 
+  // Step 0: Quy đổi toàn bộ ký hiệu toán học Unicode (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞)
+  // sang lệnh LaTeX ASCII chuẩn TRƯỚC KHI chạy bước kiểm tra / tách tiếng Việt.
   const inner = normalizeClassicLatexForMathType(stripOuterMathDelimiters(normalizedRaw))
     .replace(/(?<!\\)\$/g, '')
     .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
@@ -327,7 +441,7 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
     return `${hadLeadingSpace ? ' ' : ''}${inner}${hadTrailingSpace ? ' ' : ''}`;
   }
 
-  // Fast path: pure ASCII / standard math symbols (including ASCII units like \text{cm})
+  // Fast path: pure ASCII / standard math symbols (including \Leftrightarrow, \Rightarrow, \text{cm}, etc.)
   if (!VIETNAMESE_DIACRITIC_RE.test(inner)) {
     return isBlock ? `$$${inner}$$` : `$${wrapSpecialInlineMathForMathType(inner)}$`;
   }
@@ -649,18 +763,155 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
   return output.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+function normalizeConnectorArrowToLatex(rawArrow: string): string {
+  const a = rawArrow.trim().replace(/^\$+|\$+$/g, '').trim();
+  if (a === '⇔' || a === '⟺' || a === '<=>' || /^\\(?:Leftrightarrow|LeftRightArrow|iff)$/i.test(a)) {
+    return '\\Leftrightarrow';
+  }
+  if (a === '⇒' || a === '⟹' || a === '=>' || /^\\(?:Rightarrow|RightArrow|implies)$/i.test(a)) {
+    return '\\Rightarrow';
+  }
+  if (a === '⇐' || a === '⟸' || /^\\(?:Leftarrow|LeftArrow)$/i.test(a)) {
+    return '\\Leftarrow';
+  }
+  if (a === '→' || a === '⟶' || /^\\(?:to|rightarrow)$/i.test(a)) {
+    return '\\to';
+  }
+  return a;
+}
+
+/**
+ * Merges consecutive inline math formulas joined by logical arrows (⇔, ⇒, ⇐, →, \Leftrightarrow,
+ * \Rightarrow, \Leftarrow, \iff, \implies, $\Leftrightarrow$, etc.) into ONE single $...$
+ * so MathType Toggle TeX translates the entire chain (e.g. "$3n - 5 = 100 \Leftrightarrow 3n = 105 \Leftrightarrow n = 35$")
+ * as a single seamless equation.
+ */
+export function mergeMathArrowChainsForMathType(content: string): string {
+  if (!content) return '';
+  let s = sanitizeUtf8ForDocx(content);
+
+  // Normalize \(...\) into $...$ first so chains like \(A\) ⇔ \(B\) merge identically to $A$ ⇔ $B$
+  s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) => {
+    const clean = inner.replace(/[\r\n]+/g, ' ').trim();
+    return clean ? `$${clean}$` : '';
+  });
+
+  const ARROW_TOKEN =
+    '(?:[⇔⟺⇒⟹⇐⟸]|<=>|=>|\\\\(?:Leftrightarrow|Rightarrow|Leftarrow|RightArrow|LeftArrow|LeftRightArrow|iff|implies)(?![a-zA-Z]))';
+
+  let prev = '';
+  let guard = 0;
+  while (prev !== s && guard++ < 25) {
+    prev = s;
+
+    // 1. $A$ ⇔ $B$, $A$ \Leftrightarrow $B$, $A$ $\Leftrightarrow$ $B$, $A$ → $B$
+    s = s.replace(
+      new RegExp(
+        `(?<!\\$)\\$([^$\\r\\n]+?)\\$(?!\\$)[ \\t]*(?:(?:(?<!\\$)\\$[ \\t]*(${ARROW_TOKEN}|[→⟶]|\\\\(?:to|rightarrow)(?![a-zA-Z]))[ \\t]*\\$(?!\\$))|(${ARROW_TOKEN}|[→⟶]|\\\\(?:to|rightarrow)(?![a-zA-Z])))[ \\t]*(?<!\\$)\\$([^$\\r\\n]+?)\\$(?!\\$)`,
+        'g'
+      ),
+      (_m, a: string, arrow1: string, arrow2: string, b: string) => {
+        const arrowLatex = normalizeConnectorArrowToLatex(arrow1 || arrow2);
+        return `$${a.trim()} ${arrowLatex} ${b.trim()}$`;
+      }
+    );
+
+    // 2. $A \Leftrightarrow$ $B$ or $A$ $\Leftrightarrow B$
+    s = s.replace(
+      /(?<!\$)\$([^$\r\n]+?)\$(?!\$)[ \t]*(?<!\$)\$([^$\r\n]+?)\$(?!\$)/g,
+      (match, a: string, b: string) => {
+        const aTrim = a.trim();
+        const bTrim = b.trim();
+        const aEndsWithArrow = /(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies))\s*$/.test(aTrim);
+        const bStartsWithArrow = /^\s*(?:[⇔⟺⇒⟹⇐⟸]|\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)(?![a-zA-Z]))/.test(bTrim);
+        if (aEndsWithArrow || bStartsWithArrow) {
+          return `$${aTrim} ${bTrim}$`;
+        }
+        return match;
+      }
+    );
+
+    // 3. Leading standalone arrow right before inline math: "⇔ $n = 35$" -> "$\Leftrightarrow n = 35$"
+    s = s.replace(
+      new RegExp(`(^|[\\s:;,.(\\[])(${ARROW_TOKEN})[ \\t]*(?<!\\$)\\$([^$\\r\\n]+?)\\$(?!\\$)`, 'g'),
+      (_m, lead: string, arrow: string, b: string) => {
+        const arrowLatex = normalizeConnectorArrowToLatex(arrow);
+        return `${lead}$${arrowLatex} ${b.trim()}$`;
+      }
+    );
+
+    // 4. Trailing standalone arrow right after inline math: "$3n = 105$ ⇔" -> "$3n = 105 \Leftrightarrow$"
+    s = s.replace(
+      new RegExp(`(?<!\\$)\\$([^$\\r\\n]+?)\\$(?!\\$)[ \\t]*(${ARROW_TOKEN})(?=[\\s:;,.\\])]|$)`, 'g'),
+      (_m, a: string, arrow: string) => {
+        const arrowLatex = normalizeConnectorArrowToLatex(arrow);
+        return `$${a.trim()} ${arrowLatex}$`;
+      }
+    );
+  }
+
+  return s;
+}
+
+const OUTSIDE_MATH_UNICODE_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/[⇔⟺]/g, '$\\Leftrightarrow$'],
+  [/[⇒⟹]/g, '$\\Rightarrow$'],
+  [/[⇐⟸]/g, '$\\Leftarrow$'],
+  [/[→⟶]/g, '$\\to$'],
+  [/[≤⩽]/g, '$\\le$'],
+  [/[≥⩾]/g, '$\\ge$'],
+  [/≠/g, '$\\ne$'],
+  [/∈/g, '$\\in$'],
+  [/±/g, '$\\pm$'],
+  [/×/g, '$\\times$'],
+  [/∞/g, '$\\infty$'],
+];
+
+/**
+ * Converts any remaining raw Unicode math symbols OUTSIDE $...$ / $$...$$ into ASCII LaTeX
+ * ($...$) so zero raw Unicode math glyphs (like ⇔) can ever leak into .docx in 'latex' mode.
+ */
+function convertOutsideUnicodeMathToLatex(content: string): string {
+  if (!content) return '';
+  const parts = content.split(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|(?<!\$)\$(?!\$)[^$\r\n]+?(?<!\$)\$(?!\$))/g);
+  for (let i = 0; i < parts.length; i += 2) {
+    let seg = parts[i];
+    if (!seg) continue;
+    // Convert middle dot · / ⋅ between math/numeric operands outside $...$ (e.g. 2 · 3) -> $\cdot$
+    seg = seg.replace(/([0-9A-Za-z)\]}])[ \t]*[·⋅][ \t]*([0-9A-Za-z(\[{])/g, '$1 $\\cdot$ $2');
+    for (const [pattern, replacement] of OUTSIDE_MATH_UNICODE_MAP) {
+      seg = seg.replace(pattern, replacement);
+    }
+    // Also wrap any naked \Leftrightarrow / \Rightarrow / \Leftarrow outside $...$
+    seg = seg.replace(
+      /(?<![\\$A-Za-z])(\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies))(?![A-Za-z$])/g,
+      (_m, cmd: string) => `$${normalizeConnectorArrowToLatex(cmd)}$`
+    );
+    parts[i] = seg;
+  }
+  return parts.join('');
+}
+
 /**
  * Preprocesses an entire HTML or plain-text string containing LaTeX delimiters
  * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron):
- * 1. Ensures space after A. B. C. D. before opening $.
- * 2. Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$).
- * 3. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
- * 4. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
+ * 1. Sanitizes UTF-8 (strips U+FFFD / lone surrogates) and converts ALL Unicode math symbols
+ *    (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞) to standard ASCII LaTeX commands FIRST.
+ * 2. Keeps logical arrow chains (\Leftrightarrow, \Rightarrow, \Leftarrow) inside ONE single $...$.
+ * 3. Ensures space after A. B. C. D. before opening $.
+ * 4. Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$).
+ * 5. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
+ * 6. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
  */
 export function preprocessLatexStringForMathType(content: string): string {
   if (!content) return '';
 
-  const spaced = ensureSpaceAfterChoiceLabelsBeforeMath(content);
+  // Step 1: UTF-8 cleanup + merge arrow chains BEFORE per-token processing so ⇔ / \Leftrightarrow never splits
+  const merged = mergeMathArrowChainsForMathType(content);
+  const asciiOutside = convertOutsideUnicodeMathToLatex(merged);
+  const reMerged = mergeMathArrowChainsForMathType(asciiOutside);
+
+  const spaced = ensureSpaceAfterChoiceLabelsBeforeMath(reMerged);
   const processed = spaced
     .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
       preprocessMathTokenForMathType(inner, true)
