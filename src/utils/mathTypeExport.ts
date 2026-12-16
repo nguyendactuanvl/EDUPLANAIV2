@@ -96,9 +96,456 @@ function stripOuterMathDelimiters(raw: string): string {
     .trim();
 }
 
+const VIETNAMESE_DIACRITIC_RE = /[À-ỹĐđ]/;
+const VIETNAMESE_TEXT_MACROS = new Set([
+  'text',
+  'mathrm',
+  'textbf',
+  'textit',
+  'textrm',
+  'mbox',
+  'hbox',
+  'operatorname',
+]);
+
+/**
+ * Checks whether a string contains accented Vietnamese characters (NFC-safe).
+ */
+export function hasVietnameseDiacritics(text: string): boolean {
+  if (!text) return false;
+  return VIETNAMESE_DIACRITIC_RE.test(text.normalize('NFC'));
+}
+
+function unescapeLatexTextContent(raw: string): string {
+  return raw
+    .replace(/\\(?:qquad|quad)(?![a-zA-Z])/g, ' ')
+    .replace(/\\[,;:!\s]/g, ' ')
+    .replace(/\\([%&_#{}])/g, '$1')
+    .replace(/\\\\/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+function stripEdgeLatexSpacing(math: string): string {
+  return math
+    .replace(/^(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+/g, '')
+    .replace(/(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+$/g, '')
+    .trim();
+}
+
+function countParenBalance(math: string, openChar: '(' | '[', closeChar: ')' | ']'): number {
+  let balance = 0;
+  for (let i = 0; i < math.length; i++) {
+    const ch = math[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === openChar) balance++;
+    else if (ch === closeChar) balance--;
+  }
+  return balance;
+}
+
+function readBalancedBraces(str: string, openIdx: number): { content: string; endIdx: number } | null {
+  if (str[openIdx] !== '{') return null;
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return {
+          content: str.slice(openIdx + 1, i),
+          endIdx: i + 1,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+interface ParsedMathSegment {
+  kind: 'math' | 'text';
+  value: string;
+}
+
+/**
+ * Preprocesses a single LaTeX math expression (without outer delimiters) for MathType Toggle TeX:
+ * - Normalizes classic LaTeX macros (\dfrac -> \frac, \geqslant -> \geq, \leqslant -> \leq).
+ * - Automatically extracts Vietnamese accented text inside \text{...}, \mathrm{...}, etc.
+ *   (as well as naked accented Vietnamese words) outside $...$ delimiters so MathType Toggle TeX
+ *   only ever sees pure ASCII math & standard LaTeX commands inside delimiters.
+ * - Cleans redundant \quad / \qquad / spacing macros right before/after extracted text and moves
+ *   enclosing parentheses around Vietnamese conditions (e.g. \quad (\text{với } n \ge 2)) outside $...$.
+ *
+ * Example:
+ *   "u_n = u_1 + (n - 1)d \quad (\text{với } n \ge 2)"
+ *   -> "$u_n = u_1 + (n - 1)d$ (với $n \ge 2$)"
+ */
+export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean = false): string {
+  if (!rawTex) return '';
+
+  const inner = normalizeClassicLatexForMathType(stripOuterMathDelimiters(rawTex.normalize('NFC')))
+    .replace(/(?<!\\)\$/g, '')
+    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
+  if (!inner) return '';
+
+  // Fast path: pure ASCII / standard math symbols (including ASCII units like \text{cm})
+  if (!VIETNAMESE_DIACRITIC_RE.test(inner)) {
+    return isBlock ? `$$${inner}$$` : `$${inner}$`;
+  }
+
+  // Step 1: Tokenize inner LaTeX into math vs. Vietnamese text segments at top-level (braceDepth === 0, envDepth === 0)
+  const rawSegments: ParsedMathSegment[] = [];
+  let mathBuf = '';
+  let braceDepth = 0;
+  let envDepth = 0;
+  let i = 0;
+
+  const flushMath = () => {
+    if (mathBuf) {
+      rawSegments.push({ kind: 'math', value: mathBuf });
+      mathBuf = '';
+    }
+  };
+
+  while (i < inner.length) {
+    const ch = inner[i];
+
+    if (ch === '\\') {
+      // Read command name
+      let j = i + 1;
+      while (j < inner.length && /[a-zA-Z]/.test(inner[j])) {
+        j++;
+      }
+      const cmd = inner.slice(i + 1, j);
+
+      // Track LaTeX environments (\begin{...} / \end{...}) so we never split mid-environment
+      if (cmd === 'begin' || cmd === 'end') {
+        let k = j;
+        while (k < inner.length && /\s/.test(inner[k])) k++;
+        const grp = readBalancedBraces(inner, k);
+        if (grp) {
+          if (cmd === 'begin') envDepth++;
+          else envDepth = Math.max(0, envDepth - 1);
+          mathBuf += inner.slice(i, grp.endIdx);
+          i = grp.endIdx;
+          continue;
+        }
+      }
+
+      // Extract \text{...}, \mathrm{...}, etc. containing Vietnamese diacritics at top-level
+      if (braceDepth === 0 && envDepth === 0 && VIETNAMESE_TEXT_MACROS.has(cmd)) {
+        let k = j;
+        while (k < inner.length && /\s/.test(inner[k])) k++;
+        const grp = readBalancedBraces(inner, k);
+        if (grp && VIETNAMESE_DIACRITIC_RE.test(grp.content)) {
+          flushMath();
+          const cleanedText = unescapeLatexTextContent(grp.content);
+          if (cleanedText.trim()) {
+            rawSegments.push({ kind: 'text', value: cleanedText });
+          }
+          i = grp.endIdx;
+          continue;
+        }
+      }
+
+      // Escaped single non-letter character (e.g., \, \; \{ \})
+      if (j === i + 1 && j < inner.length) {
+        mathBuf += inner.slice(i, i + 2);
+        i += 2;
+      } else {
+        mathBuf += inner.slice(i, j);
+        i = j;
+      }
+      continue;
+    }
+
+    // Handle redundant top-level brace group wrapping a Vietnamese \text{...}: {\text{với } ...}
+    if (ch === '{' && braceDepth === 0 && envDepth === 0) {
+      const grp = readBalancedBraces(inner, i);
+      if (grp) {
+        const trimmedGrp = grp.content.trim();
+        const macroMatch = trimmedGrp.match(/^\\(text|mathrm|textbf|textit|textrm|mbox|hbox|operatorname)\s*\{([\s\S]*)\}$/);
+        if (macroMatch && VIETNAMESE_DIACRITIC_RE.test(macroMatch[2])) {
+          flushMath();
+          const cleanedText = unescapeLatexTextContent(macroMatch[2]);
+          if (cleanedText.trim()) {
+            rawSegments.push({ kind: 'text', value: cleanedText });
+          }
+          i = grp.endIdx;
+          continue;
+        }
+      }
+      braceDepth++;
+      mathBuf += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '{') {
+      braceDepth++;
+      mathBuf += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      mathBuf += ch;
+      i++;
+      continue;
+    }
+
+    // Extract naked accented Vietnamese words written directly in top-level math without \text{...}
+    if (braceDepth === 0 && envDepth === 0 && /[A-Za-zÀ-ỹĐđ]/.test(ch)) {
+      let j = i;
+      while (j < inner.length && /[A-Za-zÀ-ỹĐđ]/.test(inner[j])) {
+        j++;
+      }
+      const word = inner.slice(i, j);
+      if (VIETNAMESE_DIACRITIC_RE.test(word)) {
+        flushMath();
+        rawSegments.push({ kind: 'text', value: word });
+        i = j;
+        continue;
+      }
+      mathBuf += word;
+      i = j;
+      continue;
+    }
+
+    mathBuf += ch;
+    i++;
+  }
+  flushMath();
+
+  // If no top-level Vietnamese text was extracted (e.g., only inside nested \begin{cases}), return safely
+  if (!rawSegments.some((s) => s.kind === 'text')) {
+    return isBlock ? `$$${inner}$$` : `$${inner}$`;
+  }
+
+  // Step 2: Merge adjacent text segments separated only by whitespace / spacing macros
+  const merged: ParsedMathSegment[] = [];
+  for (const seg of rawSegments) {
+    if (
+      seg.kind === 'math' &&
+      merged.length > 0 &&
+      merged[merged.length - 1].kind === 'text' &&
+      !stripEdgeLatexSpacing(seg.value)
+    ) {
+      if (!/\s$/.test(merged[merged.length - 1].value)) {
+        merged[merged.length - 1].value += ' ';
+      }
+      continue;
+    }
+    if (seg.kind === 'text' && merged.length > 0 && merged[merged.length - 1].kind === 'text') {
+      const prev = merged[merged.length - 1].value;
+      const needsSpace = prev && !/\s$/.test(prev) && !/^[\s.,;:!?)\]}]/.test(seg.value);
+      merged[merged.length - 1].value = prev + (needsSpace ? ' ' : '') + seg.value;
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+
+  // Step 3: Clean \quad / \qquad / spacing macros & move unmatched enclosing parens/punctuation outside $...$
+  const cleaned: ParsedMathSegment[] = [];
+  let pendingCloseParens = 0;
+  let pendingCloseBrackets = 0;
+
+  for (let idx = 0; idx < merged.length; idx++) {
+    const seg = merged[idx];
+    const nextSeg = merged[idx + 1];
+
+    if (seg.kind === 'math') {
+      let val = seg.value;
+
+      // If preceded by extracted text, strip leading spacing macros & peel leading punctuation/closers
+      if (cleaned.length > 0 && cleaned[cleaned.length - 1].kind === 'text') {
+        val = val.replace(/^(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+/g, '');
+
+        // Peel leading unmatched closing ) or ] (with optional \right)
+        let peeledLeading = true;
+        while (peeledLeading) {
+          peeledLeading = false;
+          const closeParenMatch = val.match(/^(?:\\right\s*)?\)/);
+          if (closeParenMatch && (pendingCloseParens > 0 || countParenBalance(val, '(', ')') < 0)) {
+            cleaned[cleaned.length - 1].value = cleaned[cleaned.length - 1].value.replace(/\s+$/, '') + ')';
+            if (pendingCloseParens > 0) pendingCloseParens--;
+            val = val.slice(closeParenMatch[0].length).replace(/^(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+/g, '');
+            peeledLeading = true;
+            continue;
+          }
+          const closeBracketMatch = val.match(/^(?:\\right\s*)?\]/);
+          if (closeBracketMatch && (pendingCloseBrackets > 0 || countParenBalance(val, '[', ']') < 0)) {
+            cleaned[cleaned.length - 1].value = cleaned[cleaned.length - 1].value.replace(/\s+$/, '') + ']';
+            if (pendingCloseBrackets > 0) pendingCloseBrackets--;
+            val = val.slice(closeBracketMatch[0].length).replace(/^(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+/g, '');
+            peeledLeading = true;
+            continue;
+          }
+          const punctMatch = val.match(/^([,;:.!?]+)/);
+          if (punctMatch) {
+            cleaned[cleaned.length - 1].value =
+              cleaned[cleaned.length - 1].value.replace(/\s+$/, '') + punctMatch[1];
+            val = val.slice(punctMatch[0].length).replace(/^(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+/g, '');
+            peeledLeading = true;
+          }
+        }
+      }
+
+      // If followed by extracted text, strip trailing spacing macros & peel unmatched opening ( or [ and trailing punctuation
+      let prependedToNextText = '';
+      if (nextSeg && nextSeg.kind === 'text') {
+        val = val.replace(/(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+$/g, '');
+
+        const openParenMatch = val.match(/(?:\\left\s*)?\($/);
+        if (openParenMatch && countParenBalance(val, '(', ')') > 0) {
+          val = val
+            .slice(0, val.length - openParenMatch[0].length)
+            .replace(/(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+$/g, '');
+          prependedToNextText = '(';
+          pendingCloseParens++;
+        } else {
+          const openBracketMatch = val.match(/(?:\\left\s*)?\[$/);
+          if (openBracketMatch && countParenBalance(val, '[', ']') > 0) {
+            val = val
+              .slice(0, val.length - openBracketMatch[0].length)
+              .replace(/(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+$/g, '');
+            prependedToNextText = '[';
+            pendingCloseBrackets++;
+          }
+        }
+
+        const trailingPunctMatch = val.match(/([,;:])$/);
+        if (trailingPunctMatch) {
+          val = val
+            .slice(0, val.length - 1)
+            .replace(/(?:\s|\\(?:qquad|quad)(?![a-zA-Z])|\\[,;:!\s])+$/g, '');
+          prependedToNextText = `${trailingPunctMatch[1]} ${prependedToNextText}`.replace(/\s+$/, prependedToNextText ? '' : ' ');
+        }
+      }
+
+      // If we have pending closing parens/brackets and this math segment ends with an unmatched ) or ], peel it into a trailing text segment
+      let trailingTextAfterMath = '';
+      let peeledTrailing = true;
+      while (peeledTrailing) {
+        peeledTrailing = false;
+        const endParenMatch = val.match(/(?:\\right\s*)?\)$/);
+        if (endParenMatch && pendingCloseParens > 0 && countParenBalance(val, '(', ')') < 0) {
+          val = val.slice(0, val.length - endParenMatch[0].length);
+          trailingTextAfterMath = ')' + trailingTextAfterMath;
+          pendingCloseParens--;
+          peeledTrailing = true;
+          continue;
+        }
+        const endBracketMatch = val.match(/(?:\\right\s*)?\]$/);
+        if (endBracketMatch && pendingCloseBrackets > 0 && countParenBalance(val, '[', ']') < 0) {
+          val = val.slice(0, val.length - endBracketMatch[0].length);
+          trailingTextAfterMath = ']' + trailingTextAfterMath;
+          pendingCloseBrackets--;
+          peeledTrailing = true;
+        }
+      }
+
+      val = stripEdgeLatexSpacing(val);
+      if (val) {
+        cleaned.push({ kind: 'math', value: val });
+      }
+      if (trailingTextAfterMath) {
+        cleaned.push({ kind: 'text', value: trailingTextAfterMath });
+      }
+      if (prependedToNextText && nextSeg && nextSeg.kind === 'text') {
+        const nextTrimLead = nextSeg.value.replace(/^\s+/, '');
+        nextSeg.value =
+          prependedToNextText === '(' || prependedToNextText === '['
+            ? `${prependedToNextText}${nextTrimLead}`
+            : `${prependedToNextText}${nextSeg.value}`;
+      }
+    } else {
+      const txt = seg.value.replace(/[ \t]{2,}/g, ' ');
+      if (txt.trim() || /^[.,;:!?)\]]+$/.test(txt)) {
+        if (cleaned.length > 0 && cleaned[cleaned.length - 1].kind === 'text') {
+          const prev = cleaned[cleaned.length - 1].value;
+          const needsSpace = prev && !/[\s(\[]$/.test(prev) && !/^[\s.,;:!?)\]]/.test(txt);
+          cleaned[cleaned.length - 1].value = prev + (needsSpace ? ' ' : '') + txt;
+        } else {
+          cleaned.push({ kind: 'text', value: txt });
+        }
+      }
+    }
+  }
+
+  // Step 4: Reassemble segments cleanly into pure ASCII math ($...$ / $$...$$) + plain Vietnamese text
+  const mathCount = cleaned.filter((s) => s.kind === 'math').length;
+  const useDisplayDelimiter = isBlock && mathCount === 1;
+  let output = '';
+
+  for (let idx = 0; idx < cleaned.length; idx++) {
+    const seg = cleaned[idx];
+    if (seg.kind === 'math') {
+      const wrapped = useDisplayDelimiter ? `$$${seg.value}$$` : `$${seg.value}$`;
+      if (output && !/[\s(\[{]$/.test(output)) {
+        output += ' ';
+      }
+      output += wrapped;
+    } else {
+      const textVal = seg.value;
+      const trimmedLead = textVal.replace(/^\s+/, '');
+      if (!trimmedLead) continue;
+
+      if (!output) {
+        output += trimmedLead;
+      } else if (/^[.,;:!?)\]}]/.test(trimmedLead)) {
+        output = output.replace(/\s+$/, '') + trimmedLead;
+      } else {
+        if (!/[\s(\[{]$/.test(output)) {
+          output += ' ';
+        }
+        output += trimmedLead;
+      }
+    }
+  }
+
+  return output.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/**
+ * Preprocesses an entire HTML or plain-text string containing LaTeX delimiters
+ * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron).
+ */
+export function preprocessLatexStringForMathType(content: string): string {
+  if (!content) return '';
+
+  return content
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
+      preprocessMathTokenForMathType(inner, true)
+    )
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) =>
+      preprocessMathTokenForMathType(inner, true)
+    )
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) =>
+      preprocessMathTokenForMathType(inner, false)
+    )
+    .replace(/(?<!\$)\$(?!\$)([^$\r\n]+?)(?<!\$)\$(?!\$)/g, (_m, inner: string) =>
+      preprocessMathTokenForMathType(inner, false)
+    );
+}
+
 /**
  * Extracts clean HTML content from a rendered DOM element while restoring all KaTeX / MathJax
- * rendered formulas back to standard LaTeX delimiters ($...$ for inline, $$...$$ for display).
+ * rendered formulas back to standard LaTeX delimiters ($...$ for inline, $$...$$ for display)
+ * and extracting accented Vietnamese text outside math delimiters for MathType Toggle TeX.
  */
 export function extractCleanHtmlWithLatex(element: HTMLElement): string {
   if (typeof document === 'undefined' || !element) return '';
@@ -110,21 +557,21 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
     .querySelectorAll('.no-print, button, [data-no-export="true"], script:not([type*="math/tex"]), style')
     .forEach((node) => node.remove());
 
-  // 2. Restore KaTeX display blocks -> $$...$$
+  // 2. Restore KaTeX display blocks -> $$...$$ (with Vietnamese text separated outside)
   clone.querySelectorAll('.katex-display').forEach((node) => {
     const annotation = node.querySelector('annotation[encoding="application/x-tex"]');
-    const tex = normalizeClassicLatexForMathType(stripOuterMathDelimiters(annotation?.textContent || ''));
-    if (tex) {
-      node.replaceWith(document.createTextNode(`$$${tex}$$`));
+    const formatted = preprocessMathTokenForMathType(annotation?.textContent || '', true);
+    if (formatted) {
+      node.replaceWith(document.createTextNode(formatted));
     }
   });
 
-  // 3. Restore KaTeX inline nodes -> $...$
+  // 3. Restore KaTeX inline nodes -> $...$ (with Vietnamese text separated outside)
   clone.querySelectorAll('.katex').forEach((node) => {
     const annotation = node.querySelector('annotation[encoding="application/x-tex"]');
-    const tex = normalizeClassicLatexForMathType(stripOuterMathDelimiters(annotation?.textContent || ''));
-    if (tex) {
-      node.replaceWith(document.createTextNode(`$${tex}$`));
+    const formatted = preprocessMathTokenForMathType(annotation?.textContent || '', false);
+    if (formatted) {
+      node.replaceWith(document.createTextNode(formatted));
     }
   });
 
@@ -141,18 +588,18 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
       node.getAttribute('data-latex') ||
       node.getAttribute('aria-label') ||
       '';
-    const tex = normalizeClassicLatexForMathType(stripOuterMathDelimiters(rawTex));
-    if (tex) {
-      node.replaceWith(document.createTextNode(isDisplay ? `$$${tex}$$` : `$${tex}$`));
+    const formatted = preprocessMathTokenForMathType(rawTex, isDisplay);
+    if (formatted) {
+      node.replaceWith(document.createTextNode(formatted));
     }
   });
 
   // 5. Restore explicit math script tags or data-tex / data-latex spans
   clone.querySelectorAll('script[type*="math/tex"]').forEach((node) => {
     const isDisplay = /mode\s*=\s*display/i.test(node.getAttribute('type') || '');
-    const tex = normalizeClassicLatexForMathType(stripOuterMathDelimiters(node.textContent || ''));
-    if (tex) {
-      node.replaceWith(document.createTextNode(isDisplay ? `$$${tex}$$` : `$${tex}$`));
+    const formatted = preprocessMathTokenForMathType(node.textContent || '', isDisplay);
+    if (formatted) {
+      node.replaceWith(document.createTextNode(formatted));
     } else {
       node.remove();
     }
@@ -161,13 +608,13 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
   clone.querySelectorAll('[data-tex], [data-latex]').forEach((node) => {
     const rawTex = node.getAttribute('data-tex') || node.getAttribute('data-latex') || '';
     const isDisplay = node.getAttribute('data-display') === 'true' || node.tagName === 'DIV';
-    const tex = normalizeClassicLatexForMathType(stripOuterMathDelimiters(rawTex));
-    if (tex) {
-      node.replaceWith(document.createTextNode(isDisplay ? `$$${tex}$$` : `$${tex}$`));
+    const formatted = preprocessMathTokenForMathType(rawTex, isDisplay);
+    if (formatted) {
+      node.replaceWith(document.createTextNode(formatted));
     }
   });
 
-  // 6. Normalize raw \[...\] and \(...\) inside text nodes to $$...$$ and $...$
+  // 6. Preprocess raw LaTeX delimiters inside text nodes (normalize + extract accented Vietnamese)
   const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
   const textNodes: Text[] = [];
   let cur: Node | null;
@@ -177,24 +624,8 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
   textNodes.forEach((tn) => {
     const val = tn.nodeValue;
     if (!val) return;
-    if (/\\\[|\\\(|\\(?:d|t)frac|\\(?:ge|le)qslant/.test(val)) {
-      tn.nodeValue = val
-        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => {
-          const clean = normalizeClassicLatexForMathType(inner.trim());
-          return clean ? `$$${clean}$$` : '';
-        })
-        .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) => {
-          const clean = normalizeClassicLatexForMathType(inner.trim());
-          return clean ? `$${clean}$` : '';
-        })
-        .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) => {
-          const clean = normalizeClassicLatexForMathType(inner.trim());
-          return clean ? `$$${clean}$$` : '';
-        })
-        .replace(/(?<!\$)\$(?!\$)([^$\r\n]+?)(?<!\$)\$(?!\$)/g, (_m, inner: string) => {
-          const clean = normalizeClassicLatexForMathType(inner.trim());
-          return clean ? `$${clean}$` : '';
-        });
+    if (/\$|\\\[|\\\(|\\(?:d|t)frac|\\(?:ge|le)qslant/.test(val)) {
+      tn.nodeValue = preprocessLatexStringForMathType(val);
     }
   });
 
@@ -417,8 +848,9 @@ export async function runElectronMathTypeExportIfAvailable(
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const htmlOrLatexContent =
-      options.htmlOrLatexContent ?? extractCleanHtmlWithLatex(options.element);
+    const htmlOrLatexContent = options.htmlOrLatexContent
+      ? preprocessLatexStringForMathType(options.htmlOrLatexContent)
+      : extractCleanHtmlWithLatex(options.element);
 
     const result = await Promise.race<ElectronMathTypeExportResult>([
       Promise.resolve(exportFn({ htmlOrLatexContent, fileName: cleanFileName })),

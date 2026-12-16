@@ -61,6 +61,9 @@ import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMa
 import {
   runElectronMathTypeExportIfAvailable,
   showMathTypeWebGuideToast,
+  preprocessLatexStringForMathType,
+  preprocessMathTokenForMathType,
+  hasVietnameseDiacritics,
 } from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
@@ -148,8 +151,11 @@ function wrapInlineTexForMathType(cleanTex: string): string {
 export function normalizeLatexForMathType(text: string): string {
   if (!text) return '';
 
+  // 0. Tách toàn bộ chữ tiếng Việt có dấu trong \text{...}/\mathrm{...} ra ngoài cặp $...$ trước khi chuẩn hóa
+  let result = hasVietnameseDiacritics(text) ? preprocessLatexStringForMathType(text) : text;
+
   // 1. Quy đổi các lệnh KaTeX/MathJax đặc thù sang chuẩn LaTeX cổ điển của MathType
-  let result = normalizeLatexCommandsForMathType(text);
+  result = normalizeLatexCommandsForMathType(result);
 
   // 2. Giữ nguyên công thức display $$ ... $$ (xóa khoảng trắng thừa ở 2 đầu bên trong)
   result = result.replace(/\$\$([\s\S]*?)\$\$/g, (_match, inner: string) => {
@@ -200,6 +206,13 @@ export function normalizeLatexForMathType(text: string): string {
  */
 function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
   if (!rawTex) return '';
+
+  // Nếu công thức chứa ký tự tiếng Việt có dấu (trong \text{...}, \mathrm{...} hoặc trực tiếp),
+  // tự động tách phần tiếng Việt ra ngoài dấu $ và xóa \quad/\qquad thừa ngay trước chữ vừa tách
+  if (hasVietnameseDiacritics(rawTex)) {
+    return preprocessMathTokenForMathType(rawTex, Boolean(isBlock));
+  }
+
   let inner = rawTex.trim();
   // Gỡ vỏ phân cách bên ngoài (kể cả khi bị lệch 1 đầu)
   inner = inner
