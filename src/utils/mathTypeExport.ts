@@ -379,6 +379,7 @@ function isWrappedInSingleBraceGroup(tex: string): boolean {
  * Wraps inline math expressions that MathType Toggle TeX might otherwise misparse:
  * - Single numbers: $10$ -> ${10}$, $-3,5$ -> ${-3,5}$
  * - Intervals/segments starting with [: $[a; b]$ -> ${[a; b]}$
+ * - Contiguous letter-only tokens (no spaces/operators): $Oxy$ -> ${Oxy}$, $Oxyz$ -> ${Oxyz}$, $ABC$ -> ${ABC}$
  */
 export function wrapSpecialInlineMathForMathType(cleanInner: string): string {
   if (!cleanInner) return '';
@@ -392,6 +393,11 @@ export function wrapSpecialInlineMathForMathType(cleanInner: string): string {
 
   // 2. Bọc khoảng/đoạn bắt đầu bằng [ trong ngoặc nhọn (VD: [a; b], [0; +\infty) -> {[a; b]})
   if (cleanInner.startsWith('[')) {
+    return `{${cleanInner}}`;
+  }
+
+  // 3. Bọc các cụm chỉ chứa chữ cái viết liền không có dấu cách hay ký hiệu toán (VD: Oxy, Oxyz, ABC, MNP -> {Oxy})
+  if (/^[A-Za-z]{2,}$/.test(cleanInner)) {
     return `{${cleanInner}}`;
   }
 
