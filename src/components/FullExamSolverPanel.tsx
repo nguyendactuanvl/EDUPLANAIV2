@@ -8,6 +8,7 @@ import {
 import mammoth from 'mammoth';
 import { apiFetch, API_KEY_STORAGE } from '../lib/apiFetch';
 import { exportHtmlToWord } from '../lib/exportUtils';
+import { useMathTypeExport } from '../utils/mathTypeExport';
 import { printElement } from '../lib/print';
 import { saveToHistory } from '../lib/history';
 import { parseApiResponse } from '../lib/utils';
@@ -1545,6 +1546,8 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     }
   };
 
+  const { isExportingMathType } = useMathTypeExport();
+
   const handleExportWord = async (
     hideTableBorders: boolean = false,
     extraLayout?: 'no-tables' | 'two-column',
@@ -1998,11 +2001,12 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
               </button>
               <button
                 type="button"
+                disabled={isExportingMathType}
                 onClick={() => handleExportWord(false, undefined, 'mathtype')}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs"
-                title="Xuất file Word (.docx) chuẩn MathType (tự động convert trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs"
+                title="Xuất file Word (.docx) chuẩn MathType (tự động convert nền trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
               >
-                <Download className="w-3.5 h-3.5" /> Xuất chuẩn MathType
+                <Download className="w-3.5 h-3.5" /> {isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType'}
               </button>
               <button
                 type="button"

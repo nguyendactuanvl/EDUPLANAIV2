@@ -1046,7 +1046,7 @@ export function ExamGenerator() {
   const [examAuditError, setExamAuditError] = useState<string | null>(null);
   const [examAuditReport, setExamAuditReport] = useState<GeneratedExamAuditReport | null>(null);
   const [preAuditQuestionsBackup, setPreAuditQuestionsBackup] = useState<Question[] | null>(null);
-  const { isElectronMathTypeAvailable } = useMathTypeExport();
+  const { isElectronMathTypeAvailable, isExportingMathType } = useMathTypeExport();
   
   // Tùy chọn Ưu tiên câu hỏi bối cảnh thực tế (Chuẩn GDPT 2018)
   const [enableRealWorld, setEnableRealWorld] = useState<boolean>(true);
@@ -3440,16 +3440,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       <button
                         type="button"
                         onClick={() => handleExportOriginalFullDossier('mathtype')}
-                        disabled={questions.length === 0 || isExportingOriginalDossier}
+                        disabled={questions.length === 0 || isExportingOriginalDossier || isExportingMathType}
                         className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer active:scale-95"
                         title={
                           isElectronMathTypeAvailable
-                            ? 'Xuất trọn bộ Đề gốc chuẩn MathType (tự động chuyển đổi sang đối tượng MathType thật)'
+                            ? 'Xuất trọn bộ Đề gốc chuẩn MathType (chạy ở chế độ nền, không khóa màn hình)'
                             : 'Xuất trọn bộ Đề gốc (.docx) giữ nguyên công thức LaTeX ($...$ / $$...$$) để chuyển nhanh sang MathType bằng Toggle TeX'
                         }
                       >
-                        <Download className="w-4 h-4" />
-                        <span>Xuất chuẩn MathType</span>
+                        {isExportingMathType ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                        <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType'}</span>
                       </button>
 
                       <button
@@ -5047,15 +5051,17 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </button>
                       <button 
                         type="button"
+                        disabled={isExportingMathType}
                         onClick={() => handleExportAllWord('mathtype')} 
-                        className="px-3 sm:px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                        className="px-3 sm:px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                         title={
                           isElectronMathTypeAvailable
-                            ? 'Xuất chuẩn MathType cho tất cả các mã đề (tự động chuyển đổi sang đối tượng MathType thật trên máy tính)'
+                            ? 'Xuất chuẩn MathType cho tất cả các mã đề (chạy ở chế độ nền, không khóa màn hình)'
                             : 'Xuất file Word (.docx) giữ nguyên công thức LaTeX ($...$ / $$...$$) tương thích MathType Toggle TeX cho tất cả các mã đề'
                         }
                       >
-                        <Download className="w-4 h-4" /> <span>Xuất chuẩn MathType (Tất Cả Mã Đề)</span>
+                        {isExportingMathType ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                        <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType (Tất Cả Mã Đề)'}</span>
                       </button>
                       <button 
                         type="button"
@@ -5474,8 +5480,8 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             <button onClick={() => handleExportWord(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Xuất đề kiểm tra sang tệp Word (.docx) công thức chuẩn Word Equation (OMML)">
                               <FileText className="w-4 h-4" /> Xuất Word (Equation)
                             </button>
-                            <button onClick={() => handleExportWordLatex(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Xuất đề kiểm tra sang tệp Word (.docx) công thức chuẩn Word MathType">
-                              <Download className="w-4 h-4" /> Xuất Word (MathType)
+                            <button disabled={isExportingMathType} onClick={() => handleExportWordLatex(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Xuất đề kiểm tra sang tệp Word (.docx) công thức chuẩn Word MathType">
+                              {isExportingMathType ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} {isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType)'}
                             </button>
                             <button onClick={() => handleExportWordBorderless(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng">
                               <FileText className="w-4 h-4" /> Word (Không kẻ bảng)

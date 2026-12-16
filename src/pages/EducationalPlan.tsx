@@ -1,6 +1,7 @@
 import { apiFetch } from '../lib/apiFetch';
 import { useSubjects } from '../lib/subjects';
 import { exportHtmlToWord } from '../lib/exportUtils';
+import { useMathTypeExport } from '../utils/mathTypeExport';
 import React, { useState, useRef } from "react";
 import { KHGDRow } from "../types";
 import { fullPlan } from "../data/mockData";
@@ -53,6 +54,8 @@ export function EducationalPlan() {
   const handleExportPDF = () => {
     printElement(exportRef.current, "Tai_lieu");
   };
+
+  const { isExportingMathType } = useMathTypeExport();
 
   const handleExportWord = async (
     hideTableBorders = false,
@@ -245,12 +248,14 @@ export function EducationalPlan() {
               <span>Xuất file A4 (.docx)</span>
             </button>
             <button 
+              type="button"
+              disabled={isExportingMathType}
               onClick={() => handleExportWord(false, undefined, 'mathtype')}
-              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer active:scale-95"
-              title="Xuất file Word (.docx) chuẩn MathType (tự động convert trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer active:scale-95"
+              title="Xuất file Word (.docx) chuẩn MathType (tự động convert nền trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
             >
               <FileText className="h-4 w-4" />
-              <span>Xuất chuẩn MathType</span>
+              <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType'}</span>
             </button>
             <button 
               onClick={() => handleExportWord(true)}

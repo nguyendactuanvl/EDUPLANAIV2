@@ -38,12 +38,41 @@ export interface MathTypeExportAttemptResult {
   error?: string;
 }
 
-export const MATHTYPE_LOADING_MESSAGE = 'Đang chuyển đổi công thức sang MathType...';
+export const MATHTYPE_LOADING_MESSAGE = 'Đang chuyển công thức sang MathType ở chế độ nền...';
+export const MATHTYPE_SUCCESS_MESSAGE = 'Đã xuất xong file Word chuẩn MathType!';
 export const MATHTYPE_WEB_GUIDE_MESSAGE =
   'Mở file trong Word -> Nhấn Ctrl + A -> Tab MathType -> Toggle TeX để chuyển toàn bộ sang MathType';
 
 const DEFAULT_CHECK_TIMEOUT_MS = 2500;
-const DEFAULT_EXPORT_TIMEOUT_MS = 45000;
+const DEFAULT_EXPORT_TIMEOUT_MS = 180000; // 3 phút (bao gồm cả thời gian người dùng chọn thư mục trên Save Dialog)
+
+type MathTypeBgListener = (state: { isExporting: boolean; message: string | null }) => void;
+let mathTypeExportInFlight = false;
+let mathTypeExportMessage: string | null = null;
+const mathTypeBgListeners = new Set<MathTypeBgListener>();
+
+function setMathTypeBackgroundState(isExporting: boolean, message: string | null): void {
+  mathTypeExportInFlight = isExporting;
+  mathTypeExportMessage = message;
+  mathTypeBgListeners.forEach((listener) => {
+    try {
+      listener({ isExporting, message });
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+export function isMathTypeBackgroundExporting(): boolean {
+  return mathTypeExportInFlight;
+}
+
+export function subscribeMathTypeExportState(listener: MathTypeBgListener): () => void {
+  mathTypeBgListeners.add(listener);
+  return () => {
+    mathTypeBgListeners.delete(listener);
+  };
+}
 
 /**
  * Safely checks whether the app is running inside Electron AND MathType is installed/available.
@@ -635,45 +664,59 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
 /**
  * Displays a dedicated loading overlay during Electron MathType conversion.
  */
+/**
+ * Displays a compact, non-blocking floating toast/badge at the bottom-right corner
+ * so teachers can continue scrolling, clicking, and working freely while Word processes in background.
+ */
 export function showMathTypeLoadingOverlay(message: string = MATHTYPE_LOADING_MESSAGE): void {
   if (typeof document === 'undefined') return;
-  let overlay = document.getElementById('mathtype-electron-loading-overlay');
-  if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = 'mathtype-electron-loading-overlay';
-    overlay.style.cssText = [
-      'position: fixed',
-      'inset: 0',
-      'background: rgba(15, 23, 42, 0.52)',
-      'backdrop-filter: blur(4px)',
-      'z-index: 1000010',
-      'display: flex',
-      'align-items: center',
-      'justify-content: center',
-      'padding: 16px',
-    ].join('; ');
-    document.body.appendChild(overlay);
-  }
 
-  overlay.innerHTML = `
-    <div style="background: #ffffff; border-radius: 16px; padding: 24px 28px; max-width: 420px; width: 100%; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.28); border: 1px solid #e2e8f0; display: flex; flex-direction: column; align-items: center; text-align: center; font-family: system-ui, -apple-system, sans-serif;">
-      <div style="width: 46px; height: 46px; border: 4px solid #4f46e5; border-bottom-color: transparent; border-radius: 50%; animation: mtSpin 0.9s linear infinite;"></div>
-      <style>@keyframes mtSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
-      <div style="margin-top: 16px; font-size: 15px; font-weight: 700; color: #0f172a;">${escapeHtml(message)}</div>
-      <div style="margin-top: 6px; font-size: 12.5px; color: #64748b; line-height: 1.5;">
-        Hệ thống đang kết nối MathType trên máy tính để tạo đối tượng công thức trực tiếp.
-      </div>
-    </div>
+  // Remove any legacy fullscreen overlay if present
+  const legacyOverlay = document.getElementById('mathtype-electron-loading-overlay');
+  if (legacyOverlay) legacyOverlay.remove();
+
+  const existing = document.getElementById('mathtype-export-toast');
+  if (existing) existing.remove();
+
+  const toast = document.createElement('div');
+  toast.id = 'mathtype-export-toast';
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
+  toast.style.cssText = [
+    'position: fixed',
+    'right: 20px',
+    'bottom: 20px',
+    'z-index: 1000020',
+    'max-width: 400px',
+    'width: auto',
+    'background: #eef2ff',
+    'border: 1px solid #a5b4fc',
+    'border-radius: 14px',
+    'box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16)',
+    'padding: 12px 16px',
+    'font-family: system-ui, -apple-system, sans-serif',
+    'display: flex',
+    'align-items: center',
+    'gap: 10px',
+    'pointer-events: auto',
+    'transition: opacity 0.2s ease, transform 0.2s ease',
+  ].join('; ');
+
+  toast.innerHTML = `
+    <style>@keyframes mtBgSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
+    <div style="width: 18px; height: 18px; border: 2.5px solid #4f46e5; border-bottom-color: transparent; border-radius: 50%; flex-shrink: 0; animation: mtBgSpin 0.85s linear infinite;"></div>
+    <div style="font-size: 13px; font-weight: 700; color: #312e81; line-height: 1.4;">${escapeHtml(message)}</div>
   `;
-  overlay.style.display = 'flex';
+
+  document.body.appendChild(toast);
 }
 
 export function hideMathTypeLoadingOverlay(): void {
   if (typeof document === 'undefined') return;
-  const overlay = document.getElementById('mathtype-electron-loading-overlay');
-  if (overlay) {
-    overlay.style.display = 'none';
-  }
+  const legacyOverlay = document.getElementById('mathtype-electron-loading-overlay');
+  if (legacyOverlay) legacyOverlay.remove();
+  const toast = document.getElementById('mathtype-export-toast');
+  if (toast) toast.remove();
 }
 
 function escapeHtml(str: string): string {
@@ -800,11 +843,11 @@ export function showMathTypeFallbackToast(reason?: string): void {
 export function showMathTypeElectronSuccessToast(filePath?: string): void {
   showMathTypeToast({
     variant: 'success',
-    title: 'Xuất file Word chuẩn MathType thành công!',
+    title: MATHTYPE_SUCCESS_MESSAGE,
     message: filePath
-      ? `Toàn bộ công thức đã được chuyển đổi sang đối tượng MathType thật và lưu tại: ${filePath}`
-      : 'Toàn bộ công thức đã được chuyển đổi tự động sang đối tượng MathType thật.',
-    durationMs: 7000,
+      ? `File đã được lưu tại: ${filePath}`
+      : 'Toàn bộ công thức đã được chuyển đổi sang đối tượng MathType chuẩn xác.',
+    durationMs: 8000,
   });
 }
 
@@ -827,6 +870,16 @@ export interface RunElectronMathTypeOptions {
 export async function runElectronMathTypeExportIfAvailable(
   options: RunElectronMathTypeOptions
 ): Promise<MathTypeExportAttemptResult> {
+  // Chống bấm đúp khi đang có tiến trình chuyển đổi MathType chạy nền
+  if (mathTypeExportInFlight) {
+    return {
+      handled: true,
+      mode: 'electron-mathtype',
+      success: false,
+      error: 'Đang chuyển đổi MathType ở chế độ nền',
+    };
+  }
+
   const available = await checkElectronMathTypeAvailable();
   const exportFn = typeof window !== 'undefined' ? window.electronAPI?.exportMathTypeDocx : undefined;
 
@@ -843,6 +896,7 @@ export async function runElectronMathTypeExportIfAvailable(
     ? options.fileName
     : `${options.fileName.replace(/\.(docx?|DOCX?)$/i, '')}.docx`;
 
+  setMathTypeBackgroundState(true, MATHTYPE_LOADING_MESSAGE);
   showMathTypeLoadingOverlay(MATHTYPE_LOADING_MESSAGE);
   options.onStatusChange?.(MATHTYPE_LOADING_MESSAGE);
 
@@ -852,22 +906,29 @@ export async function runElectronMathTypeExportIfAvailable(
       ? preprocessLatexStringForMathType(options.htmlOrLatexContent)
       : extractCleanHtmlWithLatex(options.element);
 
-    const result = await Promise.race<ElectronMathTypeExportResult>([
-      Promise.resolve(exportFn({ htmlOrLatexContent, fileName: cleanFileName })),
-      new Promise<ElectronMathTypeExportResult>((resolve) => {
-        timer = setTimeout(
-          () =>
-            resolve({
-              success: false,
-              error: 'quá thời gian phản hồi',
+    const exportPromise = Promise.resolve(
+      exportFn({ htmlOrLatexContent, fileName: cleanFileName })
+    );
+
+    const result =
+      timeoutMs > 0
+        ? await Promise.race<ElectronMathTypeExportResult>([
+            exportPromise,
+            new Promise<ElectronMathTypeExportResult>((resolve) => {
+              timer = setTimeout(
+                () =>
+                  resolve({
+                    success: false,
+                    error: 'quá thời gian phản hồi',
+                  }),
+                timeoutMs
+              );
             }),
-          timeoutMs
-        );
-      }),
-    ]);
+          ])
+        : await exportPromise;
 
     if (result?.success) {
-      hideMathTypeLoadingOverlay();
+      setMathTypeBackgroundState(false, null);
       options.onStatusChange?.(null);
       showMathTypeElectronSuccessToast(result.filePath);
       return {
@@ -878,9 +939,22 @@ export async function runElectronMathTypeExportIfAvailable(
       };
     }
 
-    const reason = result?.error || 'lỗi xử lý MathType';
+    const reason = (result?.error || 'lỗi xử lý MathType').trim();
+    // Nếu người dùng tự bấm Cancel trên hộp thoại Save Dialog -> đóng thông báo im lặng, không tải bản OMML
+    if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
+      hideMathTypeLoadingOverlay();
+      setMathTypeBackgroundState(false, null);
+      options.onStatusChange?.(null);
+      return {
+        handled: true,
+        mode: 'electron-mathtype',
+        success: false,
+        error: reason,
+      };
+    }
+
     console.warn('[MathTypeExport] Electron exportMathTypeDocx failed, falling back to OMML:', reason);
-    hideMathTypeLoadingOverlay();
+    setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
     showMathTypeFallbackToast(reason);
     await options.fallbackToOmml();
@@ -891,9 +965,20 @@ export async function runElectronMathTypeExportIfAvailable(
       error: reason,
     };
   } catch (err: any) {
-    const reason = err?.message || 'lỗi kết nối Electron';
+    const reason = (err?.message || 'lỗi kết nối Electron').trim();
+    if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
+      hideMathTypeLoadingOverlay();
+      setMathTypeBackgroundState(false, null);
+      options.onStatusChange?.(null);
+      return {
+        handled: true,
+        mode: 'electron-mathtype',
+        success: false,
+        error: reason,
+      };
+    }
     console.error('[MathTypeExport] Electron exportMathTypeDocx threw, falling back to OMML:', err);
-    hideMathTypeLoadingOverlay();
+    setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
     showMathTypeFallbackToast(reason);
     await options.fallbackToOmml();
@@ -905,20 +990,20 @@ export async function runElectronMathTypeExportIfAvailable(
     };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
-    hideMathTypeLoadingOverlay();
+    setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
   }
 }
 
 /**
  * Reusable React hook for UI components to query Electron MathType availability
- * and display live loading state when exporting MathType .docx files.
+ * and track live non-blocking background MathType export state (to prevent double clicks on export buttons).
  */
 export function useMathTypeExport() {
   const [isElectronMathTypeAvailable, setIsElectronMathTypeAvailable] = useState<boolean>(false);
   const [isCheckingMathType, setIsCheckingMathType] = useState<boolean>(true);
-  const [isExportingMathType, setIsExportingMathType] = useState<boolean>(false);
-  const [mathTypeStatusMessage, setMathTypeStatusMessage] = useState<string | null>(null);
+  const [isExportingMathType, setIsExportingMathType] = useState<boolean>(mathTypeExportInFlight);
+  const [mathTypeStatusMessage, setMathTypeStatusMessage] = useState<string | null>(mathTypeExportMessage);
 
   useEffect(() => {
     let active = true;
@@ -929,8 +1014,16 @@ export function useMathTypeExport() {
       .finally(() => {
         if (active) setIsCheckingMathType(false);
       });
+
+    const unsubscribe = subscribeMathTypeExportState(({ isExporting, message }) => {
+      if (!active) return;
+      setIsExportingMathType(isExporting);
+      setMathTypeStatusMessage(message);
+    });
+
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -943,8 +1036,8 @@ export function useMathTypeExport() {
       try {
         return await task();
       } finally {
-        setIsExportingMathType(false);
-        setMathTypeStatusMessage(null);
+        setIsExportingMathType(mathTypeExportInFlight);
+        setMathTypeStatusMessage(mathTypeExportMessage);
       }
     },
     [isElectronMathTypeAvailable]

@@ -1596,7 +1596,7 @@ export function ProvincialExamTemplatePanel({
   const [genError, setGenError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [wordMathMode, setWordMathMode] = useState<"omml" | "mathtype">("omml");
-  const { isElectronMathTypeAvailable } = useMathTypeExport();
+  const { isElectronMathTypeAvailable, isExportingMathType } = useMathTypeExport();
 
   // Store generated base exams per templateId so switching tabs/templates doesn't lose work
   const [examsByTemplate, setExamsByTemplate] = useState<
@@ -2079,20 +2079,30 @@ export function ProvincialExamTemplatePanel({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
+              disabled={wordMathMode === "mathtype" && isExportingMathType}
               onClick={() => handleExportFullOriginalDossier()}
-              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
               title="Xuất trọn bộ: Ma trận (gộp ô) + Bảng đặc tả + Đề gốc + Đáp án & Lời giải chi tiết"
             >
-              <FileText className="w-4 h-4" />
+              {wordMathMode === "mathtype" && isExportingMathType ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileText className="w-4 h-4" />
+              )}
               <span>Xuất Hồ sơ Đề gốc (.docx)</span>
             </button>
             <button
               type="button"
+              disabled={wordMathMode === "mathtype" && isExportingMathType}
               onClick={() => handleExportFourShuffledCodesWord()}
-              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
               title="Xuất tất cả 04 mã đề (mỗi mã đề 1 trang mới, đúng tiêu đề Sở) + Bảng đáp án tổng hợp 04 mã đề"
             >
-              <Download className="w-4 h-4" />
+              {wordMathMode === "mathtype" && isExportingMathType ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
               <span>Xuất Bộ 04 Mã đề trộn (.docx)</span>
             </button>
             <button
