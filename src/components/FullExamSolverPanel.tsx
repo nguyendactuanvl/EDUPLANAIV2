@@ -1545,16 +1545,18 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     }
   };
 
-  const handleExportWord = async (hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
+  const handleExportWord = async (
+    hideTableBorders: boolean = false,
+    extraLayout?: 'no-tables' | 'two-column',
+    mathMode: 'omml' | 'mathtype' = 'omml'
+  ) => {
     if (!exportContainerRef.current) return;
     const safeFileName = examTitle.replace(/[^a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF_-]+/g, '_').slice(0, 60);
     const suffix = extraLayout === 'no-tables'
       ? '_KhongDangBang'
       : extraLayout === 'two-column'
       ? '_2Cot_TietKiemGiay'
-      : hideTableBorders
-      ? '_KhongKeBang'
-      : '';
+      : `${mathMode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
     const layoutOpts = extraLayout === 'no-tables'
       ? { noTables: true }
       : extraLayout === 'two-column'
@@ -1565,7 +1567,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     await exportHtmlToWord(
       exportContainerRef.current,
       `${safeFileName || 'Giai_Ca_De'}${suffix}.docx`,
-      'omml',
+      mathMode,
       false,
       layoutOpts
     );
@@ -1988,10 +1990,19 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleExportWord(false)}
+                onClick={() => handleExportWord(false, undefined, 'omml')}
                 className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Xuất file Word (.docx) công thức chuẩn Word Equation (OMML)"
               >
-                <Download className="w-3.5 h-3.5" /> Xuất Word
+                <Download className="w-3.5 h-3.5" /> Xuất Word (Equation)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportWord(false, undefined, 'mathtype')}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs"
+                title="Xuất file Word (.docx) chuẩn MathType (tự động convert trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+              >
+                <Download className="w-3.5 h-3.5" /> Xuất chuẩn MathType
               </button>
               <button
                 type="button"

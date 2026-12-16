@@ -710,7 +710,8 @@ export function CompetencyMatrixModal({
   const handleExportWord = (
     scope: 'full' | 'matrix' | 'spec' = 'full',
     targetTemplate?: ExamMatrixTemplate,
-    extraLayout?: 'no-tables' | 'two-column'
+    extraLayout?: 'no-tables' | 'two-column',
+    mathMode: 'omml' | 'mathtype' = 'omml'
   ) => {
     const tpl = targetTemplate || currentTemplate;
     setShowWordExportDropdown(false);
@@ -735,6 +736,8 @@ export function CompetencyMatrixModal({
       ? '_KhongDangBang'
       : extraLayout === 'two-column'
       ? '_2Cot_TietKiemGiay'
+      : mathMode === 'mathtype'
+      ? '_MathType'
       : '';
     const layoutOpts = extraLayout === 'no-tables'
       ? { noTables: true }
@@ -745,7 +748,7 @@ export function CompetencyMatrixModal({
     exportHtmlToWord(
       el,
       `${fileSuffix}_GDPT2018_${tpl.subjectName}_Lop${tpl.grade}_${title.replace(/\s+/g, '_')}${layoutSuffix}.docx`,
-      'omml',
+      mathMode,
       false,
       layoutOpts
     );
@@ -1039,6 +1042,17 @@ export function CompetencyMatrixModal({
                     <div>
                       <div className="font-bold">Chỉ tải Bản đặc tả chi tiết</div>
                       <div className="text-[10px] text-slate-500">Yêu cầu cần đạt và phân bổ các phần thi</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportWord('full', undefined, undefined, 'mathtype')}
+                    className="w-full px-3 py-2 text-left text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-700/60 font-semibold flex items-center gap-2 cursor-pointer border-t border-slate-100 dark:border-slate-700"
+                  >
+                    <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <div>
+                      <div className="font-bold">Xuất chuẩn MathType (.docx)</div>
+                      <div className="text-[10px] text-slate-500">Tự động chuyển MathType (Electron) hoặc LaTeX Toggle TeX</div>
                     </div>
                   </button>
                 </div>
@@ -3279,7 +3293,11 @@ export function CompetencyMatrixInlineView({
     };
   }, [activeMatrix]);
 
-  const handleExportWord = (scope: 'full' | 'matrix' | 'spec' = 'full', extraLayout?: 'no-tables' | 'two-column') => {
+  const handleExportWord = (
+    scope: 'full' | 'matrix' | 'spec' = 'full',
+    extraLayout?: 'no-tables' | 'two-column',
+    mathMode: 'omml' | 'mathtype' = 'omml'
+  ) => {
     setShowInlineWordDropdown(false);
     let targetElId = 'pedagogical-inline-full-export';
     let fileSuffix = 'Ma_Tran_Va_Ban_Dac_Ta';
@@ -3298,6 +3316,8 @@ export function CompetencyMatrixInlineView({
       ? '_KhongDangBang'
       : extraLayout === 'two-column'
       ? '_2Cot_TietKiemGiay'
+      : mathMode === 'mathtype'
+      ? '_MathType'
       : '';
     const layoutOpts = extraLayout === 'no-tables'
       ? { noTables: true }
@@ -3308,7 +3328,7 @@ export function CompetencyMatrixInlineView({
     exportHtmlToWord(
       el,
       `${fileSuffix}_GDPT2018_${inlineTemplate.subjectName}_Lop${inlineTemplate.grade}_${(examTitle || 'De_Kiem_Tra').replace(/\s+/g, '_')}${layoutSuffix}.docx`,
-      'omml',
+      mathMode,
       false,
       layoutOpts
     );
@@ -3535,6 +3555,17 @@ export function CompetencyMatrixInlineView({
                   <div>
                     <div className="font-bold">Chỉ tải Bản đặc tả chi tiết</div>
                     <div className="text-[10px] text-slate-500">Yêu cầu cần đạt và phân bổ các phần thi</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportWord('full', undefined, 'mathtype')}
+                  className="w-full px-3 py-2 text-left text-xs text-indigo-700 hover:bg-indigo-50 font-semibold flex items-center gap-2 cursor-pointer border-t border-slate-100"
+                >
+                  <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <div>
+                    <div className="font-bold">Xuất chuẩn MathType (.docx)</div>
+                    <div className="text-[10px] text-slate-500">Tự động convert MathType (Electron) hoặc LaTeX Toggle TeX</div>
                   </div>
                 </button>
               </div>

@@ -54,7 +54,11 @@ export function EducationalPlan() {
     printElement(exportRef.current, "Tai_lieu");
   };
 
-  const handleExportWord = async (hideTableBorders = false, extraLayout?: 'no-tables' | 'two-column') => {
+  const handleExportWord = async (
+    hideTableBorders = false,
+    extraLayout?: 'no-tables' | 'two-column',
+    mathMode: 'omml' | 'mathtype' = 'omml'
+  ) => {
     let tableHTML = "<table><thead><tr><th>STT</th><th>Bài học</th><th>Số tiết/bài</th><th>Yêu cầu cần đạt</th><th>Năng lực số (Bổ sung)</th><th>Năng lực AI (Bổ sung)</th><th>Giáo dục STEM/STEAM (Bổ sung)</th><th>Ghi chú</th></tr></thead><tbody>";
     
     const grades = Array.from(new Set(plans.map(p => p.grade || 10))).sort((a, b) => Number(a) - Number(b));
@@ -77,18 +81,27 @@ export function EducationalPlan() {
     
     tableHTML += "</tbody></table>";
 
-    if (extraLayout === 'no-tables' || extraLayout === 'two-column') {
+    if (mathMode === 'mathtype' || extraLayout === 'no-tables' || extraLayout === 'two-column') {
       const container = document.createElement('div');
       container.innerHTML = `<h2 style="text-align: center;">KẾ HOẠCH GIÁO DỤC CỦA TỔ CHUYÊN MÔN</h2><p style="text-align: center;">Năm học 2026-2027</p>${tableHTML}`;
-      const suffix = extraLayout === 'no-tables' ? '_KhongDangBang' : '_2Cot_TietKiemGiay';
+      const suffix =
+        extraLayout === 'no-tables'
+          ? '_KhongDangBang'
+          : extraLayout === 'two-column'
+          ? '_2Cot_TietKiemGiay'
+          : '_MathType';
       await exportHtmlToWord(
         container,
         `KeHoachGiaoDuc_2026_2027${suffix}.docx`,
-        'omml',
+        mathMode,
         false,
         extraLayout === 'no-tables'
           ? { noTables: true }
-          : { layout: 'two-column', showPageNumbers: true }
+          : extraLayout === 'two-column'
+          ? { layout: 'two-column', showPageNumbers: true }
+          : hideTableBorders
+          ? { hideTableBorders: true }
+          : undefined
       );
       return;
     }
@@ -230,6 +243,14 @@ export function EducationalPlan() {
             >
               <FileText className="h-4 w-4" />
               <span>Xuất file A4 (.docx)</span>
+            </button>
+            <button 
+              onClick={() => handleExportWord(false, undefined, 'mathtype')}
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer active:scale-95"
+              title="Xuất file Word (.docx) chuẩn MathType (tự động convert trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Xuất chuẩn MathType</span>
             </button>
             <button 
               onClick={() => handleExportWord(true)}

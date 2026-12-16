@@ -58,6 +58,10 @@ import {
 } from './bbtRenderer';
 import { getTikzSvg } from '../components/TikzRenderer';
 import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels } from './globalMath';
+import {
+  runElectronMathTypeExportIfAvailable,
+  showMathTypeWebGuideToast,
+} from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
   isSupported: boolean;
@@ -147,24 +151,24 @@ export function normalizeLatexForMathType(text: string): string {
   // 1. Quy đổi các lệnh KaTeX/MathJax đặc thù sang chuẩn LaTeX cổ điển của MathType
   let result = normalizeLatexCommandsForMathType(text);
 
-  // 2. Chuyển công thức display $$ ... $$ thành \[ ... \] (xóa khoảng trắng thừa ở 2 đầu bên trong)
+  // 2. Giữ nguyên công thức display $$ ... $$ (xóa khoảng trắng thừa ở 2 đầu bên trong)
   result = result.replace(/\$\$([\s\S]*?)\$\$/g, (_match, inner: string) => {
     const cleanInner = normalizeLatexCommandsForMathType(inner)
       .replace(/(?<!\\)\$/g, '')
       .replace(/\\\[|\\\]/g, '')
       .replace(/[\r\n]+/g, ' ')
       .trim();
-    return cleanInner ? `\\[${cleanInner}\\]` : '';
+    return cleanInner ? `$$${cleanInner}$$` : '';
   });
 
-  // Chuẩn hóa các khối \[ ... \] có sẵn (xóa khoảng trắng thừa ở 2 đầu bên trong)
+  // Chuẩn hóa các khối \[ ... \] sang $$ ... $$ (đồng nhất chuẩn $...$ và $$...$$)
   result = result.replace(/\\\[([\s\S]*?)\\\]/g, (_match, inner: string) => {
     const cleanInner = normalizeLatexCommandsForMathType(inner)
       .replace(/(?<!\\)\$/g, '')
       .replace(/\\\[|\\\]/g, '')
       .replace(/[\r\n]+/g, ' ')
       .trim();
-    return cleanInner ? `\\[${cleanInner}\\]` : '';
+    return cleanInner ? `$$${cleanInner}$$` : '';
   });
 
   // Chuẩn hóa công thức inline \( ... \) sang $...$
@@ -190,8 +194,8 @@ export function normalizeLatexForMathType(text: string): string {
 }
 
 /**
- * Định dạng một token toán học đơn lẻ sang chuỗi chuẩn MathType ($...$ hoặc \[...\]).
- * Loại bỏ mọi dấu phân cách $ / \[ / \] thừa bên trong để lệnh Toggle TeX (Alt + \)
+ * Định dạng một token toán học đơn lẻ sang chuỗi chuẩn MathType ($...$ hoặc $$...$$).
+ * Loại bỏ mọi dấu phân cách $ / \[ / \] thừa bên trong để lệnh Toggle TeX
  * của MathType không bao giờ bắt cặp sai xuyên qua hình ảnh hoặc đoạn văn khác.
  */
 function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
@@ -210,7 +214,7 @@ function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
     .trim();
 
   if (!cleanTex) return '';
-  return isBlock ? `\\[${cleanTex}\\]` : `$${wrapInlineTexForMathType(cleanTex)}$`;
+  return isBlock ? `$$${cleanTex}$$` : `$${wrapInlineTexForMathType(cleanTex)}$`;
 }
 
 /**
@@ -3715,6 +3719,24 @@ export async function exportHtmlToWord(
   activeDefaultLineSpacing = isTwoColumnLayout ? 252 : 288;
 
   const isMathTypeMode = resolvedMathFormat === 'mathtype';
+
+  // Trường hợp A: Nếu đang chạy trong Electron có window.electronAPI & MathType khả dụng,
+  // tự động chuyển đổi sang đối tượng MathType thật (tự động fallback về OMML nếu lỗi/timeout).
+  if (isMathTypeMode && !skipDownload) {
+    const cleanBase = filename.replace(/\.(docx?|DOCX?)$/i, '').replace(/[:\\/*?"<>|]+/g, '_');
+    const safeFinalName = `${cleanBase}.docx`;
+    const electronAttempt = await runElectronMathTypeExportIfAvailable({
+      element,
+      fileName: safeFinalName,
+      fallbackToOmml: () => exportHtmlToWord(element, safeFinalName, 'omml', false, layoutOptions),
+    });
+    if (electronAttempt.handled) {
+      return new Blob([], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+    }
+  }
+
   let loadingOverlay = document.getElementById('word-export-loading');
   if (!loadingOverlay) {
     loadingOverlay = document.createElement('div');
@@ -4623,23 +4645,24 @@ export async function exportHtmlToWord(
 
     if (!skipDownload) {
       if (isMathTypeMode) {
-        const arrayBuffer = await docBlob.arrayBuffer();
         if (typeof window !== 'undefined' && window.electronMathType?.isSupported) {
           try {
+            const arrayBuffer = await docBlob.arrayBuffer();
             const result = await window.electronMathType.convertAndSave(arrayBuffer, finalFilename);
             if (!result?.success) {
               console.warn('Electron MathType convertAndSave returned unsuccessful:', result?.error);
               saveAs(docBlob, finalFilename);
-              showMathTypeGuideModal();
+              showMathTypeWebGuideToast();
             }
           } catch (bridgeErr) {
             console.error('Electron MathType bridge error, falling back to browser download:', bridgeErr);
             saveAs(docBlob, finalFilename);
-            showMathTypeGuideModal();
+            showMathTypeWebGuideToast();
           }
         } else {
+          // Trường hợp B (Web hoặc máy chưa cài MathType): tải .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
           saveAs(docBlob, finalFilename);
-          showMathTypeGuideModal();
+          showMathTypeWebGuideToast();
         }
       } else {
         saveAs(docBlob, finalFilename);

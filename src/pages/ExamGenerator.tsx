@@ -14,6 +14,7 @@ import remarkMath from 'remark-math';
 import LZString from 'lz-string';
 import { Link } from 'lucide-react';
 import { exportHtmlToWord, downloadAllExamImagesFromElement } from '../lib/exportUtils';
+import { useMathTypeExport } from '../utils/mathTypeExport';
 import { cn, fixMath, cleanQuestionStem, parseApiResponse, cleanOptionText, getPublicAppUrl, isRealWorldQuestion, sanitizeShortAnswerInput, validateShortAnswer, compareShortAnswers, sanitizeLatexString, safePrompt } from '../lib/utils';
 import { ensureMathRendered } from '../lib/print';
 import { saveExamToCloud, fetchExamFromCloud, SYSTEM_EXAM_WEBHOOK, isSystemExamStorageRow } from '../lib/cloudExamStore';
@@ -1045,6 +1046,7 @@ export function ExamGenerator() {
   const [examAuditError, setExamAuditError] = useState<string | null>(null);
   const [examAuditReport, setExamAuditReport] = useState<GeneratedExamAuditReport | null>(null);
   const [preAuditQuestionsBackup, setPreAuditQuestionsBackup] = useState<Question[] | null>(null);
+  const { isElectronMathTypeAvailable } = useMathTypeExport();
   
   // Tùy chọn Ưu tiên câu hỏi bối cảnh thực tế (Chuẩn GDPT 2018)
   const [enableRealWorld, setEnableRealWorld] = useState<boolean>(true);
@@ -2253,7 +2255,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
     await handleDownloadAllExamImages();
   };
 
-  const handleExportOriginalFullDossier = async () => {
+  const handleExportOriginalFullDossier = async (mode: 'omml' | 'mathtype' = 'omml') => {
     if (questions.length === 0) {
       setToastMessage('⚠️ Chưa có câu hỏi trong đề gốc để tải trọn bộ.');
       return;
@@ -2324,12 +2326,15 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
             .replace(/[^a-zA-Z0-9]+/g, '_')
             .replace(/^_+|_+$/g, '')
             .slice(0, 60) || 'De_Kiem_Tra';
+        const suffix = mode === 'mathtype' ? '_MathType' : '';
         await exportHtmlToWord(
           unified,
-          `Tron_Bo_De_Goc_Dap_An_Ma_Tran_Dac_Ta_${safeTitle}.docx`,
-          'omml'
+          `Tron_Bo_De_Goc_Dap_An_Ma_Tran_Dac_Ta_${safeTitle}${suffix}.docx`,
+          mode
         );
-        setToastMessage('🎉 Đã tải thành công Trọn bộ Đề gốc + Đáp án + Ma trận + Bản đặc tả (.docx)!');
+        if (mode === 'omml') {
+          setToastMessage('🎉 Đã tải thành công Trọn bộ Đề gốc + Đáp án + Ma trận + Bản đặc tả (.docx)!');
+        }
       } finally {
         if (unified.parentNode) {
           unified.parentNode.removeChild(unified);
@@ -3415,10 +3420,10 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
 
                       <button
                         type="button"
-                        onClick={handleExportOriginalFullDossier}
+                        onClick={() => handleExportOriginalFullDossier('omml')}
                         disabled={questions.length === 0 || isExportingOriginalDossier}
                         className="px-3.5 py-2 bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 hover:from-blue-700 hover:to-teal-700 text-white text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer active:scale-95"
-                        title="Tải về 1 file Word (.docx) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả chỉ bằng 1 nút bấm"
+                        title="Tải về 1 file Word (.docx) công thức chuẩn Word Equation (OMML) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả"
                       >
                         {isExportingOriginalDossier ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -3430,6 +3435,21 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             ? 'Đang tạo Trọn bộ (.docx)...'
                             : 'Tải Đề Gốc + Đáp Án + Ma Trận + Đặc Tả'}
                         </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleExportOriginalFullDossier('mathtype')}
+                        disabled={questions.length === 0 || isExportingOriginalDossier}
+                        className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer active:scale-95"
+                        title={
+                          isElectronMathTypeAvailable
+                            ? 'Xuất trọn bộ Đề gốc chuẩn MathType (tự động chuyển đổi sang đối tượng MathType thật)'
+                            : 'Xuất trọn bộ Đề gốc (.docx) giữ nguyên công thức LaTeX ($...$ / $$...$$) để chuyển nhanh sang MathType bằng Toggle TeX'
+                        }
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Xuất chuẩn MathType</span>
                       </button>
 
                       <button
@@ -5001,10 +5021,10 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </button>
                       <button
                         type="button"
-                        onClick={handleExportOriginalFullDossier}
+                        onClick={() => handleExportOriginalFullDossier('omml')}
                         disabled={questions.length === 0 || isExportingOriginalDossier}
                         className="px-3 sm:px-4 py-2 bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-700 hover:to-teal-700 disabled:opacity-50 text-white font-bold rounded-lg flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-95"
-                        title="Tải về 1 file Word (.docx) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả chỉ bằng 1 nút bấm"
+                        title="Tải về 1 file Word (.docx) chuẩn Equation (OMML) gồm đầy đủ: Đề gốc + Bảng đáp án & Lời giải chi tiết + Ma trận + Bản đặc tả"
                       >
                         {isExportingOriginalDossier ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -5029,9 +5049,13 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         type="button"
                         onClick={() => handleExportAllWord('mathtype')} 
                         className="px-3 sm:px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
-                        title="Tải file Word (.docx) công thức chuẩn MathType cho tất cả các mã đề đã trộn"
+                        title={
+                          isElectronMathTypeAvailable
+                            ? 'Xuất chuẩn MathType cho tất cả các mã đề (tự động chuyển đổi sang đối tượng MathType thật trên máy tính)'
+                            : 'Xuất file Word (.docx) giữ nguyên công thức LaTeX ($...$ / $$...$$) tương thích MathType Toggle TeX cho tất cả các mã đề'
+                        }
                       >
-                        <Download className="w-4 h-4" /> <span>Xuất Word (MathType) Tất Cả Mã Đề</span>
+                        <Download className="w-4 h-4" /> <span>Xuất chuẩn MathType (Tất Cả Mã Đề)</span>
                       </button>
                       <button 
                         type="button"

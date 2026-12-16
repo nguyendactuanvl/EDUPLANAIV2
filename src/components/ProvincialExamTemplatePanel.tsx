@@ -50,6 +50,7 @@ import {
   GeneratedExamAuditReport,
 } from "../lib/examQualityAudit";
 import { ExamQualityAuditPanel } from "./ExamQualityAuditPanel";
+import { useMathTypeExport } from "../utils/mathTypeExport";
 
 interface ProvincialExamTemplatePanelProps {
   templateId: string;
@@ -1595,6 +1596,7 @@ export function ProvincialExamTemplatePanel({
   const [genError, setGenError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [wordMathMode, setWordMathMode] = useState<"omml" | "mathtype">("omml");
+  const { isElectronMathTypeAvailable } = useMathTypeExport();
 
   // Store generated base exams per templateId so switching tabs/templates doesn't lose work
   const [examsByTemplate, setExamsByTemplate] = useState<
@@ -2055,13 +2057,21 @@ export function ProvincialExamTemplatePanel({
               <button
                 type="button"
                 onClick={() => setWordMathMode("mathtype")}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-all ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-all inline-flex items-center gap-1.5 ${
                   wordMathMode === "mathtype"
                     ? "bg-indigo-400 text-slate-950"
                     : "text-slate-300 hover:text-white"
                 }`}
+                title={
+                  isElectronMathTypeAvailable
+                    ? "Xuất chuẩn MathType: Tự động chuyển đổi sang đối tượng MathType thật qua Electron"
+                    : "Xuất chuẩn MathType: Giữ nguyên công thức LaTeX ($...$ / $$...$$) để Toggle TeX trong Word"
+                }
               >
-                MathType (LaTeX)
+                {isElectronMathTypeAvailable && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
+                )}
+                <span>Xuất chuẩn MathType</span>
               </button>
             </div>
           </div>
