@@ -23,6 +23,7 @@ import {
   UserCheck,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   PROVINCIAL_EXAM_GROUPS_2026,
@@ -33,6 +34,7 @@ import {
   STUDY_GUIDE_FORMATS,
   STUDY_GUIDE_LEVELS,
   analyzeMatrixToOutline,
+  extractOutlineFromProvincialTemplate,
   generateStudyGuideSection,
   prepareUploadedMatrixFile,
   type StudyGuideCognitiveLevel,
@@ -41,6 +43,7 @@ import {
   type StudyGuideOutlineMeta,
   type StudyGuideQuestionFormat,
 } from '../services/studyGuideService';
+import { getActiveApiKeyPool } from '../services/geminiService';
 import { MarkdownRenderer, typesetMathJax } from '../components/MarkdownRenderer';
 import { exportHtmlToWord, type WordExportLayoutOptions } from '../lib/exportUtils';
 import { useMathTypeExport, type WordMathExportMode } from '../utils/mathTypeExport';
@@ -92,18 +95,20 @@ export function StudyGuideMatrixPage() {
   const [includeTheorySummary, setIncludeTheorySummary] = useState<boolean>(true);
   const [includeSolutions, setIncludeSolutions] = useState<boolean>(true);
 
-  // === STEP 2: CHUNKED GENERATION STATE ===
+  // === STEP 2: PARALLEL CHUNKED GENERATION STATE ===
   const [sectionsById, setSectionsById] = useState<Record<string, StudyGuideGeneratedSection>>({});
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [currentGeneratingIndex, setCurrentGeneratingIndex] = useState<number>(-1);
+  const [activeGeneratingIndices, setActiveGeneratingIndices] = useState<number[]>([]);
+  const [concurrency, setConcurrency] = useState<number>(() => (getActiveApiKeyPool().length >= 2 ? 4 : 3));
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [generationNotice, setGenerationNotice] = useState<string | null>(null);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeControllersRef = useRef<Set<AbortController>>(new Set());
   const pauseRequestedRef = useRef<boolean>(false);
   const sectionsRef = useRef<Record<string, StudyGuideGeneratedSection>>({});
   sectionsRef.current = sectionsById;
+  const sectionDomRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // === WORD EXPORT TOOLBAR STATE (Reuses existing exportHtmlToWord & useMathTypeExport) ===
   const [wordMathMode, setWordMathMode] = useState<WordMathExportMode>('omml');
@@ -187,21 +192,32 @@ export function StudyGuideMatrixPage() {
     }
   }, [includeSolutions, exportVersion]);
 
-  // Cleanup active request on unmount
+  const abortAllActiveWorkers = () => {
+    activeControllersRef.current.forEach((ctrl) => {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    });
+    activeControllersRef.current.clear();
+  };
+
+  // Cleanup active requests on unmount
   useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
     };
   }, []);
 
-  // Re-typeset MathJax when preview version toggles or new sections complete
+  // Re-typeset MathJax only when user toggles preview visibility (Student/Teacher or Theory/Solutions)
   useEffect(() => {
     if (!hasAnyGeneratedSection || !studyGuideExportRef.current) return;
     const timer = window.setTimeout(() => {
       typesetMathJax(studyGuideExportRef.current);
-    }, 120);
+    }, 100);
     return () => window.clearTimeout(timer);
-  }, [completedCount, exportVersion, includeTheorySummary, includeSolutions, hasAnyGeneratedSection]);
+  }, [exportVersion, includeTheorySummary, includeSolutions]);
 
   // === STEP 1 HANDLERS ===
   const handleSelectUploadedFile = (file: File | null) => {
@@ -225,18 +241,41 @@ export function StudyGuideMatrixPage() {
     setUploadedFile(file);
   };
 
-  const handleAnalyzeMatrix = async () => {
+  const applyParsedOutline = (meta: StudyGuideOutlineMeta, items: StudyGuideOutlineItem[]) => {
+    setOutlineMeta(meta);
+    setOutlineItems(items);
+    setSectionsById({});
+    setIsPaused(false);
+    setActiveGeneratingIndices([]);
+    window.setTimeout(() => {
+      outlineSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const handleAnalyzeMatrix = async (forceAiForBuiltin: boolean = false) => {
     if (isGenerating) {
       pauseRequestedRef.current = true;
-      abortControllerRef.current?.abort();
+      abortAllActiveWorkers();
       setIsGenerating(false);
     }
 
     setAnalysisError(null);
     setGenerationNotice(null);
     setExportError(null);
-    setIsAnalyzing(true);
 
+    if (sourceTab === 'builtin' && !forceAiForBuiltin) {
+      if (!selectedTemplate) {
+        setAnalysisError('Vui lòng chọn một mẫu ma trận Sở GD&ĐT trong danh sách.');
+        return;
+      }
+      const instant = extractOutlineFromProvincialTemplate(selectedTemplate, defaultQuestionCount);
+      if (instant.items.length > 0) {
+        applyParsedOutline(instant.meta, instant.items);
+        return;
+      }
+    }
+
+    setIsAnalyzing(true);
     try {
       if (sourceTab === 'builtin') {
         if (!selectedTemplate) {
@@ -247,11 +286,7 @@ export function StudyGuideMatrixPage() {
           template: selectedTemplate,
           defaultQuestionCount,
         });
-        setOutlineMeta(result.meta);
-        setOutlineItems(result.items);
-        setSectionsById({});
-        setIsPaused(false);
-        setCurrentGeneratingIndex(-1);
+        applyParsedOutline(result.meta, result.items);
       } else {
         if (!uploadedFile) {
           throw new Error('Vui lòng tải lên file ma trận (Ảnh, PDF hoặc Word .docx) trước khi phân tích.');
@@ -267,16 +302,8 @@ export function StudyGuideMatrixPage() {
             semester: uploadSemesterHint.trim() || undefined,
           },
         });
-        setOutlineMeta(result.meta);
-        setOutlineItems(result.items);
-        setSectionsById({});
-        setIsPaused(false);
-        setCurrentGeneratingIndex(-1);
+        applyParsedOutline(result.meta, result.items);
       }
-
-      window.setTimeout(() => {
-        outlineSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 100);
     } catch (err: any) {
       setAnalysisError(err?.message || 'Không thể phân tích ma trận. Vui lòng thử lại.');
     } finally {
@@ -335,7 +362,16 @@ export function StudyGuideMatrixPage() {
     setOutlineItems((prev) => [...prev, newItem]);
   };
 
-  // === STEP 2: CHUNKED GENERATION (ONE FORM PER API CALL) ===
+  const typesetSingleSectionDom = (outlineId: string) => {
+    window.setTimeout(() => {
+      const node = sectionDomRefs.current[outlineId];
+      if (node) {
+        typesetMathJax(node);
+      }
+    }, 60);
+  };
+
+  // === STEP 2: PARALLEL CONCURRENT WORKER POOL (2-4 SECTIONS AT ONCE) ===
   const runChunkedGeneration = async (mode: 'start' | 'resume') => {
     if (!outlineMeta || outlineItems.length === 0) return;
 
@@ -352,23 +388,36 @@ export function StudyGuideMatrixPage() {
       setSectionsById({});
     }
 
+    const pendingIndices: number[] = [];
+    for (let i = 0; i < outlineItems.length; i++) {
+      const item = outlineItems[i];
+      if (mode === 'resume' && workingSnapshot[item.id]?.status === 'done') {
+        continue;
+      }
+      pendingIndices.push(i);
+    }
+
+    if (pendingIndices.length === 0) {
+      setIsGenerating(false);
+      return;
+    }
+
     window.setTimeout(() => {
       previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 100);
+    }, 80);
 
-    try {
-      for (let i = 0; i < outlineItems.length; i++) {
-        if (pauseRequestedRef.current) {
-          setIsPaused(true);
-          break;
-        }
+    const workerCount = Math.max(1, Math.min(concurrency, pendingIndices.length));
+    let queueCursor = 0;
 
-        const item = outlineItems[i];
-        if (mode === 'resume' && workingSnapshot[item.id]?.status === 'done') {
-          continue;
-        }
+    const runWorker = async () => {
+      while (!pauseRequestedRef.current) {
+        const myPos = queueCursor++;
+        if (myPos >= pendingIndices.length) break;
 
-        setCurrentGeneratingIndex(i);
+        const idx = pendingIndices[myPos];
+        const item = outlineItems[idx];
+
+        setActiveGeneratingIndices((prev) => (prev.includes(idx) ? prev : [...prev, idx].sort((a, b) => a - b)));
         setSectionsById((prev) => ({
           ...prev,
           [item.id]: {
@@ -381,12 +430,12 @@ export function StudyGuideMatrixPage() {
         }));
 
         const controller = new AbortController();
-        abortControllerRef.current = controller;
+        activeControllersRef.current.add(controller);
 
         try {
           const generated = await generateStudyGuideSection({
             item,
-            sectionIndex: i,
+            sectionIndex: idx,
             totalSections: outlineItems.length,
             meta: outlineMeta,
             includeTheorySummary,
@@ -403,6 +452,7 @@ export function StudyGuideMatrixPage() {
           };
           workingSnapshot[item.id] = doneSection;
           setSectionsById((prev) => ({ ...prev, [item.id]: doneSection }));
+          typesetSingleSectionDom(item.id);
         } catch (err: any) {
           const isAborted = err?.name === 'AbortError' || pauseRequestedRef.current;
           if (isAborted) {
@@ -417,7 +467,6 @@ export function StudyGuideMatrixPage() {
               },
             }));
             setIsPaused(true);
-            setGenerationNotice(`Đã tạm dừng tại Dạng ${i + 1}/${outlineItems.length}. Bấm "Tiếp tục" để biên soạn phần còn lại.`);
             break;
           }
 
@@ -431,18 +480,28 @@ export function StudyGuideMatrixPage() {
           };
           workingSnapshot[item.id] = errSection;
           setSectionsById((prev) => ({ ...prev, [item.id]: errSection }));
+        } finally {
+          activeControllersRef.current.delete(controller);
+          setActiveGeneratingIndices((prev) => prev.filter((x) => x !== idx));
         }
       }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+      if (pauseRequestedRef.current) {
+        setGenerationNotice('Đã tạm dừng biên soạn. Bấm "Tiếp tục" để hoàn tất các dạng còn lại.');
+      }
     } finally {
-      abortControllerRef.current = null;
+      activeControllersRef.current.clear();
       setIsGenerating(false);
-      setCurrentGeneratingIndex(-1);
+      setActiveGeneratingIndices([]);
     }
   };
 
   const handlePauseGeneration = () => {
     pauseRequestedRef.current = true;
-    abortControllerRef.current?.abort();
+    abortAllActiveWorkers();
   };
 
   const handleRegenerateSingleSection = async (item: StudyGuideOutlineItem, index: number) => {
@@ -481,6 +540,7 @@ export function StudyGuideMatrixPage() {
           status: 'done',
         },
       }));
+      typesetSingleSectionDom(item.id);
     } catch (err: any) {
       setSectionsById((prev) => ({
         ...prev,
@@ -540,10 +600,16 @@ export function StudyGuideMatrixPage() {
     }
   };
 
-  const currentGeneratingItem =
-    currentGeneratingIndex >= 0 && currentGeneratingIndex < outlineItems.length
-      ? outlineItems[currentGeneratingIndex]
-      : null;
+  const activeGeneratingSummary = useMemo(() => {
+    if (activeGeneratingIndices.length === 0) return '';
+    if (activeGeneratingIndices.length === 1) {
+      const idx = activeGeneratingIndices[0];
+      const item = outlineItems[idx];
+      return item ? `Dạng ${idx + 1}/${outlineItems.length}: ${item.ten_dang_bai}` : '';
+    }
+    const labels = activeGeneratingIndices.map((idx) => `Dạng ${idx + 1}`).join(', ');
+    return `${activeGeneratingIndices.length} dạng song song (${labels} / ${outlineItems.length})`;
+  }, [activeGeneratingIndices, outlineItems]);
 
   const isExportDisabled = !hasAnyGeneratedSection || activeExportVariant !== null || (wordMathMode === 'mathtype' && isExportingMathType);
 
@@ -729,24 +795,31 @@ export function StudyGuideMatrixPage() {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleAnalyzeMatrix}
-                      disabled={isAnalyzing || !selectedTemplate}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      {isAnalyzing ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Đang phân tích ma trận...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-4 h-4" />
-                          <span>Phân tích ma trận &amp; Lập khung</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleAnalyzeMatrix(false)}
+                        disabled={isAnalyzing || !selectedTemplate}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Zap className="w-4 h-4" />
+                        <span>Lập khung ngay</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAnalyzeMatrix(true)}
+                        disabled={isAnalyzing || !selectedTemplate}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        title="Dùng Gemini AI tách/gộp dạng bài chi tiết hơn"
+                      >
+                        {isAnalyzing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                        )}
+                        <span>{isAnalyzing ? 'Đang phân tích...' : 'Phân tích bằng AI'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </>
@@ -863,7 +936,7 @@ export function StudyGuideMatrixPage() {
 
                   <button
                     type="button"
-                    onClick={handleAnalyzeMatrix}
+                    onClick={() => handleAnalyzeMatrix(true)}
                     disabled={isAnalyzing || !uploadedFile}
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -1191,10 +1264,27 @@ export function StudyGuideMatrixPage() {
               </div>
 
               {/* Footer Action Row */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-                  Tổng cấu hình: <strong className="text-slate-900 dark:text-slate-100">{outlineItems.length} dạng bài</strong> ·{' '}
-                  <strong className="text-slate-900 dark:text-slate-100">{totalQuestions} câu hỏi</strong> · AI biên soạn cuốn chiếu từng dạng để đảm bảo đầy đủ 100% không bị cắt cụt.
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                  <span>
+                    Tổng cấu hình: <strong className="text-slate-900 dark:text-slate-100">{outlineItems.length} dạng bài</strong> ·{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">{totalQuestions} câu hỏi</strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">·</span>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <Zap className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Chạy song song:</span>
+                    <select
+                      value={concurrency}
+                      disabled={isGenerating}
+                      onChange={(e) => setConcurrency(Number(e.target.value))}
+                      className="px-2 py-1 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value={2}>2 luồng (Ổn định)</option>
+                      <option value={3}>3 luồng (Nhanh — Khuyên dùng)</option>
+                      <option value={4}>4 luồng (Siêu tốc)</option>
+                    </select>
+                  </label>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1236,7 +1326,7 @@ export function StudyGuideMatrixPage() {
         {/* STEP 2: PROGRESS BAR + SYNCHRONIZED WORD EXPORT TOOLBAR + PREVIEW */}
         {(isGenerating || hasAnyGeneratedSection || isPaused || errorCount > 0) && outlineMeta && (
           <section ref={previewSectionRef} className="space-y-4">
-            {/* Live Chunked Progress Bar */}
+            {/* Live Parallel Progress Bar */}
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1249,8 +1339,8 @@ export function StudyGuideMatrixPage() {
                   )}
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {isGenerating && currentGeneratingItem
-                        ? `Đang biên soạn Dạng ${currentGeneratingIndex + 1}/${outlineItems.length}: ${currentGeneratingItem.ten_dang_bai}...`
+                      {isGenerating && activeGeneratingSummary
+                        ? `Đang biên soạn ${activeGeneratingSummary}...`
                         : !hasIncompleteSections
                         ? `Hoàn thành biên soạn Đề cương (${completedCount}/${outlineItems.length} dạng bài)`
                         : isPaused
@@ -1504,6 +1594,9 @@ export function StudyGuideMatrixPage() {
                     return (
                       <div
                         key={item.id}
+                        ref={(el) => {
+                          sectionDomRefs.current[item.id] = el;
+                        }}
                         className="space-y-3.5 pb-6 border-b border-slate-200 last:border-b-0 last:pb-0"
                       >
                         {/* Section Heading Row */}

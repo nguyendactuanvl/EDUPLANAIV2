@@ -3214,7 +3214,7 @@ app.all(["/api/generate"], async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   try {
-    const { prompt, contents, systemInstruction, model, temperature, maxOutputTokens, responseMimeType } = req.body || {};
+    const { prompt, contents, systemInstruction, model, temperature, maxOutputTokens, responseMimeType, fastMode } = req.body || {};
     let finalContents = contents;
     if (!finalContents && prompt) {
       finalContents = [{ role: 'user', parts: [{ text: String(prompt) }] }];
@@ -3223,6 +3223,7 @@ app.all(["/api/generate"], async (req, res) => {
     const payload = {
       model: model || "gemini-4-hydrogen",
       contents: finalContents,
+      ...(fastMode !== undefined ? { fastMode: Boolean(fastMode) } : {}),
       config: {
         ...(temperature !== undefined ? { temperature } : {}),
         ...(maxOutputTokens ? { maxOutputTokens } : {}),

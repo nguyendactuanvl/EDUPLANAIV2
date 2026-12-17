@@ -501,10 +501,163 @@ function parseStudyGuideSectionOutput(
   };
 }
 
+function pickDominantLevelFromCell(spec?: MatrixCellSpec): StudyGuideCognitiveLevel {
+  if (!spec) return 'Biết';
+  const hasVD = Boolean((spec.vd && spec.vd.trim()) || (spec.vdc && spec.vdc.trim()));
+  const hasTH = Boolean(spec.th && spec.th.trim());
+  const hasNB = Boolean(spec.nb && spec.nb.trim());
+  if (hasVD && !hasNB && !hasTH) return 'Vận dụng';
+  if (hasTH && !hasNB) return 'Hiểu';
+  if (hasNB) return 'Biết';
+  if (hasTH) return 'Hiểu';
+  if (hasVD) return 'Vận dụng';
+  return 'Biết';
+}
+
+function hasAnyCellValue(spec?: MatrixCellSpec): boolean {
+  if (!spec) return false;
+  return Boolean(
+    (spec.nb && spec.nb.trim()) ||
+      (spec.th && spec.th.trim()) ||
+      (spec.vd && spec.vd.trim()) ||
+      (spec.vdc && spec.vdc.trim())
+  );
+}
+
+/**
+ * Instant (<10ms) deterministic outline extraction for built-in Provincial GD&ĐT templates.
+ * Avoids waiting 10-15s on an AI roundtrip when the matrix structure is already known in-app.
+ */
+export function extractOutlineFromProvincialTemplate(
+  template: ProvincialExamTemplate,
+  defaultQuestionCount: number = 5
+): StudyGuideAnalysisResult {
+  const defaultCount = Math.max(1, Math.min(30, Number(defaultQuestionCount) || 5));
+  const items: StudyGuideOutlineItem[] = [];
+
+  if (template.primaryMatrix?.mainTable?.rows?.length) {
+    template.primaryMatrix.mainTable.rows.forEach((row, idx) => {
+      const chapter = (row.topicGroup || template.primaryMatrix?.mainTable?.title || 'Chủ đề chính').trim();
+      const title = (row.unitTitle || `Nội dung ${idx + 1}`).trim();
+      const hasTN = Boolean(row.countTotal?.tn && row.countTotal.tn.trim() && row.countTotal.tn.trim() !== '0');
+      const hasTL = Boolean(row.countTotal?.tl && row.countTotal.tl.trim() && row.countTotal.tl.trim() !== '0');
+
+      const getLevelForMode = (mode: 'tn' | 'tl'): StudyGuideCognitiveLevel => {
+        if (row.countM3?.[mode]?.trim()) return 'Vận dụng';
+        if (row.countM2?.[mode]?.trim()) return 'Hiểu';
+        return 'Biết';
+      };
+
+      if (hasTN) {
+        items.push({
+          id: `pm_${idx + 1}_tn`,
+          chu_de: chapter,
+          ten_dang_bai: title,
+          dang_thuc: 'TN nhiều lựa chọn',
+          muc_do: getLevelForMode('tn'),
+          so_cau: defaultCount,
+          mo_ta_bo_sung: `Ôn tập trắc nghiệm: ${title} (${chapter})`,
+        });
+      }
+      if (hasTL) {
+        items.push({
+          id: `pm_${idx + 1}_tl`,
+          chu_de: chapter,
+          ten_dang_bai: hasTN ? `${title} (Tự luận)` : title,
+          dang_thuc: 'Tự luận',
+          muc_do: getLevelForMode('tl'),
+          so_cau: defaultCount,
+          mo_ta_bo_sung: `Ôn tập tự luận: ${title} (${chapter})`,
+        });
+      }
+      if (!hasTN && !hasTL) {
+        items.push({
+          id: `pm_${idx + 1}_gen`,
+          chu_de: chapter,
+          ten_dang_bai: title,
+          dang_thuc: 'TN nhiều lựa chọn',
+          muc_do: 'Biết',
+          so_cau: defaultCount,
+          mo_ta_bo_sung: title,
+        });
+      }
+    });
+  } else if (template.units?.length) {
+    template.units.forEach((u, idx) => {
+      const chapter = (u.chapterTitle || `Chủ đề ${u.chapterOrder || idx + 1}`).trim();
+      const unitTitle = (u.unitTitle || `Đơn vị kiến thức ${idx + 1}`).trim();
+
+      const specForLevel = (lvl: StudyGuideCognitiveLevel): string => {
+        const parts: string[] = [];
+        if (lvl === 'Biết' && u.specNB) parts.push(`Nhận biết: ${u.specNB}`);
+        if (lvl === 'Hiểu' && u.specTH) parts.push(`Thông hiểu: ${u.specTH}`);
+        if (lvl === 'Vận dụng' && (u.specVD || u.specVDC)) {
+          parts.push(`Vận dụng: ${[u.specVD, u.specVDC].filter(Boolean).join('; ')}`);
+        }
+        if (parts.length === 0) {
+          if (u.specNB) parts.push(u.specNB);
+          if (u.specTH) parts.push(u.specTH);
+          if (u.specVD) parts.push(u.specVD);
+          if (u.specVDC) parts.push(u.specVDC);
+        }
+        return parts.join(' | ').trim();
+      };
+
+      const formatEntries: Array<{ key: string; format: StudyGuideQuestionFormat; cell: MatrixCellSpec }> = [
+        { key: 'mc', format: 'TN nhiều lựa chọn', cell: u.mc },
+        { key: 'tf', format: 'Đúng-Sai', cell: u.tf },
+        { key: 'sa', format: 'Trả lời ngắn', cell: u.sa },
+        { key: 'essay', format: 'Tự luận', cell: u.essay },
+      ];
+
+      let pushedForUnit = false;
+      for (const entry of formatEntries) {
+        if (!hasAnyCellValue(entry.cell)) continue;
+        const level = pickDominantLevelFromCell(entry.cell);
+        items.push({
+          id: `${u.id || `u${idx + 1}`}_${entry.key}`,
+          chu_de: chapter,
+          ten_dang_bai: unitTitle,
+          dang_thuc: entry.format,
+          muc_do: level,
+          so_cau: defaultCount,
+          mo_ta_bo_sung: specForLevel(level),
+        });
+        pushedForUnit = true;
+      }
+
+      if (!pushedForUnit) {
+        const fallbackLevel: StudyGuideCognitiveLevel = u.specVD || u.specVDC ? 'Vận dụng' : u.specTH ? 'Hiểu' : 'Biết';
+        items.push({
+          id: `${u.id || `u${idx + 1}`}_default`,
+          chu_de: chapter,
+          ten_dang_bai: unitTitle,
+          dang_thuc: 'TN nhiều lựa chọn',
+          muc_do: fallbackLevel,
+          so_cau: defaultCount,
+          mo_ta_bo_sung: specForLevel(fallbackLevel),
+        });
+      }
+    });
+  }
+
+  const meta: StudyGuideOutlineMeta = {
+    title: `Đề cương ôn tập ${template.semesterLabel || 'Cuối HK1'} môn ${template.subject} ${template.grade}`,
+    subject: template.subject,
+    grade: `Lớp ${template.grade}`,
+    semester: template.semesterLabel || 'Cuối HK1',
+    sourceLabel: `${template.provinceShort} · ${template.subject} ${template.grade} · ${template.semesterLabel || 'Cuối HK1'}`,
+    departmentHeader: template.departmentHeader,
+  };
+
+  return { meta, items };
+}
+
 async function callGeminiViaApi(payload: {
   contents: Array<{ role: string; parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
   systemInstruction?: string;
   responseMimeType?: string;
+  fastMode?: boolean;
   signal?: AbortSignal;
 }): Promise<string> {
   const response = await apiFetch('/api/generate', {
@@ -516,6 +669,7 @@ async function callGeminiViaApi(payload: {
       systemInstruction: payload.systemInstruction,
       model: STUDY_GUIDE_MODEL,
       responseMimeType: payload.responseMimeType,
+      ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode } : {}),
     }),
   });
 
@@ -617,6 +771,7 @@ ${sourceDescription}`;
     contents: [{ role: 'user', parts }],
     systemInstruction,
     responseMimeType: 'application/json',
+    fastMode: true,
   });
 
   const parsed = parseJsonFromAiResponse<{
@@ -724,7 +879,7 @@ HÃY XUẤT ĐÚNG CẤU TRÚC 3 PHẦN SAU (không thêm lời chào, không b�
 ===TOM_TAT_LY_THUYET===
 ${
   includeTheorySummary
-    ? `Viết mục tóm tắt lý thuyết trọng tâm, công thức cần nhớ và phương pháp giải nhanh (ngắn gọn, súc tích, dễ ôn tập, dùng gạch đầu dòng Markdown và LaTeX chuẩn).`
+    ? `Viết ngắn gọn (4–7 gạch đầu dòng súc tích): công thức trọng tâm và phương pháp giải nhanh dùng LaTeX chuẩn.`
     : `(trống)`
 }
 
@@ -738,13 +893,17 @@ Biên soạn ĐÚNG ${item.so_cau} câu hỏi đánh số **Câu 1.** đến **C
 ===DAP_AN_VA_LOI_GIAI===
 ${
   includeSolutions
-    ? `Cung cấp đáp án nhanh và lời giải chi tiết, chính xác 100% cho ĐẦY ĐỦ cả ${item.so_cau} câu (từ Câu 1 đến Câu ${item.so_cau}). Với trắc nghiệm nhiều lựa chọn ghi rõ **Câu k: Chọn X.** rồi giải thích; với Đúng-Sai ghi rõ từng ý a) Đúng/Sai, b) Đúng/Sai, c) Đúng/Sai, d) Đúng/Sai kèm lập luận; với Trả lời ngắn ghi rõ **Đáp số** + lời giải; với Tự luận trình bày lời giải chuẩn từng bước.`
+    ? `Cung cấp đáp án chính xác 100% và lời giải ngắn gọn, rõ từng bước trọng tâm cho ĐẦY ĐỦ cả ${item.so_cau} câu (từ Câu 1 đến Câu ${item.so_cau}). Với trắc nghiệm ghi **Câu k: Chọn X.** rồi giải ngắn gọn; với Đúng-Sai ghi rõ a) Đúng/Sai, b) Đúng/Sai, c) Đúng/Sai, d) Đúng/Sai kèm lập luận ngắn gọn; với Trả lời ngắn ghi **Đáp số** + cách tính; với Tự luận trình bày lời giải chuẩn từng bước.`
     : `(trống)`
 }`;
+
+  // Use fastMode for Nhận biết / Thông hiểu to cut latency 35-50%, keep deeper reasoning for Vận dụng
+  const useFastMode = item.muc_do !== 'Vận dụng';
 
   const rawOutput = await callGeminiViaApi({
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     systemInstruction,
+    fastMode: useFastMode,
     signal,
   });
 
