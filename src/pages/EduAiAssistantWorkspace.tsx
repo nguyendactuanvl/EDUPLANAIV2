@@ -278,8 +278,12 @@ export function EduAiAssistantWorkspace() {
     }
   };
 
-  const handleExportDocx = (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
+  const handleExportDocx = async (content: string, title: string = "SanPham_GiaoDuc_AI_THPT", mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     const tempDiv = document.createElement('div');
+    tempDiv.style.position = 'fixed';
+    tempDiv.style.left = '-14000px';
+    tempDiv.style.top = '0';
+    tempDiv.style.pointerEvents = 'none';
     tempDiv.innerHTML = `<div style="font-family:'Times New Roman', Times, serif; font-size:13pt; line-height:1.5;">${content.replace(/\n/g, '<br/>')}</div>`;
     document.body.appendChild(tempDiv);
     const suffix = extraLayout === 'no-tables'
@@ -294,15 +298,20 @@ export function EduAiAssistantWorkspace() {
       : hideTableBorders
       ? { hideTableBorders: true }
       : undefined;
-    exportHtmlToWord(
-      tempDiv,
-      `${title}_${Date.now()}${suffix}.docx`,
-      mode,
-      false,
-      layoutOpts
-    );
-    document.body.removeChild(tempDiv);
-    showToast(`Đã tải xuống tệp Word (${extraLayout === 'no-tables' ? 'Không dạng bảng' : extraLayout === 'two-column' ? '2 cột tiết kiệm giấy' : hideTableBorders ? 'Không kẻ bảng' : mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
+    try {
+      await exportHtmlToWord(
+        tempDiv,
+        `${title}_${Date.now()}${suffix}.docx`,
+        mode,
+        false,
+        layoutOpts
+      );
+      showToast(`Đã tải xuống tệp Word (${extraLayout === 'no-tables' ? 'Không dạng bảng' : extraLayout === 'two-column' ? '2 cột tiết kiệm giấy' : hideTableBorders ? 'Không kẻ bảng' : mode === 'mathtype' ? 'MathType' : 'Equation'}) thành công!`);
+    } finally {
+      if (tempDiv.parentNode) {
+        tempDiv.parentNode.removeChild(tempDiv);
+      }
+    }
   };
 
   const handleCopyText = (content: string) => {

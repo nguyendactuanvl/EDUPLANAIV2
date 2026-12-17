@@ -3174,6 +3174,54 @@ TÍCH HỢP BẮT BUỘC GIÁO DỤC LÒNG YÊU NƯỚC (CHUẨN THÔNG TƯ 32/2
 `;
 }
 
+const INTEGRITY_HCM_MODE_LABELS: Record<string, string> = {
+  auto: "Tự động linh hoạt (Khuyên dùng)",
+  sync_both: "Đồng bộ giá trị giao thoa (Cả 2 khung)",
+  only_2907: "Chỉ Khung 2907 (GD Liêm chính)",
+  only_2995: "Chỉ Khung 2995 (Học tập theo Bác)",
+};
+
+function getIntegrityHcmModeLabel(mode?: string): string {
+  return (typeof mode === "string" && INTEGRITY_HCM_MODE_LABELS[mode]) || INTEGRITY_HCM_MODE_LABELS.auto;
+}
+
+function getIntegrityHcmFrameCode(mode?: string): string {
+  if (mode === "only_2907") return "[Tích hợp 2907]";
+  if (mode === "only_2995") return "[Tích hợp 2995]";
+  return "[Tích hợp 2907 & 2995]";
+}
+
+function buildIntegrityHoChiMinhBlock(enabled: boolean, mode?: string): string {
+  if (!enabled) return "";
+  const modeLabel = getIntegrityHcmModeLabel(mode);
+  return `
+=== YÊU CẦU TÍCH HỢP KHUNG 2907 & KHUNG 2995 ===
+Hãy tích hợp nội dung Giáo dục liêm chính (QĐ 2907/QĐ-BGDĐT) và Giáo dục học tập, thực hành tư tưởng, đạo đức, phương pháp, phong cách Hồ Chí Minh (QĐ 2995/QĐ-BGDĐT) theo chế độ: ${modeLabel}.
+
+Các giá trị giao thoa cốt lõi cần ưu tiên khai thác:
+- Cần, kiệm, liêm, chính;
+- Trung thực, công bằng, trách nhiệm;
+- Ý thức tổ chức, kỷ luật, tuân thủ pháp luật;
+- Bảo vệ lợi ích chung;
+- Lối sống giản dị, tiết kiệm;
+- Tự giác học tập, lao động và rèn luyện.
+
+Tuân thủ nghiêm ngặt 4 nguyên tắc tích hợp:
+1. Thống nhất phương thức tổ chức: Xác định rõ địa chỉ tích hợp, mức độ tích hợp (Liên hệ / Bộ phận / Toàn phần) và hình thức đánh giá hành vi thực tế.
+2. Khai thác đồng bộ các giá trị giao thoa khi nội dung bài học/hoạt động phù hợp.
+3. Bảo đảm tính đặc thù của từng khung, không đồng nhất cơ học.
+4. Tích hợp linh hoạt, tự nhiên, tuyệt đối không khiên cưỡng; nếu bài học chỉ phù hợp 1 khung thì chỉ tích hợp khung đó.
+
+Quy cách thể hiện trong văn bản đầu ra:
+- Nếu là Kế hoạch bài dạy (CV 5512):
+  + Tại mục I. Mục tiêu (Phẩm chất): Nêu rõ biểu hiện phẩm chất gắn với nội dung tích hợp (ghi chú rõ mã khung: [Tích hợp 2907 & 2995] hoặc [Tích hợp 2907] / [Tích hợp 2995]).
+  + Tại mục III. Tiến trình dạy học: Lồng ghép tự nhiên vào hoạt động Luyện tập, Vận dụng hoặc câu hỏi/bài toán thực tế, quy tắc làm việc nhóm, tự đánh giá trung thực. Đánh dấu rõ đoạn tích hợp bằng cụm từ in đậm **[Tích hợp GD Liêm chính & Học tập theo Bác]** (hoặc tên khung tương ứng).
+- Nếu là Kế hoạch dạy học (KHDH / Phụ lục I): Bổ sung nội dung và địa chỉ tích hợp ngắn gọn vào cột Yêu cầu cần đạt hoặc cột Ghi chú.
+- Nếu là Hoạt động giáo dục (HĐTN-HN / Sinh hoạt lớp): Thiết kế tình huống thực tiễn, tiêu chí thi đua minh bạch hoặc câu chuyện thực hành gắn với các giá trị giao thoa.
+(TUYỆT ĐỐI KHÔNG dùng mã HTML inline như <mark> hay <span>, giữ nguyên định dạng Markdown chuẩn và công thức LaTeX $...$/$$...$$ để xuất Word/OMML/MathType không bị lỗi.)
+`;
+}
+
 app.all("/api/upgrade-lesson-plan", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -3196,7 +3244,9 @@ app.all("/api/upgrade-lesson-plan", async (req, res) => {
       integrateCyberSafetyNLS = false,
       integratePatriotism = false,
       patriotismLevel = 'auto',
-      patriotismTopic = 'auto'
+      patriotismTopic = 'auto',
+      integrateIntegrityHCM = false,
+      integrityHCMMode = 'auto'
     } = req.body || {};
     const files = resolveFiles(req.body);
 
@@ -3214,6 +3264,11 @@ TÍCH HỢP BẮT BUỘC NĂNG LỰC AN TOÀN MẠNG (KHUNG NĂNG LỰC SỐ - T
       grade,
       lesson
     });
+
+    const integrityHcmBlock = buildIntegrityHoChiMinhBlock(
+      integrateIntegrityHCM === true,
+      integrityHCMMode
+    );
 
     const inclusiveEducationBlock = includeInclusiveEducation === true ? `
 ĐIỀU CHỈNH KẾ HOẠCH DẠY HỌC CHO HỌC SINH KHUYẾT TẬT HÒA NHẬP (BẮT BUỘC BỔ SUNG THÀNH MỤC IV HOẶC MỤC RIÊNG CUỐI GIÁO ÁN CHO MỌI MÔN HỌC/HOẠT ĐỘNG):
@@ -3270,6 +3325,7 @@ HƯỚNG DẪN CHI TIẾT:
 ${templateDirective}
 ${cyberSafetyNlsBlock}
 ${patriotismBlock}
+${integrityHcmBlock}
 ${inclusiveEducationBlock}
 ${MATH_FORMATTING_RULES}
 ${EXACT_MATH_VISUAL_DIRECTIVE}
@@ -3314,8 +3370,18 @@ app.all("/api/generate-plan", async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   return keepAliveExecute(req, res, async () => {
-    const { subject = "Toán", grade = "10", topic = "" } = req.body;
+    const {
+      subject = "Toán",
+      grade = "10",
+      topic = "",
+      integrateIntegrityHCM = false,
+      integrityHCMMode = "auto"
+    } = req.body;
     const files = resolveFiles(req.body);
+    const integrityHcmBlock = buildIntegrityHoChiMinhBlock(
+      integrateIntegrityHCM === true,
+      integrityHCMMode
+    );
     
     const prompt = `Bạn là một Tổ trưởng chuyên môn và chuyên gia giáo dục. Hãy tạo/bổ sung một mẫu Kế hoạch giáo dục (KHGD) cho môn ${subject}, lớp ${grade}, chủ đề "${topic}".
     Giữ nguyên cấu trúc KHGD gốc (của công văn 5512/BGDĐT-GDTrH) và chỉ bổ sung các cột còn thiếu theo yêu cầu chuẩn của các công văn mới nhất về Năng lực số (NLS) (CV 3456) và Năng lực AI (QĐ 2422).
@@ -3325,6 +3391,7 @@ app.all("/api/generate-plan", async (req, res) => {
     - Cột "Năng lực AI": BẮT BUỘC phải bắt đầu bằng mã chỉ báo cụ thể trong dấu ngoặc vuông theo QĐ 2422 (ví dụ: [10.A1.1], [10.C2.1], [12.D2.1]...). Theo sau là yêu cầu cần đạt về AI tương ứng.
     - Cột "Giáo dục STEM/STEAM": Đề xuất hợp lý nhất các bài có thể tích hợp Stem/Steam phù hợp với năng lực và điều kiện thực tế.
     - Giữ nguyên các cột gốc: Bài học, Số tiết/bài, Yêu cầu cần đạt.
+    ${integrityHcmBlock ? `\n${integrityHcmBlock}\nLƯU Ý ĐỐI VỚI BẢNG KHGD (JSON): Với các bài học phù hợp, hãy bổ sung nội dung và địa chỉ tích hợp ngắn gọn (kèm mã khung [Tích hợp 2907 & 2995] hoặc [Tích hợp 2907] / [Tích hợp 2995] và mức độ tích hợp) trực tiếp vào trường "requirement" (Yêu cầu cần đạt) hoặc trường "note" (Ghi chú) một cách tự nhiên, ngắn gọn, không khiên cưỡng.` : ""}
     ${MATH_FORMATTING_RULES}
     Trả về kết quả dưới dạng danh sách JSON array với các thuộc tính: lesson, periods, requirement, digitalComp, aiComp, stem, note.`;
 
@@ -3654,6 +3721,8 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
     const integratePatriotism = req.body.integratePatriotism === true;
     const patriotismLevel = typeof req.body.patriotismLevel === "string" ? req.body.patriotismLevel : "auto";
     const patriotismTopic = typeof req.body.patriotismTopic === "string" ? req.body.patriotismTopic : "auto";
+    const integrateIntegrityHCM = req.body.integrateIntegrityHCM === true;
+    const integrityHCMMode = typeof req.body.integrityHCMMode === "string" ? req.body.integrityHCMMode : "auto";
     const templateName = typeof req.body.templateName === "string" ? req.body.templateName.trim() : "";
     const templateStandardRef = typeof req.body.templateStandardRef === "string" ? req.body.templateStandardRef.trim() : "";
     const templatePromptDirective = typeof req.body.templatePromptDirective === "string" ? req.body.templatePromptDirective.trim() : "";
@@ -3683,6 +3752,11 @@ app.all(["/api/generate-lesson-plan", "/api/generate-lesson-plan-file"], async (
       : "";
     const patriotismLevelLabel = PATRIOTISM_LEVEL_DESCRIPTIONS[patriotismLevel]?.label || PATRIOTISM_LEVEL_DESCRIPTIONS.auto.label;
     const patriotismTopicLabel = PATRIOTISM_TOPIC_DESCRIPTIONS[patriotismTopic]?.label || PATRIOTISM_TOPIC_DESCRIPTIONS.auto.label;
+
+    const integrityHcmBlock = buildIntegrityHoChiMinhBlock(integrateIntegrityHCM, integrityHCMMode);
+    const integrityHcmSystemBlock = integrityHcmBlock ? `\n\n${integrityHcmBlock.trim()}` : "";
+    const integrityHcmModeLabel = getIntegrityHcmModeLabel(integrityHCMMode);
+    const integrityHcmFrameCode = getIntegrityHcmFrameCode(integrityHCMMode);
 
     const inclusiveEducationBlock = includeInclusiveEducation ? `
 
@@ -3754,7 +3828,7 @@ CÁC NGUYÊN TẮC CỐT LÕI BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT:
 - Soạn đầy đủ, chi tiết từ đầu đến cuối cho tất cả các tiết (từ Tiết 1 đến Tiết ${periods}).
 - Tuyệt đối KHÔNG viết tóm tắt, KHÔNG để dấu ba chấm (...), KHÔNG ghi "(tương tự tiết 1)".
 - Đảm bảo công thức toán học dùng chuẩn LaTeX kẹp trong $...$ hoặc $$...$$.
-- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}${cyberSafetyNlsSystemBlock}${patriotismSystemBlock}`;
+- Đối với đoạn mã lập trình (Code Python, Scratch, thuật toán, lệnh if, for, while, print, input...): BẮT BUỘC đặt trong khối mã \`\`\`python ... \`\`\` hoặc bọc dấu backtick inline \`...\` (Ví dụ: \`if score > 5: print("Pass")\`). TUYỆT ĐỐI KHÔNG bọc dấu $...$ hay LaTeX vào mã lập trình hoặc chuỗi string.${templateDirectiveBlock}${cyberSafetyNlsSystemBlock}${patriotismSystemBlock}${integrityHcmSystemBlock}`;
 
     const prompt = `Hãy biên soạn toàn diện KẾ HOẠCH BÀI DẠY chuẩn Công văn 5512/BGDĐT-GDTrH${templateName ? ` theo khung mẫu "${templateName}"` : ''} và bộ sách "${textbook}" cho bài học sau:
 
@@ -3771,6 +3845,7 @@ ${aiComp ? `- Năng lực Trí tuệ nhân tạo (AI) cần lồng ghép: ${aiCo
 ${stem ? `- Định hướng STEM/STEAM: ${stem}` : ''}
 ${integrateCyberSafetyNLS ? `- Tích hợp Năng lực an toàn mạng (NLS): BẬT — BẮT BUỘC có tiểu mục **Năng lực số & An toàn mạng** trong phần I. Mục tiêu và thiết kế ít nhất 01 nhiệm vụ thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) ở Hoạt động Luyện tập hoặc Vận dụng phù hợp đặc thù môn ${subject} (Lớp ${grade}).` : ''}
 ${integratePatriotism ? `- Tích hợp giáo dục lòng yêu nước (Thông tư 32, QĐ 2546/QĐ-BGDĐT & CV 5208/BGDĐT-GDPT): BẬT — Mức độ: ${patriotismLevelLabel}; Chủ đề ngữ liệu ưu tiên: ${patriotismTopicLabel}. BẮT BUỘC làm rõ phẩm chất **Yêu nước** ở mục I.3 và đánh dấu mọi vị trí tích hợp trong tiến trình dạy học bằng nhãn in đậm chuẩn **[Tích hợp giáo dục lòng yêu nước]**.` : ''}
+${integrityHcmBlock}
 ${templateDirectiveBlock}
 
 CẤU TRÚC KẾ HOẠCH BÀI DẠY BẮT BUỘC (VIẾT CHI TIẾT TOÀN DIỆN TỪ TIẾT 1 ĐẾN TIẾT ${periods}):
@@ -3788,7 +3863,7 @@ ${templateName ? `**Khung mẫu:** ${templateName}${templateStandardRef ? ` (${t
    - **Năng lực đặc thù (${subject}):** Nêu rõ các năng lực thành phần chuyên môn môn học.
    - **Năng lực số (NLS):** Chỉ báo và thao tác số học sinh vận dụng.
 ${integrateCyberSafetyNLS ? `   - **Năng lực số & An toàn mạng:** Chỉ báo cụ thể về bảo mật dữ liệu, nhận diện rủi ro số, kiểm chứng thông tin và tuân thủ bản quyền/đạo đức số gắn với môn ${subject} (Lớp ${grade}).\n` : ''}   - **Năng lực AI:** Năng lực xây dựng câu lệnh prompt, kiểm chứng, phản biện kết quả của AI.
-3. **Phẩm chất:** ${integratePatriotism ? `**Yêu nước** (nêu rõ biểu hiện cụ thể theo TT 32, QĐ 2546 & CV 5208 và mức độ tích hợp: ${patriotismLevelLabel}; chủ đề: ${patriotismTopicLabel}), chăm chỉ, trung thực, trách nhiệm, nhân ái.` : `Chăm chỉ, trung thực, trách nhiệm, nhân ái.` }
+3. **Phẩm chất:** ${integratePatriotism ? `**Yêu nước** (nêu rõ biểu hiện cụ thể theo TT 32, QĐ 2546 & CV 5208 và mức độ tích hợp: ${patriotismLevelLabel}; chủ đề: ${patriotismTopicLabel}), chăm chỉ, trung thực, trách nhiệm, nhân ái.` : `Chăm chỉ, trung thực, trách nhiệm, nhân ái.` }${integrateIntegrityHCM ? ` Đồng thời nêu rõ biểu hiện phẩm chất gắn với nội dung tích hợp GD Liêm chính (QĐ 2907) & Học tập theo Bác (QĐ 2995) theo chế độ "${integrityHcmModeLabel}" (ghi chú rõ mã khung: ${integrityHcmFrameCode}).` : ''}
 
 ## II. THIẾT BỊ DẠY HỌC VÀ HỌC LIỆU
 1. **Giáo viên:** Máy chiếu/ti vi tương tác, bài giảng điện tử, phiếu học tập số (Google Forms/Quizizz), máy tính kết nối mạng, câu lệnh mẫu (prompts) cho AI, phần mềm dạy học (GeoGebra/Desmos).
@@ -3967,7 +4042,9 @@ app.all("/api/continue-lesson-plan", async (req, res) => {
       integrateCyberSafetyNLS = false,
       integratePatriotism = false,
       patriotismLevel = "auto",
-      patriotismTopic = "auto"
+      patriotismTopic = "auto",
+      integrateIntegrityHCM = false,
+      integrityHCMMode = "auto"
     } = req.body || {};
 
     if (!existingContent) {
@@ -3977,6 +4054,9 @@ app.all("/api/continue-lesson-plan", async (req, res) => {
     const lastChunk = existingContent.slice(-1500);
     const patriotismContinueHint = integratePatriotism
       ? `\n${integrateCyberSafetyNLS ? "6" : "5"}. **Tích hợp giáo dục lòng yêu nước (TT 32, QĐ 2546 & CV 5208):** Tiếp tục duy trì mạch tích hợp giáo dục lòng yêu nước theo mức độ "${PATRIOTISM_LEVEL_DESCRIPTIONS[patriotismLevel]?.label || PATRIOTISM_LEVEL_DESCRIPTIONS.auto.label}" và chủ đề "${PATRIOTISM_TOPIC_DESCRIPTIONS[patriotismTopic]?.label || PATRIOTISM_TOPIC_DESCRIPTIONS.auto.label}" vào các hoạt động còn lại một cách tự nhiên, đánh dấu rõ mọi điểm tích hợp bằng nhãn Markdown in đậm **[Tích hợp giáo dục lòng yêu nước]** (tuyệt đối không dùng thẻ HTML inline).`
+      : "";
+    const integrityHcmContinueHint = integrateIntegrityHCM
+      ? `\n${buildIntegrityHoChiMinhBlock(true, integrityHCMMode)}`
       : "";
 
     const prompt = `Bạn là Chuyên gia Sư phạm cao cấp. Bạn đang hỗ trợ giáo viên biên soạn Kế hoạch bài dạy (Giáo án CV 5512) môn ${subject} Lớp ${grade}, bài học "${lesson}" tổng cộng ${periods} tiết.
@@ -3990,7 +4070,7 @@ NHIỆM VỤ CỦA BẠN:
 1. Đọc và nhận biết chính xác vị trí/tiết học đang viết dở dang ở trên.
 2. TIẾP TỤC VIẾT TIẾP ĐẦY ĐỦ CÁC TIẾT CÒN LẠI (từ vị trí dở dang cho đến hết TIẾT ${periods} và Mục IV/Phụ lục).
 3. KHÔNG LẶP LẠI phần tiêu đề đầu bài hay các mục I, II đã viết. Chỉ nối tiếp tự nhiên từ câu/hoạt động/tiết đang dở dang.
-4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.${integrateCyberSafetyNLS ? `\n5. **Tích hợp Năng lực an toàn mạng (NLS):** Đảm bảo trong các hoạt động Luyện tập hoặc Vận dụng còn lại có ít nhất 01 nhiệm vụ học tập thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) phù hợp tự nhiên với đặc thù môn ${subject} Lớp ${grade} nếu các tiết trước chưa có.` : ''}${patriotismContinueHint}
+4. Đảm bảo mọi tiết còn lại đều có đủ 4 hoạt động theo đúng chuẩn Công văn 5512 (Khởi động, Hình thành kiến thức, Luyện tập, Vận dụng) với chi tiết 4 bước d) Tổ chức thực hiện, kịch bản NLS & AI và lời giải đầy đủ.${integrateCyberSafetyNLS ? `\n5. **Tích hợp Năng lực an toàn mạng (NLS):** Đảm bảo trong các hoạt động Luyện tập hoặc Vận dụng còn lại có ít nhất 01 nhiệm vụ học tập thực hành kỹ năng an toàn thông tin (bảo mật dữ liệu, nhận diện rủi ro số, bản quyền/đạo đức số) phù hợp tự nhiên với đặc thù môn ${subject} Lớp ${grade} nếu các tiết trước chưa có.` : ''}${patriotismContinueHint}${integrityHcmContinueHint}
 
 ${MATH_FORMATTING_RULES}`;
 

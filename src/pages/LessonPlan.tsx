@@ -26,6 +26,13 @@ import {
   buildLessonPlanTemplateSkeleton,
 } from '../data/lessonPlanTemplates';
 import { LessonPlanTemplateLibrary } from '../components/LessonPlanTemplateLibrary';
+import { IntegrityHoChiMinhOption } from '../components/IntegrityHoChiMinhOption';
+import {
+  IntegrityHoChiMinhMode,
+  getIntegrityHoChiMinhBoldTag,
+  getIntegrityHoChiMinhFrameCode,
+  getIntegrityHoChiMinhModeLabel,
+} from '../lib/integrityHoChiMinhIntegration';
 
 
 export function LessonPlan() {
@@ -42,6 +49,8 @@ export function LessonPlan() {
   const [integratePatriotism, setIntegratePatriotism] = useState(false);
   const [patriotismLevel, setPatriotismLevel] = useState<"auto" | "lien_he" | "bo_phan" | "toan_phan">("auto");
   const [patriotismTopic, setPatriotismTopic] = useState<"auto" | "di_san_dia_phuong" | "chu_quyen_thien_nhien" | "thanh_tuu_viet_nam" | "tu_tuong_hcm">("auto");
+  const [integrateIntegrityHCM, setIntegrateIntegrityHCM] = useState(false);
+  const [integrityHCMMode, setIntegrityHCMMode] = useState<IntegrityHoChiMinhMode>("auto");
   const [disabilityType, setDisabilityType] = useState("Khuyết tật trí tuệ nhẹ / Chậm phát triển / Vận động / Tăng động / Ngôn ngữ / Khiếm thị / Khiếm thính");
   const [uploadedFiles, setUploadedFiles] = useState<{data: string, type: string, name: string}[]>([]);
   
@@ -305,6 +314,9 @@ export function LessonPlan() {
       };
       skeleton += `\n\n> **[Tích hợp giáo dục lòng yêu nước]** *(TT 32, QĐ 2546/QĐ-BGDĐT & CV 5208/BGDĐT-GDPT — Mức độ: ${levelLabels[patriotismLevel]}; Chủ đề ưu tiên: ${topicLabels[patriotismTopic]})*: Cụ thể hóa biểu hiện phẩm chất **Yêu nước** ở mục I.3 và lồng ghép tự nhiên ngữ liệu/nhiệm vụ gắn với quê hương, đất nước Việt Nam trong Tiến trình dạy học môn ${subject} (Lớp ${selectedGrade}).`;
     }
+    if (integrateIntegrityHCM) {
+      skeleton += `\n\n> ${getIntegrityHoChiMinhBoldTag(integrityHCMMode)} *(QĐ 2907/QĐ-BGDĐT & QĐ 2995/QĐ-BGDĐT — Chế độ: ${getIntegrityHoChiMinhModeLabel(integrityHCMMode)}; Mã khung mục I.3: ${getIntegrityHoChiMinhFrameCode(integrityHCMMode)})*: Cụ thể hóa biểu hiện phẩm chất gắn với giá trị giao thoa (cần, kiệm, liêm, chính; trung thực, công bằng, trách nhiệm; kỷ luật; bảo vệ lợi ích chung; tự giác học tập và rèn luyện) ở mục I.3 và lồng ghép tự nhiên vào hoạt động Luyện tập / Vận dụng, quy tắc làm việc nhóm, tự đánh giá trung thực trong Tiến trình dạy học môn ${subject} (Lớp ${selectedGrade}).`;
+    }
     setSuggestion(skeleton);
     setIsEditing(false);
     try {
@@ -358,6 +370,8 @@ export function LessonPlan() {
           integratePatriotism,
           patriotismLevel,
           patriotismTopic,
+          integrateIntegrityHCM,
+          integrityHCMMode,
           ...templatePayloadFields,
         };
       } else if (customLessonName.trim()) {
@@ -377,6 +391,8 @@ export function LessonPlan() {
           integratePatriotism,
           patriotismLevel,
           patriotismTopic,
+          integrateIntegrityHCM,
+          integrityHCMMode,
           ...templatePayloadFields,
         };
       } else {
@@ -405,6 +421,8 @@ export function LessonPlan() {
         integratePatriotism,
         patriotismLevel,
         patriotismTopic,
+        integrateIntegrityHCM,
+        integrityHCMMode,
         ...templatePayloadFields,
       };
     } else if (activeTab === "upgrade") {
@@ -429,7 +447,9 @@ export function LessonPlan() {
         integrateCyberSafetyNLS,
         integratePatriotism,
         patriotismLevel,
-        patriotismTopic
+        patriotismTopic,
+        integrateIntegrityHCM,
+        integrityHCMMode
       };
     } else if (activeTab === "inclusive") {
       const activeLesson = selectedLesson?.lesson || customLessonName.trim();
@@ -483,7 +503,9 @@ export function LessonPlan() {
           integrateCyberSafetyNLS,
           integratePatriotism,
           patriotismLevel,
-          patriotismTopic
+          patriotismTopic,
+          integrateIntegrityHCM,
+          integrityHCMMode
         })
       });
 
@@ -533,7 +555,9 @@ export function LessonPlan() {
       integrateCyberSafetyNLS,
       integratePatriotism,
       patriotismLevel,
-      patriotismTopic
+      patriotismTopic,
+      integrateIntegrityHCM,
+      integrityHCMMode
     }, '/api/generate-lesson-plan', "Hệ bất phương trình bậc nhất hai ẩn");
   };
 
@@ -1203,6 +1227,15 @@ export function LessonPlan() {
                 </div>
               )}
             </div>
+
+            {/* Optional Toggle: Tích hợp GD Liêm chính (2907) & Học tập theo Bác (2995) */}
+            <IntegrityHoChiMinhOption
+              enabled={integrateIntegrityHCM}
+              onEnabledChange={setIntegrateIntegrityHCM}
+              mode={integrityHCMMode}
+              onModeChange={setIntegrityHCMMode}
+              idPrefix="lesson-plan-integrity-hcm"
+            />
 
             <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5">
               <label className="flex items-start gap-2.5 cursor-pointer">

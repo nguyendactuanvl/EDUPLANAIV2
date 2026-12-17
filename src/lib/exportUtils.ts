@@ -1,16 +1,19 @@
 const saveAs = (blob: Blob | any, filename: string) => {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !blob) return;
   try {
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = filename;
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     setTimeout(() => {
-      document.body.removeChild(link);
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
       window.URL.revokeObjectURL(url);
-    }, 1000);
+    }, 45000);
   } catch (err) {
     console.error('Error saving file:', err);
   }
@@ -71,6 +74,9 @@ import {
   ensureSpaceAfterChoiceLabelsBeforeMath,
   normalizeClassicLatexForMathType,
   sanitizeUtf8ForDocx,
+  sanitizeDocxFilename,
+  extractCleanHtmlWithLatex,
+  showMathTypeToast,
   upgradeStandaloneInlineMathInDocxBlob,
 } from '../utils/mathTypeExport';
 
@@ -955,6 +961,32 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
     bytes[i] = binaryString.charCodeAt(i);
   }
   return bytes;
+}
+
+/**
+ * Verifies actual PNG or JPEG file signature bytes so corrupt/empty/WebP/SVG buffers
+ * are never embedded into Word .docx (which causes Word to reject the file as corrupted).
+ */
+function detectValidImageType(bytes: Uint8Array): 'png' | 'jpg' | null {
+  if (!bytes || bytes.length < 16) return null;
+  // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  // JPEG signature: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  return null;
 }
 
 /**
@@ -1876,7 +1908,16 @@ function parseInlineContent(
           ];
         }
         // TUYỆT ĐỐI KHÔNG chuyển công thức sang <m:oMath> khi ở chế độ 'latex' / 'mathtype'
-        const fallbackPlain = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const rawFallbackAttr = el.getAttribute('data-fallback-text') || '';
+        let decodedFallback = '';
+        if (rawFallbackAttr) {
+          try {
+            decodedFallback = decodeURIComponent(rawFallbackAttr);
+          } catch {
+            decodedFallback = rawFallbackAttr;
+          }
+        }
+        const fallbackPlain = (decodedFallback || el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!fallbackPlain) return [];
         return [
           new TextRun({
@@ -1945,20 +1986,26 @@ function parseInlineContent(
 
     if (tagName === 'IMG') {
       const img = el as HTMLImageElement;
-      if (img.src && (img.src.startsWith('data:image/') || img.src.startsWith('blob:'))) {
+      if (img.src && /^data:image\/[a-z0-9.+-]+;base64,/i.test(img.src)) {
         try {
           const bytes = dataUrlToUint8Array(img.src);
+          const verifiedImgType = detectValidImageType(bytes);
+          if (!verifiedImgType) {
+            return [];
+          }
           const isCroppedFigure = img.getAttribute('data-cropped-figure') === 'true' || img.hasAttribute('data-page');
-          const rawW =
+          const parsedW =
             parseInt(img.getAttribute('data-width') || '', 10) ||
             parseInt(img.getAttribute('width') || '', 10) ||
             img.naturalWidth ||
             420;
-          const rawH =
+          const parsedH =
             parseInt(img.getAttribute('data-height') || '', 10) ||
             parseInt(img.getAttribute('height') || '', 10) ||
             img.naturalHeight ||
             280;
+          const rawW = Number.isFinite(parsedW) && parsedW > 0 ? Math.min(4000, parsedW) : 420;
+          const rawH = Number.isFinite(parsedH) && parsedH > 0 ? Math.min(4000, parsedH) : 280;
 
           // Keep cropped PDF/exam figures crisp & never overflowing narrow 2-column print width (~91mm = ~344px)
           const minW = options.isTwoColumn
@@ -1975,16 +2022,17 @@ function parseInlineContent(
           let finalH = Math.round(rawH * (finalW / Math.max(1, rawW)));
 
           if (finalH > maxH) {
-            const hScale = maxH / finalH;
+            const hScale = maxH / Math.max(1, finalH);
             finalH = maxH;
             finalW = Math.max(options.isTwoColumn ? 110 : 140, Math.round(finalW * hScale));
           }
 
-          const imgType: 'png' | 'jpg' = /^data:image\/jpe?g/i.test(img.src) ? 'jpg' : 'png';
+          finalW = Number.isFinite(finalW) ? Math.max(24, Math.min(maxW, Math.round(finalW))) : 320;
+          finalH = Number.isFinite(finalH) ? Math.max(24, Math.min(maxH, Math.round(finalH))) : 200;
 
           return [
             new ImageRun({
-              type: imgType,
+              type: verifiedImgType,
               data: bytes,
               transformation: {
                 width: finalW,
@@ -2592,13 +2640,13 @@ async function parseDomToDocxChildren(
 
     // 0.5. Structured A4 Worksheet Header Box (render as crisp 4-col grid bordered Word Table)
     if (el.hasAttribute('data-docx-worksheet-header')) {
-      const department = el.getAttribute('data-department') || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO';
-      const school = el.getAttribute('data-school') || 'TRƯỜNG THPT: ................................................';
-      const subjectGroup = el.getAttribute('data-subject-group') || 'TỔ CHUYÊN MÔN: TOÁN - TIN HỌC';
-      const teacher = el.getAttribute('data-teacher') || 'Giáo viên: ................................................';
-      const title = el.getAttribute('data-title') || 'PHIẾU HỌC TẬP';
-      const lesson = el.getAttribute('data-lesson') || '';
-      const meta = el.getAttribute('data-meta') || '';
+      const department = sanitizeUtf8ForDocx(el.getAttribute('data-department') || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO');
+      const school = sanitizeUtf8ForDocx(el.getAttribute('data-school') || 'TRƯỜNG THPT: ................................................');
+      const subjectGroup = sanitizeUtf8ForDocx(el.getAttribute('data-subject-group') || 'TỔ CHUYÊN MÔN: TOÁN - TIN HỌC');
+      const teacher = sanitizeUtf8ForDocx(el.getAttribute('data-teacher') || 'Giáo viên: ................................................');
+      const title = sanitizeUtf8ForDocx(el.getAttribute('data-title') || 'PHIẾU HỌC TẬP');
+      const lesson = sanitizeUtf8ForDocx(el.getAttribute('data-lesson') || '');
+      const meta = sanitizeUtf8ForDocx(el.getAttribute('data-meta') || '');
 
       if (options.noTables) {
         const headerParas: Paragraph[] = [
@@ -3040,7 +3088,25 @@ async function parseDomToDocxChildren(
             right: { style: BorderStyle.SINGLE, size: 4, color: '000000' },
           };
 
-      const trElements = Array.from(el.querySelectorAll('tr'));
+      try {
+      const getDirectTableRows = (tblEl: HTMLElement): HTMLElement[] => {
+        const directRows: HTMLElement[] = [];
+        for (const child of Array.from(tblEl.children)) {
+          const t = child.tagName.toUpperCase();
+          if (t === 'TR') {
+            directRows.push(child as HTMLElement);
+          } else if (t === 'THEAD' || t === 'TBODY' || t === 'TFOOT') {
+            for (const sub of Array.from(child.children)) {
+              if (sub.tagName.toUpperCase() === 'TR') {
+                directRows.push(sub as HTMLElement);
+              }
+            }
+          }
+        }
+        return directRows.length > 0 ? directRows : Array.from(tblEl.querySelectorAll('tr'));
+      };
+
+      const trElements = getDirectTableRows(el);
       if (trElements.length === 0) return;
 
       const numRows = trElements.length;
@@ -3056,15 +3122,20 @@ async function parseDomToDocxChildren(
       let maxCols = 0;
       for (let r = 0; r < numRows; r++) {
         const tr = trElements[r];
-        const cells = Array.from(tr.querySelectorAll('th, td'));
+        const directCells = Array.from(tr.children).filter(
+          (ch) => ch.tagName.toUpperCase() === 'TH' || ch.tagName.toUpperCase() === 'TD'
+        );
+        const cells = directCells.length > 0 ? directCells : Array.from(tr.querySelectorAll('th, td'));
         let c = 0;
         for (const cell of cells) {
           while (grid[r][c]) {
             c++;
           }
           const cellEl = cell as HTMLElement;
-          const colSpan = Math.max(1, parseInt(cellEl.getAttribute('colspan') || '1', 10));
-          const rowSpan = Math.max(1, parseInt(cellEl.getAttribute('rowspan') || '1', 10));
+          const rawColSpan = parseInt(cellEl.getAttribute('colspan') || '1', 10);
+          const rawRowSpan = parseInt(cellEl.getAttribute('rowspan') || '1', 10);
+          const colSpan = Number.isFinite(rawColSpan) && rawColSpan >= 1 ? Math.min(50, rawColSpan) : 1;
+          const rowSpan = Number.isFinite(rawRowSpan) && rawRowSpan >= 1 ? Math.min(50, rawRowSpan) : 1;
 
           for (let rr = r; rr < r + rowSpan && rr < numRows; rr++) {
             for (let cc = c; cc < c + colSpan; cc++) {
@@ -3156,7 +3227,10 @@ async function parseDomToDocxChildren(
           } else {
             cellWidthPct = Math.round((colSpan / maxCols) * 100);
           }
-          if (cellWidthPct <= 0) cellWidthPct = Math.round((colSpan / maxCols) * 100);
+          if (!Number.isFinite(cellWidthPct) || cellWidthPct <= 0) {
+            cellWidthPct = Math.round((colSpan / maxCols) * 100);
+          }
+          cellWidthPct = Math.max(1, Math.min(100, Math.round(cellWidthPct)));
 
           if (isContinue) {
             rowCells.push(
@@ -3379,6 +3453,21 @@ async function parseDomToDocxChildren(
           options.fullWidthHeaderCountRef.count = result.length;
         }
       }
+      } catch (tableErr) {
+        console.warn('Table conversion error, falling back to plain paragraphs:', tableErr);
+        const fallbackRows = Array.from(el.querySelectorAll('tr'));
+        for (const tr of fallbackRows) {
+          const lineTxt = stripInternalTags(getNodeLatexOrText(tr)).trim();
+          if (lineTxt) {
+            result.push(
+              new Paragraph({
+                spacing: { line: activeDefaultLineSpacing, after: 60 },
+                children: parseTextWithMath(lineTxt, {}, options),
+              })
+            );
+          }
+        }
+      }
       return;
     }
 
@@ -3443,7 +3532,14 @@ async function parseDomToDocxChildren(
         const rawText = itemLatexTexts[i];
         const ordNum = olStart + i;
         const hasExplicitNumber = /^\s*(?:\*{0,3})?(?:Câu\s*\d+|Bài\s*\d+|\d+[\.\)\:])/i.test(rawText);
-        const mcMatch = !li.querySelector('img') ? rawText.match(mcRegex) : null;
+        const canMatchMc =
+          !li.querySelector('img') &&
+          rawText.length <= 3000 &&
+          /A[\.\:\)]/.test(rawText) &&
+          /B[\.\:\)]/.test(rawText) &&
+          /C[\.\:\)]/.test(rawText) &&
+          /D[\.\:\)]/.test(rawText);
+        const mcMatch = canMatchMc ? rawText.match(mcRegex) : null;
 
         if (mcMatch) {
           let stemText = stripInternalTags(mcMatch[1].trim());
@@ -3725,7 +3821,13 @@ async function parseDomToDocxChildren(
 
         // Check embedded multiple-choice A. ... B. ... C. ... D. ... inside single line
         const mcRegex = /^(.*?)\s*(?:[-*]\s*)?(?:\*{0,2})A[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})B[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})(?<![a-zA-Z0-9_\$\\\(])C[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})(?<![a-zA-Z0-9_\$\\\(])D[\.\)](?:\*{0,2})\s+([\s\S]*)$/;
-        const mcMatch = rawText.match(mcRegex);
+        const canMatchInlineMc =
+          rawText.length <= 3000 &&
+          /A[\.\)]/.test(rawText) &&
+          /B[\.\)]/.test(rawText) &&
+          /C[\.\)]/.test(rawText) &&
+          /D[\.\)]/.test(rawText);
+        const mcMatch = canMatchInlineMc ? rawText.match(mcRegex) : null;
         if (mcMatch && !/\([^)]*A\.[^)]*B\.[^)]*\)/.test(rawText)) {
           const stemText = stripInternalTags(mcMatch[1].trim());
           const optA = mcMatch[2].trim();
@@ -3774,7 +3876,14 @@ async function parseDomToDocxChildren(
 
         // Check embedded True/False statements a) ... b) ... c) ... d) ... inside single line
         const tfRegex = /^(.*?)\s*(?:[-*]\s*)?(?:\*{0,2})a[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})b[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})(?<![a-zA-Z0-9_\$\\\(])c[\.\)](?:\*{0,2})\s+([\s\S]*?)(?:[-*]\s*)?(?:\*{0,2})(?<![a-zA-Z0-9_\$\\\(])d[\.\)](?:\*{0,2})\s+([\s\S]*)$/;
-        const tfMatch = !inSolutionBlock ? rawText.match(tfRegex) : null;
+        const canMatchInlineTf =
+          !inSolutionBlock &&
+          rawText.length <= 3000 &&
+          /a[\.\)]/.test(rawText) &&
+          /b[\.\)]/.test(rawText) &&
+          /c[\.\)]/.test(rawText) &&
+          /d[\.\)]/.test(rawText);
+        const tfMatch = canMatchInlineTf ? rawText.match(tfRegex) : null;
         if (tfMatch && !/Mục\s*tiêu|Nội\s*dung|Sản\s*phẩm|Tổ\s*chức/i.test(rawText)) {
           const stemText = stripInternalTags(tfMatch[1].trim());
           if (stemText) {
@@ -3948,6 +4057,115 @@ async function parseDomToDocxChildren(
 }
 
 /**
+ * Emergency multi-tier fallback builder: if rich DOM-to-DOCX packing ever fails on an extreme
+ * or malformed document, extracts clean sanitized paragraphs (preserving all MathType LaTeX
+ * $...$ / $$...$$ formulas via extractCleanHtmlWithLatex) and builds a guaranteed-valid .docx Blob.
+ */
+async function buildSafeFallbackDocxBlob(
+  element: HTMLElement,
+  isMathTypeMode: boolean
+): Promise<Blob> {
+  const paragraphs: Paragraph[] = [];
+  try {
+    const htmlWithLatex = extractCleanHtmlWithLatex(element);
+    const tempHost = document.createElement('div');
+    tempHost.innerHTML = htmlWithLatex || element.innerHTML || '';
+    tempHost
+      .querySelectorAll('.no-print, button, [role="button"], script, style, svg, img')
+      .forEach((n) => n.remove());
+
+    // Insert line breaks around block elements so plain text preserves paragraph structure
+    tempHost.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6, li, tr, br').forEach((blk) => {
+      if (blk.tagName.toUpperCase() === 'BR') {
+        blk.replaceWith(document.createTextNode('\n'));
+      } else {
+        blk.appendChild(document.createTextNode('\n'));
+      }
+    });
+
+    const rawLines = sanitizeUtf8ForDocx(tempHost.textContent || element.textContent || '')
+      .split(/\r?\n+/)
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .filter((l) => l.length > 0);
+
+    for (const line of rawLines) {
+      const cleanedLine = isMathTypeMode
+        ? normalizeLatexForMathType(line)
+        : sanitizeUtf8ForDocx(line);
+      if (!cleanedLine) continue;
+      paragraphs.push(
+        new Paragraph({
+          spacing: { line: 288, after: 80 },
+          children: [
+            new TextRun({
+              text: sanitizeUtf8ForDocx(cleanedLine),
+              font: 'Times New Roman',
+              size: 24,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+    }
+  } catch (extractErr) {
+    console.warn('Fallback DOM extraction warning:', extractErr);
+    const plain = sanitizeUtf8ForDocx(element.textContent || '').trim();
+    if (plain) {
+      paragraphs.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: isMathTypeMode ? normalizeLatexForMathType(plain) : plain,
+              font: 'Times New Roman',
+              size: 24,
+            }),
+          ],
+        })
+      );
+    }
+  }
+
+  const safeDoc = new Document({
+    styles: {
+      default: {
+        document: {
+          run: {
+            font: 'Times New Roman',
+            size: 24,
+            color: '000000',
+          },
+          paragraph: {
+            spacing: { line: 288, after: 80 },
+          },
+        },
+      },
+    },
+    sections: [
+      {
+        properties: {
+          page: {
+            size: { width: 11906, height: 16838 },
+            margin: {
+              top: convertMillimetersToTwip(20),
+              bottom: convertMillimetersToTwip(20),
+              left: convertMillimetersToTwip(25),
+              right: convertMillimetersToTwip(20),
+            },
+          },
+        },
+        children: paragraphs.length > 0 ? paragraphs : [new Paragraph({ text: '' })],
+      },
+    ],
+  });
+
+  let fallbackBlob = await Packer.toBlob(safeDoc);
+  if (isMathTypeMode) {
+    fallbackBlob = await upgradeStandaloneInlineMathInDocxBlob(fallbackBlob);
+  }
+  return fallbackBlob;
+}
+
+/**
  * Main export function for converting rendered DOM content to high-fidelity Word .docx files.
  */
 export async function exportHtmlToWord(
@@ -3957,6 +4175,19 @@ export async function exportHtmlToWord(
   skipDownload: boolean = false,
   layoutOptions?: WordExportLayoutOptions
 ) {
+  if (!element) {
+    console.warn('exportHtmlToWord called with null/undefined element.');
+    if (!skipDownload) {
+      showMathTypeToast({
+        variant: 'warning',
+        title: 'Chưa có nội dung để xuất file Word',
+        message: 'Vui lòng chờ nội dung hiển thị xong rồi bấm xuất lại.',
+        durationMs: 5000,
+      });
+    }
+    return null;
+  }
+
   let resolvedMathFormat: 'omml' | 'latex' | 'image' = 'omml';
   if (layoutOptions?.mathMode === 'latex') {
     resolvedMathFormat = 'latex';
@@ -3978,6 +4209,7 @@ export async function exportHtmlToWord(
   activeDefaultLineSpacing = isTwoColumnLayout ? 252 : 288;
 
   const isMathTypeMode = resolvedMathFormat === 'latex';
+  const finalFilename = sanitizeDocxFilename(filename);
 
   // Trường hợp A: Kiểm tra Electron + MathType trước khi dựng file .docx ở chế độ 'latex'.
   // Nếu khả dụng, KHÔNG hiển thị modal che màn hình — chỉ hiện toast nổi gọn nhẹ ở góc dưới bên phải.
@@ -4054,9 +4286,13 @@ export async function exportHtmlToWord(
   // Đồng bộ tiến trình Xuất file Word với MathJax Typeset & gắn data-latex lên mọi mjx-container
   if (typeof window !== 'undefined' && (window as any).MathJax) {
     const mj = (window as any).MathJax;
-    if (mj.typesetPromise) {
+    if (mj.typesetPromise && (!isMathTypeMode || element.isConnected)) {
       try {
-        await withTimeout(mj.typesetPromise([element]), 8000, 'MathJax typeset');
+        await withTimeout(
+          mj.typesetPromise([element]),
+          isMathTypeMode ? 3000 : 8000,
+          'MathJax typeset'
+        );
       } catch (e) {
         console.warn('MathJax typesetting error before exportHtmlToWord:', e);
       }
@@ -4098,6 +4334,33 @@ export async function exportHtmlToWord(
       }
       if (!clonedImg.getAttribute('data-height') && srcImg.naturalHeight > 0) {
         clonedImg.setAttribute('data-height', String(srcImg.naturalHeight));
+      }
+    });
+
+    // Preserve live <canvas> drawings (JSXGraph, charts, geometry canvases) because cloneNode drops canvas pixel buffers
+    const srcCanvases = Array.from(element.querySelectorAll('canvas'));
+    const cloneCanvases = Array.from(clone.querySelectorAll('canvas'));
+    cloneCanvases.forEach((clonedCvs, idx) => {
+      const srcCvs = srcCanvases[idx];
+      if (!srcCvs || !clonedCvs.parentNode) return;
+      if (srcCvs.width <= 0 || srcCvs.height <= 0) return;
+      try {
+        const pngUrl = srcCvs.toDataURL('image/png');
+        if (pngUrl && pngUrl.startsWith('data:image/png;base64,')) {
+          const img = document.createElement('img');
+          img.src = pngUrl;
+          img.className = 'diagram canvas-diagram';
+          const rect = srcCvs.getBoundingClientRect?.();
+          const displayW = Math.round(rect?.width || srcCvs.width || 420);
+          const displayH = Math.round(rect?.height || srcCvs.height || 260);
+          img.setAttribute('width', String(Math.max(40, displayW)));
+          img.setAttribute('height', String(Math.max(40, displayH)));
+          img.setAttribute('data-width', String(Math.max(40, displayW)));
+          img.setAttribute('data-height', String(Math.max(40, displayH)));
+          clonedCvs.parentNode.replaceChild(img, clonedCvs);
+        }
+      } catch (cvsErr) {
+        console.warn('Skipping tainted/unreadable canvas during export:', cvsErr);
       }
     });
 
@@ -4236,19 +4499,34 @@ export async function exportHtmlToWord(
 
       let latex = mc.getAttribute('data-latex') || mc.getAttribute('data-tex') || '';
       if (!latex) {
-        const ann = mc.querySelector("annotation[encoding='application/x-tex']") || mc.querySelector("annotation");
+        const ann =
+          mc.querySelector("annotation[encoding='application/x-tex']") ||
+          mc.querySelector("annotation") ||
+          mc.querySelector("script[type*='math/tex']");
         if (ann?.textContent) latex = ann.textContent;
+      }
+      if (!latex) {
+        const ariaLatex = mc.getAttribute('aria-label') || '';
+        if (ariaLatex && /[\\=+\-*/^_0-9]/.test(ariaLatex)) {
+          latex = ariaLatex;
+        }
       }
 
       // Check for MathML inside MathJax assistive-mml or direct <math>
       let mathMlStr = '';
+      let fallbackText = '';
       const mathEl = mc.querySelector('math') || (mc.tagName === 'MATH' ? mc : null);
       if (mathEl) {
         if (!latex) {
           const subAnn = mathEl.querySelector('annotation');
           if (subAnn?.textContent) latex = subAnn.textContent;
         }
-        mathMlStr = new XMLSerializer().serializeToString(mathEl);
+        try {
+          mathMlStr = new XMLSerializer().serializeToString(mathEl);
+        } catch {}
+        fallbackText = (mathEl.textContent || '').replace(/\s+/g, ' ').trim();
+      } else if (!latex) {
+        fallbackText = (mc.textContent || '').replace(/\s+/g, ' ').trim();
       }
 
       const isBlock =
@@ -4267,6 +4545,9 @@ export async function exportHtmlToWord(
         }
         if (mathMlStr && (!isMathTypeMode || !latex)) {
           token.setAttribute('data-mathml', encodeURIComponent(mathMlStr.trim()));
+        }
+        if (!latex && fallbackText) {
+          token.setAttribute('data-fallback-text', encodeURIComponent(fallbackText));
         }
         token.setAttribute('data-block', isBlock ? '1' : '0');
         mc.parentNode.replaceChild(token, mc);
@@ -4637,12 +4918,15 @@ export async function exportHtmlToWord(
       await Promise.all(pendingVisualConversions);
     }
 
-    // 2. Pre-process remote/relative/blob/non-PNG-JPEG images to standard PNG data URLs
+    // 2. Pre-process remote/relative/blob/non-PNG-JPEG/oversized images to safe PNG/JPEG data URLs
+    const MAX_EMBED_DIM = 1600;
+    const MAX_RAW_DATAURL_CHARS = 2_800_000;
     const standardImgs = Array.from(clone.querySelectorAll('img'));
     for (let i = 0; i < standardImgs.length; i++) {
       const img = standardImgs[i];
       if (!img.src) continue;
-      if (/^data:image\/(?:png|jpe?g);base64,/i.test(img.src)) continue;
+      const isAlreadyValidPngJpg = /^data:image\/(?:png|jpe?g);base64,/i.test(img.src);
+      if (isAlreadyValidPngJpg && img.src.length <= MAX_RAW_DATAURL_CHARS) continue;
 
       try {
         const canvas = document.createElement('canvas');
@@ -4657,12 +4941,28 @@ export async function exportHtmlToWord(
         const base64Data = await withTimeout(
           new Promise<string>((resolve, reject) => {
             originalImg.onload = () => {
-              canvas.width = originalImg.naturalWidth || originalImg.width || 300;
-              canvas.height = originalImg.naturalHeight || originalImg.height || 150;
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
-              ctx.drawImage(originalImg, 0, 0);
-              resolve(canvas.toDataURL('image/png'));
+              try {
+                const natW = originalImg.naturalWidth || originalImg.width || 300;
+                const natH = originalImg.naturalHeight || originalImg.height || 150;
+                if (natW <= 0 || natH <= 0) {
+                  reject(new Error('Zero-sized image'));
+                  return;
+                }
+                const scale = Math.min(1, MAX_EMBED_DIM / Math.max(natW, natH));
+                canvas.width = Math.max(2, Math.round(natW * scale));
+                canvas.height = Math.max(2, Math.round(natH * scale));
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(originalImg, 0, 0, canvas.width, canvas.height);
+                // Re-encode oversized photos as crisp JPEG to keep .docx & Electron IPC payloads light
+                const encoded =
+                  isAlreadyValidPngJpg && img.src.length > MAX_RAW_DATAURL_CHARS
+                    ? canvas.toDataURL('image/jpeg', 0.88)
+                    : canvas.toDataURL('image/png');
+                resolve(encoded);
+              } catch (canvasErr) {
+                reject(canvasErr);
+              }
             };
             originalImg.onerror = () => reject(new Error('Failed to load image'));
             originalImg.src = img.src;
@@ -4671,11 +4971,13 @@ export async function exportHtmlToWord(
           'Image rasterization'
         );
 
-        img.src = base64Data;
+        if (base64Data && /^data:image\/(?:png|jpe?g);base64,/i.test(base64Data)) {
+          img.src = base64Data;
+        }
       } catch (e) {
         if (img.src.startsWith('blob:') && typeof fetch === 'function' && typeof FileReader !== 'undefined') {
           try {
-            const resp = await fetch(img.src);
+            const resp = await withTimeout(fetch(img.src), 3000, 'Blob image fetch');
             const blob = await resp.blob();
             const fallbackUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
@@ -4683,14 +4985,15 @@ export async function exportHtmlToWord(
               reader.onerror = () => reject(new Error('FileReader failed'));
               reader.readAsDataURL(blob);
             });
-            if (fallbackUrl.startsWith('data:image/')) {
+            if (/^data:image\/(?:png|jpe?g);base64,/i.test(fallbackUrl)) {
               img.src = fallbackUrl;
               continue;
             }
           } catch {}
         }
-        console.error('Image rasterization error:', e);
+        console.warn('Image rasterization skipped for broken/CORS image:', e);
       }
+      if (i > 0 && i % 4 === 0) await yieldToMain();
     }
 
     // 2.5 Pre-process KaTeX elements in clone into lightweight OMML tokens
@@ -4903,60 +5206,101 @@ export async function exportHtmlToWord(
       sections,
     });
 
-    // 5. Generate and download genuine .docx file
-    await yieldToMain(10);
-    let docBlob = await Packer.toBlob(doc);
-    if (isMathTypeMode) {
-      // Nâng cấp mọi dòng/đoạn đứng riêng lẻ chỉ chứa 1 công thức $...$ thành $$...$$
-      // để MathType Toggle TeX trong Word KHÔNG bật hộp thoại "Convert To Display Style?" làm treo quá trình xuất tự động.
-      docBlob = await upgradeStandaloneInlineMathInDocxBlob(docBlob);
-    }
-    await yieldToMain(0);
-    const cleanBaseName = filename.replace(/\.(docx?|DOCX?)$/i, '').replace(/[:\\/*?"<>|]+/g, '_');
-    const finalFilename = `${cleanBaseName}.docx`;
-
-    if (!skipDownload) {
-      if (isMathTypeMode) {
-        if (canUseElectronMathType) {
-          // Trường hợp A (Electron + MathType): gửi file .docx hoàn chỉnh (dạng Base64)
-          // giữ nguyên khung header, bảng biểu, khổ A4 và hình vẽ/đồ thị PNG.
-          handedOffToElectron = true;
-          await sendDocxBlobToElectronMathType({
-            docxBlob: docBlob,
-            fileName: finalFilename,
-            alreadyMarkedInFlight: true,
-            fallbackToOmml: () =>
-              exportHtmlToWord(element, finalFilename, 'omml', false, {
-                ...layoutOptions,
-                mathMode: 'omml',
-              }),
-          });
-        } else if (typeof window !== 'undefined' && window.electronMathType?.isSupported) {
-          try {
-            const arrayBuffer = await docBlob.arrayBuffer();
-            const result = await window.electronMathType.convertAndSave(arrayBuffer, finalFilename);
-            if (!result?.success) {
-              console.warn('Electron MathType convertAndSave returned unsuccessful:', result?.error);
-              saveAs(docBlob, finalFilename);
+    // 5. Generate and download genuine .docx file (with automatic multi-tier recovery if rich packing fails)
+    const deliverDocxBlob = async (blobToDeliver: Blob): Promise<Blob> => {
+      if (!skipDownload) {
+        if (isMathTypeMode) {
+          if (canUseElectronMathType) {
+            // Trường hợp A (Electron + MathType): gửi file .docx hoàn chỉnh (dạng Base64)
+            // giữ nguyên khung header, bảng biểu, khổ A4 và hình vẽ/đồ thị PNG.
+            handedOffToElectron = true;
+            await sendDocxBlobToElectronMathType({
+              docxBlob: blobToDeliver,
+              fileName: finalFilename,
+              alreadyMarkedInFlight: true,
+              fallbackToOmml: () =>
+                exportHtmlToWord(element, finalFilename, 'omml', false, {
+                  ...layoutOptions,
+                  mathMode: 'omml',
+                }),
+            });
+          } else if (typeof window !== 'undefined' && window.electronMathType?.isSupported) {
+            try {
+              const arrayBuffer = await blobToDeliver.arrayBuffer();
+              const result = await window.electronMathType.convertAndSave(arrayBuffer, finalFilename);
+              if (!result?.success) {
+                console.warn('Electron MathType convertAndSave returned unsuccessful:', result?.error);
+                saveAs(blobToDeliver, finalFilename);
+                showMathTypeWebGuideToast();
+              }
+            } catch (bridgeErr) {
+              console.error('Electron MathType bridge error, falling back to browser download:', bridgeErr);
+              saveAs(blobToDeliver, finalFilename);
               showMathTypeWebGuideToast();
             }
-          } catch (bridgeErr) {
-            console.error('Electron MathType bridge error, falling back to browser download:', bridgeErr);
-            saveAs(docBlob, finalFilename);
+          } else {
+            // Trường hợp B (Web hoặc máy chưa cài MathType): tải trực tiếp file .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
+            saveAs(blobToDeliver, finalFilename);
             showMathTypeWebGuideToast();
           }
         } else {
-          // Trường hợp B (Web hoặc máy chưa cài MathType): tải trực tiếp file .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
-          saveAs(docBlob, finalFilename);
-          showMathTypeWebGuideToast();
+          saveAs(blobToDeliver, finalFilename);
         }
-      } else {
-        saveAs(docBlob, finalFilename);
       }
+      return blobToDeliver;
+    };
+
+    await yieldToMain(10);
+    let docBlob = await Packer.toBlob(doc);
+    if (!docBlob || docBlob.size === 0) {
+      throw new Error('Generated .docx blob is empty');
     }
-    return docBlob;
+    if (isMathTypeMode) {
+      // Chuẩn hóa XML 1.0 + nâng cấp dòng công thức đứng riêng lẻ ($...$ -> $$...$$)
+      // và thu gọn/cân bằng dấu $ để MathType Toggle TeX chạy mượt trên mọi file.
+      docBlob = await upgradeStandaloneInlineMathInDocxBlob(docBlob);
+    }
+    await yieldToMain(0);
+
+    return await deliverDocxBlob(docBlob);
   } catch (err) {
-    console.error('DOCX Export failed:', err);
+    console.error('Primary DOCX export failed, engaging safe recovery builder:', err);
+    try {
+      const recoveryBlob = await buildSafeFallbackDocxBlob(element, isMathTypeMode);
+      if (recoveryBlob && recoveryBlob.size > 0) {
+        if (!skipDownload) {
+          if (isMathTypeMode && canUseElectronMathType) {
+            handedOffToElectron = true;
+            await sendDocxBlobToElectronMathType({
+              docxBlob: recoveryBlob,
+              fileName: finalFilename,
+              alreadyMarkedInFlight: true,
+              fallbackToOmml: () =>
+                buildSafeFallbackDocxBlob(element, false).then((b) => {
+                  saveAs(b, finalFilename);
+                  return b;
+                }),
+            });
+          } else {
+            saveAs(recoveryBlob, finalFilename);
+            if (isMathTypeMode) {
+              showMathTypeWebGuideToast();
+            }
+          }
+        }
+        return recoveryBlob;
+      }
+    } catch (recoveryErr) {
+      console.error('Safe fallback DOCX export also failed:', recoveryErr);
+    }
+    if (!skipDownload) {
+      showMathTypeToast({
+        variant: 'warning',
+        title: 'Không thể tạo file Word',
+        message: 'Đã có lỗi ngoài ý muốn khi tạo file .docx. Vui lòng thử lại hoặc tải lại trang.',
+        durationMs: 7000,
+      });
+    }
     return null;
   } finally {
     activeOmmlXmlCache = null;

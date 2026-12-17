@@ -34,6 +34,7 @@ import {
   STUDY_GUIDE_FORMATS,
   STUDY_GUIDE_LEVELS,
   analyzeMatrixToOutline,
+  countQuestionsInMarkdown,
   extractOutlineFromProvincialTemplate,
   generateStudyGuideSection,
   prepareUploadedMatrixFile,
@@ -42,6 +43,7 @@ import {
   type StudyGuideOutlineItem,
   type StudyGuideOutlineMeta,
   type StudyGuideQuestionFormat,
+  type StudyGuideSolutionMode,
 } from '../services/studyGuideService';
 import { getActiveApiKeyPool } from '../services/geminiService';
 import { MarkdownRenderer, typesetMathJax } from '../components/MarkdownRenderer';
@@ -91,16 +93,18 @@ export function StudyGuideMatrixPage() {
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [outlineMeta, setOutlineMeta] = useState<StudyGuideOutlineMeta | null>(null);
   const [outlineItems, setOutlineItems] = useState<StudyGuideOutlineItem[]>([]);
-  const [defaultQuestionCount, setDefaultQuestionCount] = useState<number>(5);
-  const [includeTheorySummary, setIncludeTheorySummary] = useState<boolean>(true);
-  const [includeSolutions, setIncludeSolutions] = useState<boolean>(true);
+  const [defaultQuestionCount, setDefaultQuestionCount] = useState<number>(3);
+  const [includeTheorySummary, setIncludeTheorySummary] = useState<boolean>(false);
+  const [includeSolutions, setIncludeSolutions] = useState<boolean>(false);
+  const [solutionStyle, setSolutionStyle] = useState<'brief' | 'detailed'>('brief');
+  const effectiveSolutionMode: StudyGuideSolutionMode = includeSolutions ? solutionStyle : 'none';
 
   // === STEP 2: PARALLEL CHUNKED GENERATION STATE ===
   const [sectionsById, setSectionsById] = useState<Record<string, StudyGuideGeneratedSection>>({});
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [activeGeneratingIndices, setActiveGeneratingIndices] = useState<number[]>([]);
-  const [concurrency, setConcurrency] = useState<number>(() => (getActiveApiKeyPool().length >= 2 ? 4 : 3));
+  const [concurrency, setConcurrency] = useState<number>(() => (getActiveApiKeyPool().length >= 2 ? 3 : 2));
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [generationNotice, setGenerationNotice] = useState<string | null>(null);
 
@@ -112,7 +116,7 @@ export function StudyGuideMatrixPage() {
 
   // === WORD EXPORT TOOLBAR STATE (Reuses existing exportHtmlToWord & useMathTypeExport) ===
   const [wordMathMode, setWordMathMode] = useState<WordMathExportMode>('omml');
-  const [exportVersion, setExportVersion] = useState<ExportVersionMode>('teacher');
+  const [exportVersion, setExportVersion] = useState<ExportVersionMode>('student');
   const [activeExportVariant, setActiveExportVariant] = useState<ExportVariant | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -166,13 +170,44 @@ export function StudyGuideMatrixPage() {
   }, [matchingTemplates, selectedTemplateId]);
 
   // === DERIVED METRICS ===
+  const getSectionQuestionCount = (sec?: StudyGuideGeneratedSection): number => {
+    if (!sec) return 0;
+    if (typeof sec.generatedQuestionCount === 'number' && sec.generatedQuestionCount >= 0) {
+      return sec.generatedQuestionCount;
+    }
+    return countQuestionsInMarkdown(sec.noi_dung_bai_tap || '');
+  };
+
   const totalQuestions = useMemo(
     () => outlineItems.reduce((sum, item) => sum + (Number(item.so_cau) || 0), 0),
     [outlineItems]
   );
 
+  const totalGeneratedQuestions = useMemo(
+    () =>
+      outlineItems.reduce((sum, item) => {
+        const sec = sectionsById[item.id];
+        if (!sec || sec.status === 'idle') return sum;
+        return sum + Math.min(item.so_cau, getSectionQuestionCount(sec));
+      }, 0),
+    [outlineItems, sectionsById]
+  );
+
   const completedCount = useMemo(
-    () => outlineItems.filter((item) => sectionsById[item.id]?.status === 'done').length,
+    () =>
+      outlineItems.filter((item) => {
+        const sec = sectionsById[item.id];
+        return sec?.status === 'done' && getSectionQuestionCount(sec) >= item.so_cau;
+      }).length,
+    [outlineItems, sectionsById]
+  );
+
+  const shortSectionsCount = useMemo(
+    () =>
+      outlineItems.filter((item) => {
+        const sec = sectionsById[item.id];
+        return sec?.status === 'done' && getSectionQuestionCount(sec) < item.so_cau;
+      }).length,
     [outlineItems, sectionsById]
   );
 
@@ -181,9 +216,26 @@ export function StudyGuideMatrixPage() {
     [outlineItems, sectionsById]
   );
 
-  const hasAnyGeneratedSection = completedCount > 0;
-  const hasIncompleteSections = outlineItems.some((item) => sectionsById[item.id]?.status !== 'done');
-  const progressPercent = outlineItems.length > 0 ? Math.round((completedCount / outlineItems.length) * 100) : 0;
+  const hasAnyGeneratedSection = useMemo(
+    () =>
+      outlineItems.some((item) => {
+        const sec = sectionsById[item.id];
+        return Boolean(sec && (sec.status === 'done' || sec.noi_dung_bai_tap));
+      }),
+    [outlineItems, sectionsById]
+  );
+
+  const hasIncompleteSections = outlineItems.some((item) => {
+    const sec = sectionsById[item.id];
+    return !sec || sec.status !== 'done' || getSectionQuestionCount(sec) < item.so_cau;
+  });
+
+  const progressPercent =
+    totalQuestions > 0
+      ? Math.min(100, Math.round((totalGeneratedQuestions / totalQuestions) * 100))
+      : outlineItems.length > 0
+      ? Math.round((completedCount / outlineItems.length) * 100)
+      : 0;
 
   // Keep exportVersion aligned if user disables solutions completely
   useEffect(() => {
@@ -217,7 +269,7 @@ export function StudyGuideMatrixPage() {
       typesetMathJax(studyGuideExportRef.current);
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [exportVersion, includeTheorySummary, includeSolutions]);
+  }, [exportVersion, includeTheorySummary, includeSolutions, solutionStyle]);
 
   // === STEP 1 HANDLERS ===
   const handleSelectUploadedFile = (file: File | null) => {
@@ -371,7 +423,7 @@ export function StudyGuideMatrixPage() {
     }, 60);
   };
 
-  // === STEP 2: PARALLEL CONCURRENT WORKER POOL (2-4 SECTIONS AT ONCE) ===
+  // === STEP 2: PARALLEL CONCURRENT WORKER POOL WITH LIVE PROGRESS + AUTO RECOVERY ===
   const runChunkedGeneration = async (mode: 'start' | 'resume') => {
     if (!outlineMeta || outlineItems.length === 0) return;
 
@@ -388,10 +440,13 @@ export function StudyGuideMatrixPage() {
       setSectionsById({});
     }
 
+    const isItemDone = (item: StudyGuideOutlineItem, sec?: StudyGuideGeneratedSection) =>
+      Boolean(sec && sec.status === 'done' && getSectionQuestionCount(sec) >= item.so_cau);
+
     const pendingIndices: number[] = [];
     for (let i = 0; i < outlineItems.length; i++) {
       const item = outlineItems[i];
-      if (mode === 'resume' && workingSnapshot[item.id]?.status === 'done') {
+      if (mode === 'resume' && isItemDone(item, workingSnapshot[item.id])) {
         continue;
       }
       pendingIndices.push(i);
@@ -406,91 +461,160 @@ export function StudyGuideMatrixPage() {
       previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 80);
 
-    const workerCount = Math.max(1, Math.min(concurrency, pendingIndices.length));
-    let queueCursor = 0;
+    const executeSingleItem = async (idx: number, useExistingForTopUp: boolean) => {
+      const item = outlineItems[idx];
+      const existing = useExistingForTopUp ? workingSnapshot[item.id] : undefined;
 
-    const runWorker = async () => {
-      while (!pauseRequestedRef.current) {
-        const myPos = queueCursor++;
-        if (myPos >= pendingIndices.length) break;
+      setActiveGeneratingIndices((prev) => (prev.includes(idx) ? prev : [...prev, idx].sort((a, b) => a - b)));
+      setSectionsById((prev) => ({
+        ...prev,
+        [item.id]: {
+          outlineId: item.id,
+          tom_tat_ly_thuyet: existing?.tom_tat_ly_thuyet || '',
+          noi_dung_bai_tap: existing?.noi_dung_bai_tap || '',
+          dap_an_va_loi_giai: existing?.dap_an_va_loi_giai || '',
+          generatedQuestionCount: existing ? getSectionQuestionCount(existing) : 0,
+          progressText: `Đang khởi tạo (${item.so_cau} câu — ${item.dang_thuc})...`,
+          status: 'generating',
+        },
+      }));
 
-        const idx = pendingIndices[myPos];
-        const item = outlineItems[idx];
+      const controller = new AbortController();
+      activeControllersRef.current.add(controller);
 
-        setActiveGeneratingIndices((prev) => (prev.includes(idx) ? prev : [...prev, idx].sort((a, b) => a - b)));
-        setSectionsById((prev) => ({
-          ...prev,
-          [item.id]: {
-            outlineId: item.id,
-            tom_tat_ly_thuyet: prev[item.id]?.tom_tat_ly_thuyet || '',
-            noi_dung_bai_tap: prev[item.id]?.noi_dung_bai_tap || '',
-            dap_an_va_loi_giai: prev[item.id]?.dap_an_va_loi_giai || '',
-            status: 'generating',
+      try {
+        const generated = await generateStudyGuideSection({
+          item,
+          sectionIndex: idx,
+          totalSections: outlineItems.length,
+          meta: outlineMeta,
+          includeTheorySummary,
+          includeSolutions,
+          solutionMode: effectiveSolutionMode,
+          existingSection: existing?.noi_dung_bai_tap
+            ? {
+                tom_tat_ly_thuyet: existing.tom_tat_ly_thuyet,
+                noi_dung_bai_tap: existing.noi_dung_bai_tap,
+                dap_an_va_loi_giai: existing.dap_an_va_loi_giai,
+              }
+            : undefined,
+          onProgress: (prog) => {
+            const partialSec: StudyGuideGeneratedSection = {
+              outlineId: item.id,
+              tom_tat_ly_thuyet: prog.tom_tat_ly_thuyet,
+              noi_dung_bai_tap: prog.noi_dung_bai_tap,
+              dap_an_va_loi_giai: prog.dap_an_va_loi_giai,
+              generatedQuestionCount: prog.generatedQuestions,
+              progressText: prog.stageText,
+              solutionMode: effectiveSolutionMode,
+              status: 'generating',
+            };
+            workingSnapshot[item.id] = partialSec;
+            setSectionsById((prev) => ({ ...prev, [item.id]: partialSec }));
           },
-        }));
+          signal: controller.signal,
+        });
 
-        const controller = new AbortController();
-        activeControllersRef.current.add(controller);
-
-        try {
-          const generated = await generateStudyGuideSection({
-            item,
-            sectionIndex: idx,
-            totalSections: outlineItems.length,
-            meta: outlineMeta,
-            includeTheorySummary,
-            includeSolutions,
-            signal: controller.signal,
-          });
-
-          const doneSection: StudyGuideGeneratedSection = {
-            outlineId: item.id,
-            tom_tat_ly_thuyet: generated.tom_tat_ly_thuyet,
-            noi_dung_bai_tap: generated.noi_dung_bai_tap,
-            dap_an_va_loi_giai: generated.dap_an_va_loi_giai,
-            status: 'done',
-          };
-          workingSnapshot[item.id] = doneSection;
-          setSectionsById((prev) => ({ ...prev, [item.id]: doneSection }));
-          typesetSingleSectionDom(item.id);
-        } catch (err: any) {
-          const isAborted = err?.name === 'AbortError' || pauseRequestedRef.current;
-          if (isAborted) {
-            setSectionsById((prev) => ({
-              ...prev,
-              [item.id]: {
-                outlineId: item.id,
-                tom_tat_ly_thuyet: prev[item.id]?.tom_tat_ly_thuyet || '',
-                noi_dung_bai_tap: prev[item.id]?.noi_dung_bai_tap || '',
-                dap_an_va_loi_giai: prev[item.id]?.dap_an_va_loi_giai || '',
-                status: 'idle',
-              },
-            }));
-            setIsPaused(true);
-            break;
-          }
-
-          const errSection: StudyGuideGeneratedSection = {
-            outlineId: item.id,
-            tom_tat_ly_thuyet: '',
-            noi_dung_bai_tap: '',
-            dap_an_va_loi_giai: '',
-            status: 'error',
-            error: err?.message || 'Lỗi khi sinh dạng bài này.',
-          };
-          workingSnapshot[item.id] = errSection;
-          setSectionsById((prev) => ({ ...prev, [item.id]: errSection }));
-        } finally {
-          activeControllersRef.current.delete(controller);
-          setActiveGeneratingIndices((prev) => prev.filter((x) => x !== idx));
+        const doneSection: StudyGuideGeneratedSection = {
+          outlineId: item.id,
+          tom_tat_ly_thuyet: generated.tom_tat_ly_thuyet,
+          noi_dung_bai_tap: generated.noi_dung_bai_tap,
+          dap_an_va_loi_giai: generated.dap_an_va_loi_giai,
+          generatedQuestionCount: generated.generatedQuestionCount,
+          progressText: undefined,
+          solutionMode: generated.solutionMode,
+          status: 'done',
+        };
+        workingSnapshot[item.id] = doneSection;
+        setSectionsById((prev) => ({ ...prev, [item.id]: doneSection }));
+        typesetSingleSectionDom(item.id);
+      } catch (err: any) {
+        const isAborted = err?.name === 'AbortError' || pauseRequestedRef.current;
+        if (isAborted) {
+          const partial = workingSnapshot[item.id];
+          const partialCount = getSectionQuestionCount(partial);
+          setSectionsById((prev) => ({
+            ...prev,
+            [item.id]: {
+              outlineId: item.id,
+              tom_tat_ly_thuyet: partial?.tom_tat_ly_thuyet || prev[item.id]?.tom_tat_ly_thuyet || '',
+              noi_dung_bai_tap: partial?.noi_dung_bai_tap || prev[item.id]?.noi_dung_bai_tap || '',
+              dap_an_va_loi_giai: partial?.dap_an_va_loi_giai || prev[item.id]?.dap_an_va_loi_giai || '',
+              generatedQuestionCount: partialCount,
+              progressText: undefined,
+              status: partialCount > 0 ? 'done' : 'idle',
+            },
+          }));
+          setIsPaused(true);
+          return 'aborted' as const;
         }
+
+        const partial = workingSnapshot[item.id];
+        const partialCount = getSectionQuestionCount(partial);
+        const errSection: StudyGuideGeneratedSection = {
+          outlineId: item.id,
+          tom_tat_ly_thuyet: partial?.tom_tat_ly_thuyet || '',
+          noi_dung_bai_tap: partial?.noi_dung_bai_tap || '',
+          dap_an_va_loi_giai: partial?.dap_an_va_loi_giai || '',
+          generatedQuestionCount: partialCount,
+          progressText: undefined,
+          status: 'error',
+          error: err?.message || 'Lỗi khi sinh dạng bài này.',
+        };
+        workingSnapshot[item.id] = errSection;
+        setSectionsById((prev) => ({ ...prev, [item.id]: errSection }));
+      } finally {
+        activeControllersRef.current.delete(controller);
+        setActiveGeneratingIndices((prev) => prev.filter((x) => x !== idx));
       }
+      return 'ok' as const;
+    };
+
+    const runPool = async (indices: number[], poolSize: number, useExistingForTopUp: boolean) => {
+      let cursor = 0;
+      const workerCount = Math.max(1, Math.min(poolSize, indices.length));
+      const runWorker = async () => {
+        while (!pauseRequestedRef.current) {
+          const myPos = cursor++;
+          if (myPos >= indices.length) break;
+          const res = await executeSingleItem(indices[myPos], useExistingForTopUp);
+          if (res === 'aborted') break;
+        }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     };
 
     try {
-      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+      await runPool(pendingIndices, concurrency, mode === 'resume');
+
+      // Automatic 1-pass sequential recovery for any sections that failed transiently or came up short
+      if (!pauseRequestedRef.current) {
+        const retryIndices = pendingIndices.filter((idx) => {
+          const item = outlineItems[idx];
+          return !isItemDone(item, workingSnapshot[item.id]);
+        });
+
+        if (retryIndices.length > 0) {
+          setGenerationNotice(
+            `Đang tự động bổ sung & thử lại tuần tự ${retryIndices.length} dạng bài chưa đủ số câu...`
+          );
+          await runPool(retryIndices, 1, true);
+          if (!pauseRequestedRef.current) {
+            const stillMissing = retryIndices.filter((idx) => {
+              const item = outlineItems[idx];
+              return !isItemDone(item, workingSnapshot[item.id]);
+            });
+            setGenerationNotice(
+              stillMissing.length === 0
+                ? null
+                : `Còn ${stillMissing.length} dạng bài chưa đủ số câu (do giới hạn AI/mạng). Bạn có thể bấm "Tiếp tục" hoặc "Bổ sung" ở từng dạng.`
+            );
+          }
+        }
+      }
+
       if (pauseRequestedRef.current) {
-        setGenerationNotice('Đã tạm dừng biên soạn. Bấm "Tiếp tục" để hoàn tất các dạng còn lại.');
+        setGenerationNotice('Đã tạm dừng biên soạn. Bấm "Tiếp tục" để hoàn tất các câu/dạng còn lại.');
       }
     } finally {
       activeControllersRef.current.clear();
@@ -504,18 +628,27 @@ export function StudyGuideMatrixPage() {
     abortAllActiveWorkers();
   };
 
-  const handleRegenerateSingleSection = async (item: StudyGuideOutlineItem, index: number) => {
+  const handleRegenerateSingleSection = async (
+    item: StudyGuideOutlineItem,
+    index: number,
+    topUpOnly: boolean = false
+  ) => {
     if (!outlineMeta || isGenerating || regeneratingId) return;
 
+    const existing = topUpOnly ? sectionsRef.current[item.id] : undefined;
     setRegeneratingId(item.id);
     setGenerationNotice(null);
     setSectionsById((prev) => ({
       ...prev,
       [item.id]: {
         outlineId: item.id,
-        tom_tat_ly_thuyet: prev[item.id]?.tom_tat_ly_thuyet || '',
-        noi_dung_bai_tap: prev[item.id]?.noi_dung_bai_tap || '',
-        dap_an_va_loi_giai: prev[item.id]?.dap_an_va_loi_giai || '',
+        tom_tat_ly_thuyet: existing?.tom_tat_ly_thuyet || '',
+        noi_dung_bai_tap: existing?.noi_dung_bai_tap || '',
+        dap_an_va_loi_giai: existing?.dap_an_va_loi_giai || '',
+        generatedQuestionCount: existing ? getSectionQuestionCount(existing) : 0,
+        progressText: topUpOnly
+          ? `Đang bổ sung các câu còn thiếu đến đủ ${item.so_cau} câu...`
+          : `Đang tạo lại đủ ${item.so_cau} câu (${item.dang_thuc})...`,
         status: 'generating',
       },
     }));
@@ -528,6 +661,29 @@ export function StudyGuideMatrixPage() {
         meta: outlineMeta,
         includeTheorySummary,
         includeSolutions,
+        solutionMode: effectiveSolutionMode,
+        existingSection: existing?.noi_dung_bai_tap
+          ? {
+              tom_tat_ly_thuyet: existing.tom_tat_ly_thuyet,
+              noi_dung_bai_tap: existing.noi_dung_bai_tap,
+              dap_an_va_loi_giai: existing.dap_an_va_loi_giai,
+            }
+          : undefined,
+        onProgress: (prog) => {
+          setSectionsById((prev) => ({
+            ...prev,
+            [item.id]: {
+              outlineId: item.id,
+              tom_tat_ly_thuyet: prog.tom_tat_ly_thuyet,
+              noi_dung_bai_tap: prog.noi_dung_bai_tap,
+              dap_an_va_loi_giai: prog.dap_an_va_loi_giai,
+              generatedQuestionCount: prog.generatedQuestions,
+              progressText: prog.stageText,
+              solutionMode: effectiveSolutionMode,
+              status: 'generating',
+            },
+          }));
+        },
       });
 
       setSectionsById((prev) => ({
@@ -537,6 +693,9 @@ export function StudyGuideMatrixPage() {
           tom_tat_ly_thuyet: generated.tom_tat_ly_thuyet,
           noi_dung_bai_tap: generated.noi_dung_bai_tap,
           dap_an_va_loi_giai: generated.dap_an_va_loi_giai,
+          generatedQuestionCount: generated.generatedQuestionCount,
+          progressText: undefined,
+          solutionMode: generated.solutionMode,
           status: 'done',
         },
       }));
@@ -549,6 +708,8 @@ export function StudyGuideMatrixPage() {
           tom_tat_ly_thuyet: prev[item.id]?.tom_tat_ly_thuyet || '',
           noi_dung_bai_tap: prev[item.id]?.noi_dung_bai_tap || '',
           dap_an_va_loi_giai: prev[item.id]?.dap_an_va_loi_giai || '',
+          generatedQuestionCount: prev[item.id]?.generatedQuestionCount || 0,
+          progressText: undefined,
           status: 'error',
           error: err?.message || 'Không thể tạo lại dạng bài này.',
         },
@@ -1046,70 +1207,121 @@ export function StudyGuideMatrixPage() {
                 </div>
               </div>
 
-              {/* Quick-set Question Count Bar & Inclusion Checkboxes */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                    Số câu mặc định cho tất cả các dạng:
-                  </span>
-                  <div className="inline-flex items-center gap-1">
-                    {QUICK_QUESTION_COUNTS.map((num) => (
-                      <button
-                        key={num}
-                        type="button"
+              {/* Quick-set Question Count Bar, Inclusion Options & Speed Recommendations */}
+              <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                      Số câu mặc định mỗi dạng:
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      {QUICK_QUESTION_COUNTS.map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => applyDefaultCountToAll(num)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                            defaultQuestionCount === num
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          {num}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
                         disabled={isGenerating}
-                        onClick={() => applyDefaultCountToAll(num)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                          defaultQuestionCount === num
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
-                        }`}
-                      >
-                        {num}
-                      </button>
-                    ))}
+                        value={defaultQuestionCount}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (!Number.isNaN(val) && val >= 1 && val <= 30) {
+                            applyDefaultCountToAll(val);
+                          }
+                        }}
+                        className="w-16 px-2 py-1 text-xs font-semibold text-center tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        aria-label="Tự nhập số câu mặc định"
+                      />
+                      <span className="text-xs text-slate-500 dark:text-slate-400">câu/dạng</span>
+                    </div>
                   </div>
-                  <div className="inline-flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      disabled={isGenerating}
-                      value={defaultQuestionCount}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (!Number.isNaN(val) && val >= 1 && val <= 30) {
-                          applyDefaultCountToAll(val);
-                        }
-                      }}
-                      className="w-16 px-2 py-1 text-xs font-semibold text-center tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                      aria-label="Tự nhập số câu mặc định"
-                    />
-                    <span className="text-xs text-slate-500 dark:text-slate-400">câu/dạng</span>
+
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeTheorySummary}
+                        onChange={(e) => setIncludeTheorySummary(e.target.checked)}
+                        disabled={isGenerating}
+                        className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600"
+                      />
+                      <span>Kèm tóm tắt lý thuyết đầu mỗi dạng</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={includeSolutions}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIncludeSolutions(checked);
+                            if (checked) {
+                              setExportVersion('teacher');
+                            }
+                          }}
+                          disabled={isGenerating}
+                          className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600"
+                        />
+                        <span>Kèm đáp án</span>
+                      </label>
+
+                      {includeSolutions && (
+                        <div className="inline-flex p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700">
+                          <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={() => setSolutionStyle('brief')}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                              solutionStyle === 'brief'
+                                ? 'bg-emerald-600 text-white shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            Chỉ bảng đáp án (Vắn tắt)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={() => setSolutionStyle('detailed')}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                              solutionStyle === 'detailed'
+                                ? 'bg-amber-600 text-white shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            Đáp án &amp; lời giải chi tiết
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={includeTheorySummary}
-                      onChange={(e) => setIncludeTheorySummary(e.target.checked)}
-                      disabled={isGenerating}
-                      className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600"
-                    />
-                    <span>Kèm tóm tắt kiến thức &amp; phương pháp giải đầu mỗi dạng</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={includeSolutions}
-                      onChange={(e) => setIncludeSolutions(e.target.checked)}
-                      disabled={isGenerating}
-                      className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600"
-                    />
-                    <span>Kèm đáp án và lời giải chi tiết</span>
-                  </label>
+                {/* Speed Optimization Recommendation */}
+                <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/70 text-[11.5px] leading-relaxed text-emerald-900 dark:text-emerald-200">
+                  <Zap className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="font-semibold">Khuyến nghị chạy nhanh nhất:</strong> Giữ mặc định{' '}
+                    <strong>3 câu/dạng</strong>, <strong>không bật tóm tắt lý thuyết</strong> và{' '}
+                    <strong>không kèm đáp án</strong> (hoặc chọn <strong>Chỉ bảng đáp án vắn tắt</strong>) giúp tốc độ biên soạn nhanh gấp 2–3 lần; bật{' '}
+                    <strong>chạy song song 2–3 luồng</strong> (4 luồng nếu có nhiều API Key) và xóa bớt dạng bài không cần thiết trước khi tạo.
+                  </span>
                 </div>
               </div>
 
@@ -1280,9 +1492,10 @@ export function StudyGuideMatrixPage() {
                       onChange={(e) => setConcurrency(Number(e.target.value))}
                       className="px-2 py-1 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                     >
-                      <option value={2}>2 luồng (Ổn định)</option>
-                      <option value={3}>3 luồng (Nhanh — Khuyên dùng)</option>
-                      <option value={4}>4 luồng (Siêu tốc)</option>
+                      <option value={1}>1 luồng (An toàn tối đa)</option>
+                      <option value={2}>2 luồng (Ổn định — Khuyên dùng)</option>
+                      <option value={3}>3 luồng (Nhanh)</option>
+                      <option value={4}>4 luồng (Siêu tốc — nhiều API Key)</option>
                     </select>
                   </label>
                 </div>
@@ -1340,12 +1553,12 @@ export function StudyGuideMatrixPage() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {isGenerating && activeGeneratingSummary
-                        ? `Đang biên soạn ${activeGeneratingSummary}...`
+                        ? `Đang biên soạn ${activeGeneratingSummary} (${totalGeneratedQuestions}/${totalQuestions} câu)...`
                         : !hasIncompleteSections
-                        ? `Hoàn thành biên soạn Đề cương (${completedCount}/${outlineItems.length} dạng bài)`
+                        ? `Hoàn thành đủ Đề cương (${totalGeneratedQuestions}/${totalQuestions} câu · ${completedCount}/${outlineItems.length} dạng bài)`
                         : isPaused
-                        ? `Đang tạm dừng (${completedCount}/${outlineItems.length} dạng đã hoàn thành)`
-                        : `Đã biên soạn ${completedCount}/${outlineItems.length} dạng bài${errorCount > 0 ? ` (${errorCount} dạng lỗi)` : ''}`}
+                        ? `Đang tạm dừng (${totalGeneratedQuestions}/${totalQuestions} câu · ${completedCount}/${outlineItems.length} dạng đủ câu)`
+                        : `Đã biên soạn ${totalGeneratedQuestions}/${totalQuestions} câu (${completedCount}/${outlineItems.length} dạng đủ câu${shortSectionsCount > 0 ? `, ${shortSectionsCount} dạng còn thiếu câu` : ''}${errorCount > 0 ? `, ${errorCount} dạng lỗi` : ''})`}
                     </p>
                     {generationNotice && (
                       <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">{generationNotice}</p>
@@ -1459,10 +1672,14 @@ export function StudyGuideMatrixPage() {
                             ? 'bg-amber-600 text-white shadow-xs'
                             : 'text-slate-300 hover:text-white'
                         }`}
-                        title={!includeSolutions ? 'Bật tùy chọn "Kèm đáp án và lời giải chi tiết" ở khung cấu hình' : undefined}
+                        title={!includeSolutions ? 'Tick chọn "Kèm đáp án" ở khung cấu hình để xuất bản có đáp án' : undefined}
                       >
                         <UserCheck className="w-3.5 h-3.5" />
-                        <span>Bản Giáo viên (Kèm lời giải)</span>
+                        <span>
+                          {solutionStyle === 'brief'
+                            ? 'Bản Giáo viên (Kèm bảng đáp án)'
+                            : 'Bản Giáo viên (Kèm lời giải)'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -1548,6 +1765,8 @@ export function StudyGuideMatrixPage() {
                   data-meta={
                     exportVersion === 'student'
                       ? 'Phiên bản Học sinh (Tự luyện)'
+                      : solutionStyle === 'brief'
+                      ? 'Phiên bản Giáo viên (Kèm Bảng đáp án vắn tắt)'
                       : 'Phiên bản Giáo viên (Kèm Đáp án & Lời giải chi tiết)'
                   }
                   className="border-2 border-slate-800 p-4 bg-white text-xs sm:text-sm text-slate-800 leading-normal"
@@ -1574,6 +1793,8 @@ export function StudyGuideMatrixPage() {
                       <div className="text-[11px] italic text-slate-600">
                         {exportVersion === 'student'
                           ? 'Phiên bản Học sinh (Ẩn đáp án)'
+                          : solutionStyle === 'brief'
+                          ? 'Phiên bản Giáo viên (Kèm Bảng đáp án vắn tắt)'
                           : 'Phiên bản Giáo viên (Kèm Đáp án & Lời giải chi tiết)'}
                       </div>
                     </div>
@@ -1612,33 +1833,46 @@ export function StudyGuideMatrixPage() {
                             </p>
                           </div>
 
-                          {/* Small single-section Regenerate button (excluded from Word export via .no-print & button strip) */}
-                          <button
-                            type="button"
-                            data-no-export="true"
-                            onClick={() => handleRegenerateSingleSection(item, idx)}
-                            disabled={isGenerating || regeneratingId !== null}
-                            className="no-print font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-600 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 self-start"
-                            title="Tạo lại riêng dạng bài này"
-                          >
-                            {regeneratingId === item.id || sec.status === 'generating' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                            ) : (
-                              <RefreshCw className="w-3.5 h-3.5" />
+                          {/* Small single-section action buttons (excluded from Word export via .no-print & data-no-export) */}
+                          <div data-no-export="true" className="no-print font-sans flex items-center gap-1.5 shrink-0 self-start">
+                            {sec.status === 'done' && getSectionQuestionCount(sec) < item.so_cau && (
+                              <button
+                                type="button"
+                                onClick={() => handleRegenerateSingleSection(item, idx, true)}
+                                disabled={isGenerating || regeneratingId !== null}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                                title={`Hiện có ${getSectionQuestionCount(sec)}/${item.so_cau} câu — bấm để soạn bổ sung các câu còn thiếu`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Bổ sung ({getSectionQuestionCount(sec)}/{item.so_cau} câu)</span>
+                              </button>
                             )}
-                            <span>Tạo lại dạng này</span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRegenerateSingleSection(item, idx, false)}
+                              disabled={isGenerating || regeneratingId !== null}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-600 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                              title="Tạo lại riêng dạng bài này"
+                            >
+                              {regeneratingId === item.id || sec.status === 'generating' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              <span>Tạo lại dạng này</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Section Body by Status */}
                         {sec.status === 'generating' && (
                           <div
                             data-no-export="true"
-                            className="no-print font-sans flex items-center gap-2.5 py-5 px-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600"
+                            className="no-print font-sans flex items-center gap-2.5 py-4 px-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600"
                           >
                             <Loader2 className="w-4 h-4 text-emerald-600 animate-spin shrink-0" />
                             <span>
-                              Đang biên soạn {item.so_cau} câu ({item.dang_thuc} — {item.muc_do})...
+                              {sec.progressText || `Đang biên soạn ${item.so_cau} câu (${item.dang_thuc} — ${item.muc_do})...`}
                             </span>
                           </div>
                         )}
@@ -1654,17 +1888,17 @@ export function StudyGuideMatrixPage() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => handleRegenerateSingleSection(item, idx)}
+                              onClick={() => handleRegenerateSingleSection(item, idx, getSectionQuestionCount(sec) > 0)}
                               disabled={isGenerating || regeneratingId !== null}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-rose-300 hover:bg-rose-100 font-semibold text-rose-700 cursor-pointer shrink-0"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              <span>Thử lại</span>
+                              <span>{getSectionQuestionCount(sec) > 0 ? 'Bổ sung tiếp' : 'Thử lại'}</span>
                             </button>
                           </div>
                         )}
 
-                        {sec.status === 'done' && (
+                        {(sec.status === 'done' || Boolean(sec.noi_dung_bai_tap) || Boolean(sec.tom_tat_ly_thuyet)) && (
                           <div className="space-y-4">
                             {includeTheorySummary && sec.tom_tat_ly_thuyet && (
                               <div className="space-y-1.5">
@@ -1677,23 +1911,26 @@ export function StudyGuideMatrixPage() {
                               </div>
                             )}
 
-                            <div className="space-y-1.5">
-                              <h3 className="text-[15px] font-bold uppercase text-slate-900">
-                                {includeTheorySummary && sec.tom_tat_ly_thuyet
-                                  ? 'II. Bài tập rèn luyện'
-                                  : 'I. Bài tập rèn luyện'}
-                              </h3>
-                              <div>
-                                <MarkdownRenderer className="markdown-body" content={sec.noi_dung_bai_tap} />
+                            {sec.noi_dung_bai_tap && (
+                              <div className="space-y-1.5">
+                                <h3 className="text-[15px] font-bold uppercase text-slate-900">
+                                  {includeTheorySummary && sec.tom_tat_ly_thuyet
+                                    ? 'II. Bài tập rèn luyện'
+                                    : 'I. Bài tập rèn luyện'}
+                                </h3>
+                                <div>
+                                  <MarkdownRenderer className="markdown-body" content={sec.noi_dung_bai_tap} />
+                                </div>
                               </div>
-                            </div>
+                            )}
 
                             {exportVersion === 'teacher' && includeSolutions && sec.dap_an_va_loi_giai && (
                               <div className="export-solution-block space-y-1.5 pt-3 border-t border-dashed border-slate-300">
                                 <h3 className="text-[15px] font-bold uppercase text-emerald-900">
-                                  {includeTheorySummary && sec.tom_tat_ly_thuyet
-                                    ? 'III. Đáp án & Lời giải chi tiết'
-                                    : 'II. Đáp án & Lời giải chi tiết'}
+                                  {includeTheorySummary && sec.tom_tat_ly_thuyet ? 'III.' : 'II.'}{' '}
+                                  {(sec.solutionMode || effectiveSolutionMode) === 'brief'
+                                    ? 'Bảng đáp án vắn tắt'
+                                    : 'Đáp án & Lời giải chi tiết'}
                                 </h3>
                                 <div>
                                   <MarkdownRenderer className="markdown-body" content={sec.dap_an_va_loi_giai} />

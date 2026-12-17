@@ -184,6 +184,35 @@ export function sanitizeUtf8ForDocx(text: string): string {
   return out.normalize('NFC');
 }
 
+const WINDOWS_RESERVED_FILENAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+/**
+ * Produces a safe cross-platform .docx filename (immune to Windows MAX_PATH, reserved names,
+ * trailing dots/spaces, control chars, and forbidden path characters that break Word COM / Electron save).
+ */
+export function sanitizeDocxFilename(
+  rawFilename: string,
+  fallbackBase: string = 'TaiLieu_Word'
+): string {
+  const cleanedRaw = sanitizeUtf8ForDocx(rawFilename || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .replace(/\.(docx?|DOCX?)$/i, '')
+    .replace(/[:\\/*?"<>|]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[.\s_]+|[.\s_]+$/g, '');
+
+  let base = cleanedRaw || fallbackBase;
+  if (WINDOWS_RESERVED_FILENAME_RE.test(base)) {
+    base = `${base}_file`;
+  }
+  if (base.length > 85) {
+    base = base.slice(0, 85).replace(/[.\s_]+$/g, '') || fallbackBase;
+  }
+  return `${base}.docx`;
+}
+
 const UNICODE_MATH_BINARY_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/[⇔⟺]/g, '\\Leftrightarrow'],
   [/[⇒⟹]/g, '\\Rightarrow'],
@@ -251,14 +280,187 @@ export function convertUnicodeMathSymbolsToLatex(tex: string): string {
     .replace(/[ \t]{2,}/g, ' ');
 }
 
+function unwrapOneArgLatexMacro(tex: string, macroName: string): string {
+  const needle = `\\${macroName}`;
+  if (!tex.includes(needle)) return tex;
+  let out = '';
+  let i = 0;
+  while (i < tex.length) {
+    if (
+      tex.startsWith(needle, i) &&
+      (i + needle.length >= tex.length || !/[a-zA-Z]/.test(tex[i + needle.length]))
+    ) {
+      let k = i + needle.length;
+      while (k < tex.length && /\s/.test(tex[k])) k++;
+      if (k < tex.length && tex[k] === '{') {
+        const grp = readBalancedBraces(tex, k);
+        if (grp) {
+          out += grp.content;
+          i = grp.endIdx;
+          continue;
+        }
+      }
+    }
+    out += tex[i];
+    i++;
+  }
+  return out;
+}
+
+function stripColorMacrosForMathType(tex: string): string {
+  if (!tex.includes('\\textcolor') && !tex.includes('\\color')) return tex;
+  let s = tex;
+  // \textcolor{color}{content} -> {content}
+  let guard = 0;
+  while (s.includes('\\textcolor') && guard++ < 30) {
+    const idx = s.indexOf('\\textcolor');
+    if (idx < 0) break;
+    const afterCmd = idx + '\\textcolor'.length;
+    if (afterCmd < s.length && /[a-zA-Z]/.test(s[afterCmd])) break;
+    let k = afterCmd;
+    while (k < s.length && /\s/.test(s[k])) k++;
+    const colorGrp = readBalancedBraces(s, k);
+    if (!colorGrp) break;
+    let k2 = colorGrp.endIdx;
+    while (k2 < s.length && /\s/.test(s[k2])) k2++;
+    const bodyGrp = readBalancedBraces(s, k2);
+    if (!bodyGrp) break;
+    s = s.slice(0, idx) + bodyGrp.content + s.slice(bodyGrp.endIdx);
+  }
+  // \color{color} -> ''
+  guard = 0;
+  while (s.includes('\\color') && guard++ < 30) {
+    const idx = s.indexOf('\\color');
+    if (idx < 0) break;
+    const afterCmd = idx + '\\color'.length;
+    if (afterCmd < s.length && /[a-zA-Z]/.test(s[afterCmd])) break;
+    let k = afterCmd;
+    while (k < s.length && /\s/.test(s[k])) k++;
+    const colorGrp = readBalancedBraces(s, k);
+    if (!colorGrp) break;
+    s = s.slice(0, idx) + s.slice(colorGrp.endIdx);
+  }
+  return s;
+}
+
+const MATHTYPE_REPAIR_ENVS = [
+  'cases',
+  'aligned',
+  'array',
+  'matrix',
+  'pmatrix',
+  'bmatrix',
+  'vmatrix',
+  'Vmatrix',
+  'split',
+  'gather',
+  'align',
+] as const;
+
+/**
+ * Auto-repairs broken LaTeX syntax that would otherwise cause MathType Toggle TeX
+ * to throw a syntax error or stall automated conversion:
+ * - Escapes raw unescaped % and # (raw % comments out the closing $ in TeX!)
+ * - Closes missing \end{cases}, \end{aligned}, etc.
+ * - Balances unmatched { / } braces
+ * - Balances unmatched \left / \right delimiters
+ */
+export function repairLatexSyntaxForMathType(tex: string): string {
+  if (!tex) return '';
+  let s = tex;
+
+  // 1. Escape unescaped % (TeX comment char!) and # (TeX macro parameter char!)
+  s = s.replace(/(?<!\\)%/g, '\\%').replace(/(?<!\\)#/g, '\\#');
+
+  // 2. Auto-close unclosed standard math environments
+  for (const env of MATHTYPE_REPAIR_ENVS) {
+    const beginRe = new RegExp(`\\\\begin\\s*\\{${env}\\*?\\}`, 'g');
+    const endRe = new RegExp(`\\\\end\\s*\\{${env}\\*?\\}`, 'g');
+    const beginCount = (s.match(beginRe) || []).length;
+    const endCount = (s.match(endRe) || []).length;
+    if (beginCount > endCount) {
+      for (let i = 0; i < beginCount - endCount; i++) {
+        s += ` \\end{${env}}`;
+      }
+    }
+  }
+
+  // 3. Close missing '}' inside multiline environments BEFORE \end{...}
+  s = s.replace(
+    /(\\begin\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\})([\s\S]*?)(\\end\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\})/gi,
+    (full, b: string, body: string, e: string) => {
+      let depth = 0;
+      for (let i = 0; i < body.length; i++) {
+        if (body[i] === '\\') {
+          i++;
+          continue;
+        }
+        if (body[i] === '{') depth++;
+        else if (body[i] === '}') depth = Math.max(0, depth - 1);
+      }
+      if (depth > 0) {
+        return `${b}${body}${'}'.repeat(Math.min(20, depth))}${e}`;
+      }
+      return full;
+    }
+  );
+
+  // 4. Balance overall top-level { and } (drop stray unmatched '}', append missing '}')
+  let balanced = '';
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\') {
+      balanced += s.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+      balanced += ch;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth--;
+        balanced += ch;
+      }
+    } else {
+      balanced += ch;
+    }
+  }
+  if (depth > 0) {
+    balanced += '}'.repeat(Math.min(20, depth));
+  }
+  s = balanced;
+
+  // 5. Balance \left ... \right delimiters
+  const leftCount = (s.match(/\\left(?![a-zA-Z])\s*(?:\\[\{\}\|]|[\(\[\{\|\.\<\>])/g) || []).length;
+  const rightCount = (s.match(/\\right(?![a-zA-Z])\s*(?:\\[\}\}\|]|[\)\]\}\|\.\<\>])/g) || []).length;
+  if (leftCount > rightCount) {
+    for (let i = 0; i < Math.min(10, leftCount - rightCount); i++) {
+      s += ' \\right.';
+    }
+  } else if (rightCount > leftCount) {
+    let extra = rightCount - leftCount;
+    s = s.replace(/\\right(?![a-zA-Z])\s*(?=\\[\}\}\|]|[\)\]\}\|\.\<\>])/g, (m) => {
+      if (extra > 0) {
+        extra--;
+        return '';
+      }
+      return m;
+    });
+  }
+
+  return s.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 /**
  * Normalizes Unicode math symbols and KaTeX/MathJax-only commands into classic ASCII LaTeX
  * commands fully supported by MathType Toggle TeX.
  */
 export function normalizeClassicLatexForMathType(tex: string): string {
   if (!tex) return '';
-  return convertUnicodeMathSymbolsToLatex(tex)
-    .replace(/\\(?:d|t)frac(?![a-zA-Z])/g, '\\frac')
+  let out = convertUnicodeMathSymbolsToLatex(tex)
+    .replace(/\\(?:d|t|c)frac(?![a-zA-Z])/g, '\\frac')
     .replace(/\\geqslant(?![a-zA-Z])/g, '\\ge')
     .replace(/\\leqslant(?![a-zA-Z])/g, '\\le')
     .replace(/\\ge\s+slant(?![a-zA-Z])/g, '\\ge')
@@ -267,7 +469,15 @@ export function normalizeClassicLatexForMathType(tex: string): string {
     .replace(/\\RightArrow(?![a-zA-Z])/g, '\\Rightarrow')
     .replace(/\\LeftArrow(?![a-zA-Z])/g, '\\Leftarrow')
     .replace(/\\iff(?![a-zA-Z])/g, '\\Leftrightarrow')
-    .replace(/\\implies(?![a-zA-Z])/g, '\\Rightarrow');
+    .replace(/\\implies(?![a-zA-Z])/g, '\\Rightarrow')
+    .replace(/\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle|mathstrut)(?![a-zA-Z])/g, '')
+    .replace(/\\(?:bm|boldsymbol)(?![a-zA-Z])/g, '\\mathbf')
+    .replace(/\\operatorname(?![a-zA-Z])/g, '\\mathrm');
+
+  out = stripColorMacrosForMathType(out);
+  out = unwrapOneArgLatexMacro(out, 'boxed');
+  out = unwrapOneArgLatexMacro(out, 'cancel');
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
 function stripOuterMathDelimiters(raw: string): string {
@@ -455,7 +665,9 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
   // Fast path: pure ASCII / standard math symbols (including \Leftrightarrow, \Rightarrow, \text{cm}, etc.)
   if (!VIETNAMESE_DIACRITIC_RE.test(inner)) {
-    return isBlock ? `$$${inner}$$` : `$${wrapSpecialInlineMathForMathType(inner)}$`;
+    const repaired = repairLatexSyntaxForMathType(inner);
+    if (!repaired) return '';
+    return isBlock ? `$$${repaired}$$` : `$${wrapSpecialInlineMathForMathType(repaired)}$`;
   }
 
   // Step 1: Tokenize inner LaTeX into math vs. Vietnamese text segments at top-level (braceDepth === 0, envDepth === 0)
@@ -585,7 +797,9 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
   // If no top-level Vietnamese text was extracted (e.g., only inside nested \begin{cases}), return safely
   if (!rawSegments.some((s) => s.kind === 'text')) {
-    return isBlock ? `$$${inner}$$` : `$${inner}$`;
+    const repaired = repairLatexSyntaxForMathType(inner);
+    if (!repaired) return '';
+    return isBlock ? `$$${repaired}$$` : `$${repaired}$`;
   }
 
   // Step 2: Merge adjacent text segments separated only by whitespace / spacing macros
@@ -748,7 +962,7 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
   for (let idx = 0; idx < cleaned.length; idx++) {
     const seg = cleaned[idx];
     if (seg.kind === 'math') {
-      const cleanVal = seg.value.trim();
+      const cleanVal = repairLatexSyntaxForMathType(seg.value.trim());
       if (!cleanVal) continue;
       const wrapped = useDisplayDelimiter
         ? `$$${cleanVal}$$`
@@ -1292,30 +1506,131 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
 }
 
 /**
- * Post-processes a generated .docx Blob (in MathType 'latex' mode) so that ANY paragraph or soft-break line
- * whose sole content is a single inline-style equation ($...$) is upgraded to display-style delimiters ($$...$$).
- *
- * Why: Microsoft Word's MathType "Toggle TeX" macro pops up a blocking modal dialog
- * ("Convert To Display Style? From the location of this equation in the document, it seems likely that
- * you want a display style MathType equation even though it has inline style ($...$) delimiters.")
- * whenever an entire paragraph contains only a single inline $...$ formula. That modal halts automated
- * Electron/Word conversion until timeout. Using $$...$$ eliminates the dialog 100%.
+ * Strips any illegal XML 1.0 control characters, non-characters (U+FFFD/U+FFFE/U+FFFF),
+ * lone UTF-16 surrogates, and illegal numeric character references (&#0;-&#31; except tab/lf/cr)
+ * so Microsoft Word & DOMParser never reject word/*.xml as corrupted.
+ */
+export function sanitizeXml10String(xml: string): string {
+  if (!xml) return '';
+  const noBadEntities = xml.replace(
+    /&#(?:0*[0-8]|0*1[12]|0*1[4-9]|0*2\d|0*3[01]|x0*[0-8bcdefBCDEF]|x0*1[0-9a-fA-F]);/g,
+    ''
+  );
+  let out = '';
+  for (let i = 0; i < noBadEntities.length; i++) {
+    const code = noBadEntities.charCodeAt(i);
+    if (
+      code === 0xfffd ||
+      code === 0xfffe ||
+      code === 0xffff ||
+      (code >= 0x00 && code <= 0x08) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f)
+    ) {
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < noBadEntities.length ? noBadEntities.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += noBadEntities[i] + noBadEntities[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += noBadEntities[i];
+  }
+  return out;
+}
+
+/**
+ * Ensures a paragraph segment never ends up with an ODD number of unescaped `$` signs
+ * (an unclosed `$` causes MathType Toggle TeX to swallow subsequent paragraphs/images or crash).
+ * Returns [] immediately whenever `$` count is already even (zero impact on valid `$...$` / `$$...$$`).
+ */
+export function collectOrphanDollarCleanupEdits(line: string): DollarDelimiterEdit[] {
+  if (!line || !line.includes('$')) return [];
+  const positions: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (isUnescapedDollarAt(line, i)) {
+      positions.push(i);
+    }
+  }
+  if (positions.length % 2 === 0) return [];
+  if (positions.length === 1) {
+    return [{ start: positions[0], end: positions[0] + 1, replacement: '' }];
+  }
+
+  // Score removing each candidate unescaped `$` by counting how many resulting pairs look like valid math
+  const scoreRemoval = (skipIdx: number): number => {
+    const rem = positions.filter((_, idx) => idx !== skipIdx);
+    let score = 0;
+    for (let k = 0; k < rem.length; k += 2) {
+      const a = rem[k];
+      const b = rem[k + 1];
+      if (b === a + 1) {
+        // Adjacent $$ pair (empty between) — valid only if part of $$...$$
+        score += 1;
+        continue;
+      }
+      const span = line.slice(a + 1, b);
+      const hasVnNoCmd = VIETNAMESE_DIACRITIC_RE.test(span) && !span.includes('\\');
+      if (hasVnNoCmd) {
+        score -= 10;
+      } else if (span.trim().length > 0) {
+        score += 4;
+      }
+    }
+    // Bonus if the removed $ looks like currency (e.g. 50$ or $50 followed by space/punctuation)
+    const p = positions[skipIdx];
+    const prevCh = p > 0 ? line[p - 1] : '';
+    const nextCh = p + 1 < line.length ? line[p + 1] : '';
+    if (/\d/.test(prevCh) && (!nextCh || /[\s.,;:!?)\]}]/.test(nextCh))) {
+      score += 5;
+    }
+    return score;
+  };
+
+  let bestSkipIdx = positions.length - 1;
+  let bestScore = scoreRemoval(bestSkipIdx);
+  for (let idx = 0; idx < positions.length - 1; idx++) {
+    const sc = scoreRemoval(idx);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestSkipIdx = idx;
+    }
+  }
+
+  const dropPos = positions[bestSkipIdx];
+  return [{ start: dropPos, end: dropPos + 1, replacement: '' }];
+}
+
+/**
+ * Post-processes a generated .docx Blob (in MathType 'latex' mode):
+ * 1. Sanitizes XML 1.0 characters across all Word XML parts so Microsoft Word never reports corrupt XML.
+ * 2. Upgrades standalone single-formula lines ($...$) to tight display-style ($$...$$) and collapses
+ *    any stacked/excess $ clusters ($$$...$$$, $ $...$ $) without ever stacking extra $.
+ * 3. Neutralizes any odd/unclosed stray `$` per line so MathType Toggle TeX never swallows across paragraphs.
+ * 4. Verifies re-serialized XML parses cleanly before committing back into the .docx ZIP.
  */
 export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Promise<Blob> {
-  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
-    return docxBlob;
-  }
+  if (!docxBlob || docxBlob.size === 0) return docxBlob;
 
   try {
     const zip = await JSZip.loadAsync(docxBlob);
     const xmlPaths = Object.keys(zip.files).filter((p) =>
-      /^word\/(?:document|header\d*|footer\d*)\.xml$/i.test(p)
+      /^word\/(?:document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(p)
     );
     if (xmlPaths.length === 0) return docxBlob;
 
+    const canParseXml =
+      typeof DOMParser !== 'undefined' && typeof XMLSerializer !== 'undefined';
+    const parser = canParseXml ? new DOMParser() : null;
+    const serializer = canParseXml ? new XMLSerializer() : null;
     let anyZipChanged = false;
-    const parser = new DOMParser();
-    const serializer = new XMLSerializer();
 
     const collectLineSegments = (pEl: Element): Element[][] => {
       const segments: Element[][] = [[]];
@@ -1380,66 +1695,105 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
       const fileEntry = zip.file(xmlPath);
       if (!fileEntry) continue;
       const originalXml = await fileEntry.async('string');
-      if (!originalXml.includes('$')) continue;
+      const cleanedXml = sanitizeXml10String(originalXml);
+      let xmlModified = cleanedXml !== originalXml;
 
-      const xmlDoc = parser.parseFromString(originalXml, 'application/xml');
-      if (xmlDoc.getElementsByTagName('parsererror').length > 0) continue;
+      if (!canParseXml || !parser || !serializer || !cleanedXml.includes('$')) {
+        if (xmlModified) {
+          zip.file(xmlPath, cleanedXml);
+          anyZipChanged = true;
+        }
+        continue;
+      }
+
+      const xmlDoc = parser.parseFromString(cleanedXml, 'application/xml');
+      if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
+        if (xmlModified) {
+          zip.file(xmlPath, cleanedXml);
+          anyZipChanged = true;
+        }
+        continue;
+      }
 
       const paragraphs = Array.from(xmlDoc.getElementsByTagNameNS('*', 'p'));
-      let xmlModified = false;
+      let domModified = false;
 
       for (const pEl of paragraphs) {
-        // Skip paragraphs that also contain drawings/images/OLE objects
-        if (
+        const hasDrawingOrObject =
           pEl.getElementsByTagNameNS('*', 'drawing').length > 0 ||
           pEl.getElementsByTagNameNS('*', 'pict').length > 0 ||
-          pEl.getElementsByTagNameNS('*', 'object').length > 0
-        ) {
-          continue;
-        }
+          pEl.getElementsByTagNameNS('*', 'object').length > 0;
 
         const segments = collectLineSegments(pEl);
         for (const tNodes of segments) {
-          const segmentText = tNodes.map((n) => n.textContent || '').join('');
+          let segmentText = tNodes.map((n) => n.textContent || '').join('');
           if (!segmentText.includes('$')) continue;
 
           // Replaces standalone line/bullet formula delimiters ($...$, $$...$$, $$$...$$$, $ $...$ $)
           // with exact tight $$...$$ (never stacking extra $), and collapses any excess $ in inline sentences to $...$.
-          const edits = collectDollarDelimiterEditsForLine(segmentText, true);
-          if (edits.length === 0) continue;
-
-          // Apply in reverse offset order so earlier global indices remain exact across all <w:t> nodes
-          let segmentChanged = false;
-          for (let eIdx = edits.length - 1; eIdx >= 0; eIdx--) {
-            const { start, end, replacement } = edits[eIdx];
-            if (replaceGlobalRange(tNodes, start, end, replacement)) {
-              segmentChanged = true;
+          // For paragraphs containing drawings/images, keep inline $...$ (never upgrade to display $$...$$).
+          const edits = collectDollarDelimiterEditsForLine(segmentText, !hasDrawingOrObject);
+          if (edits.length > 0) {
+            let segmentChanged = false;
+            for (let eIdx = edits.length - 1; eIdx >= 0; eIdx--) {
+              const { start, end, replacement } = edits[eIdx];
+              if (replaceGlobalRange(tNodes, start, end, replacement)) {
+                segmentChanged = true;
+              }
+            }
+            if (segmentChanged) {
+              domModified = true;
+              segmentText = tNodes.map((n) => n.textContent || '').join('');
             }
           }
-          if (segmentChanged) {
-            xmlModified = true;
+
+          // Final parity guard: if an unclosed/stray odd `$` remains on this line, remove ONLY that orphan `$`
+          // so MathType Toggle TeX never swallows text/images across paragraphs.
+          const orphanEdits = collectOrphanDollarCleanupEdits(segmentText);
+          if (orphanEdits.length > 0) {
+            let orphanChanged = false;
+            for (let eIdx = orphanEdits.length - 1; eIdx >= 0; eIdx--) {
+              const { start, end, replacement } = orphanEdits[eIdx];
+              if (replaceGlobalRange(tNodes, start, end, replacement)) {
+                orphanChanged = true;
+              }
+            }
+            if (orphanChanged) {
+              domModified = true;
+            }
           }
         }
       }
 
-      if (xmlModified) {
-        let serialized = serializer.serializeToString(xmlDoc);
-        const origDeclMatch = originalXml.match(/^<\?xml[^>]*\?>/);
+      if (domModified) {
+        let serialized = sanitizeXml10String(serializer.serializeToString(xmlDoc));
+        const origDeclMatch = cleanedXml.match(/^<\?xml[^>]*\?>/);
         if (origDeclMatch && !serialized.startsWith('<?xml')) {
           serialized = `${origDeclMatch[0]}\n${serialized}`;
         }
-        zip.file(xmlPath, serialized);
+        // Round-trip well-formed XML verification so we NEVER write broken XML into the .docx archive
+        const verifyDoc = parser.parseFromString(serialized, 'application/xml');
+        if (verifyDoc.getElementsByTagName('parsererror').length === 0) {
+          zip.file(xmlPath, serialized);
+          anyZipChanged = true;
+        } else if (xmlModified) {
+          zip.file(xmlPath, cleanedXml);
+          anyZipChanged = true;
+        }
+      } else if (xmlModified) {
+        zip.file(xmlPath, cleanedXml);
         anyZipChanged = true;
       }
     }
 
     if (!anyZipChanged) return docxBlob;
 
-    return await zip.generateAsync({
+    const regenerated = await zip.generateAsync({
       type: 'blob',
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       compression: 'DEFLATE',
     });
+    return regenerated && regenerated.size > 0 ? regenerated : docxBlob;
   } catch (err) {
     console.warn('upgradeStandaloneInlineMathInDocxBlob fallback to original blob:', err);
     return docxBlob;
@@ -1654,6 +2008,24 @@ export interface SendDocxBlobToElectronOptions {
  * - Stops silently without OMML fallback if Electron returns "Đã hủy lưu file.".
  * - Automatically falls back to OMML export with a gentle warning toast on error or timeout.
  */
+function triggerDirectBlobDownload(blob: Blob, filename: string): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  try {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = sanitizeDocxFilename(filename);
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) link.parentNode.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 45000);
+  } catch (err) {
+    console.error('[MathTypeExport] Direct fallback download error:', err);
+  }
+}
+
 export async function sendDocxBlobToElectronMathType(
   options: SendDocxBlobToElectronOptions
 ): Promise<MathTypeExportAttemptResult> {
@@ -1670,9 +2042,7 @@ export async function sendDocxBlobToElectronMathType(
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_EXPORT_TIMEOUT_MS;
-  const cleanFileName = options.fileName.toLowerCase().endsWith('.docx')
-    ? options.fileName
-    : `${options.fileName.replace(/\.(docx?|DOCX?)$/i, '')}.docx`;
+  const cleanFileName = sanitizeDocxFilename(options.fileName);
 
   if (!options.alreadyMarkedInFlight) {
     if (mathTypeExportInFlight) {
@@ -1686,6 +2056,34 @@ export async function sendDocxBlobToElectronMathType(
     beginMathTypeBackgroundExport(MATHTYPE_LOADING_MESSAGE);
   }
   options.onStatusChange?.(MATHTYPE_LOADING_MESSAGE);
+
+  const runSafeFallback = async (reason: string): Promise<MathTypeExportAttemptResult> => {
+    setMathTypeBackgroundState(false, null);
+    options.onStatusChange?.(null);
+    try {
+      const ommlRes = await options.fallbackToOmml();
+      if (ommlRes) {
+        showMathTypeFallbackToast(reason);
+        return {
+          handled: true,
+          mode: 'fallback-omml',
+          success: true,
+          error: reason,
+        };
+      }
+    } catch (fallbackErr) {
+      console.warn('[MathTypeExport] OMML fallback failed, delivering clean LaTeX .docx directly:', fallbackErr);
+    }
+    // Guaranteed last-resort delivery: download the already-validated MathType-ready LaTeX .docx
+    triggerDirectBlobDownload(options.docxBlob, cleanFileName);
+    showMathTypeWebGuideToast();
+    return {
+      handled: true,
+      mode: 'web-latex-docx',
+      success: true,
+      error: reason,
+    };
+  };
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1736,17 +2134,8 @@ export async function sendDocxBlobToElectronMathType(
       };
     }
 
-    console.warn('[MathTypeExport] Electron exportMathTypeDocx failed, falling back to OMML:', reason);
-    setMathTypeBackgroundState(false, null);
-    options.onStatusChange?.(null);
-    showMathTypeFallbackToast(reason);
-    await options.fallbackToOmml();
-    return {
-      handled: true,
-      mode: 'fallback-omml',
-      success: true,
-      error: reason,
-    };
+    console.warn('[MathTypeExport] Electron exportMathTypeDocx failed, falling back:', reason);
+    return await runSafeFallback(reason);
   } catch (err: any) {
     const reason = (err?.message || 'lỗi kết nối Electron').trim();
     if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
@@ -1760,17 +2149,8 @@ export async function sendDocxBlobToElectronMathType(
         error: reason,
       };
     }
-    console.error('[MathTypeExport] Electron exportMathTypeDocx threw, falling back to OMML:', err);
-    setMathTypeBackgroundState(false, null);
-    options.onStatusChange?.(null);
-    showMathTypeFallbackToast(reason);
-    await options.fallbackToOmml();
-    return {
-      handled: true,
-      mode: 'fallback-omml',
-      success: true,
-      error: reason,
-    };
+    console.error('[MathTypeExport] Electron exportMathTypeDocx threw, falling back:', err);
+    return await runSafeFallback(reason);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     setMathTypeBackgroundState(false, null);

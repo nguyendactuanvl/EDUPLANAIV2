@@ -9,6 +9,8 @@ import { Download, Upload, Sparkles, Plus, Loader2, FileText } from "lucide-reac
 import { cn, parseApiResponse } from "../lib/utils";
 import { printElement } from '../lib/print';
 import { FeatureQuickGuideBanner } from '../components/FeatureQuickGuideBanner';
+import { IntegrityHoChiMinhOption } from '../components/IntegrityHoChiMinhOption';
+import { IntegrityHoChiMinhMode } from '../lib/integrityHoChiMinhIntegration';
 
 
 export function EducationalPlan() {
@@ -21,6 +23,8 @@ export function EducationalPlan() {
   const { subjects } = useSubjects();
   
   const [topic, setTopic] = useState("Đại số tổ hợp");
+  const [integrateIntegrityHCM, setIntegrateIntegrityHCM] = useState(false);
+  const [integrityHCMMode, setIntegrityHCMMode] = useState<IntegrityHoChiMinhMode>("auto");
   const [uploadedFiles, setUploadedFiles] = useState<{data: string, type: string, name: string}[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -136,7 +140,9 @@ export function EducationalPlan() {
           subject,
           grade: selectedGrade.toString(),
           topic,
-          files: uploadedFiles
+          files: uploadedFiles,
+          integrateIntegrityHCM,
+          integrityHCMMode,
         }),
       });
       
@@ -236,6 +242,14 @@ export function EducationalPlan() {
                 ))}
               </div>
             )}
+            <IntegrityHoChiMinhOption
+              compact
+              enabled={integrateIntegrityHCM}
+              onEnabledChange={setIntegrateIntegrityHCM}
+              mode={integrityHCMMode}
+              onModeChange={setIntegrityHCMMode}
+              idPrefix="khdh-integrity-hcm"
+            />
           </div>
           
           <div className="flex flex-wrap items-center gap-2.5">

@@ -403,9 +403,16 @@ export function ExamDiffViewer({
           )
           .join('')}
       `;
+      tempDiv.style.position = 'fixed';
+      tempDiv.style.left = '-14000px';
+      tempDiv.style.top = '0';
+      tempDiv.style.pointerEvents = 'none';
       document.body.appendChild(tempDiv);
-      exportHtmlToWord(tempDiv, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode, false, layoutOpts);
-      setTimeout(() => document.body.removeChild(tempDiv), 1000);
+      exportHtmlToWord(tempDiv, `${examTitle}_Ma_${activeExam.code}${suffix}.docx`, mode, false, layoutOpts).finally(() => {
+        if (tempDiv.parentNode) {
+          tempDiv.parentNode.removeChild(tempDiv);
+        }
+      });
     }
   };
 

@@ -1,21 +1,40 @@
 import { apiFetch } from '../lib/apiFetch';
 import { exportHtmlToWord } from '../lib/exportUtils';
-import React, { useState, useEffect } from "react";
-import { Upload, Plus, Save, Trash2, Award, FileText, Loader2, FileImage, Search, Edit3, Download, Printer, Trophy } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { Upload, Plus, Save, Trash2, Award, FileText, Loader2, FileImage, Search, Edit3, Download, Printer, Trophy, Sparkles } from "lucide-react";
 import { Student } from "../types";
 import { parseApiResponse } from "../lib/utils";
+import { printElement } from "../lib/print";
 import { FeatureQuickGuideBanner } from "../components/FeatureQuickGuideBanner";
+import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { IntegrityHoChiMinhOption } from "../components/IntegrityHoChiMinhOption";
+import {
+  IntegrityHoChiMinhMode,
+  buildIntegrityHoChiMinhPromptBlock,
+} from "../lib/integrityHoChiMinhIntegration";
 
 export function HomeroomManagement() {
   const [students, setStudents] = useState<Student[]>([]);
   const [competitionRules, setCompetitionRules] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"list" | "competition">("list");
+  const [activeTab, setActiveTab] = useState<"list" | "competition" | "activities">("list");
   
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   
   const [competitionScores, setCompetitionScores] = useState<Record<string, { plus: number; minus: number; note: string }>>({});
+
+  // Hoạt động giáo dục (HĐTN-HN / Sinh hoạt lớp) AI generator state
+  const [activityType, setActivityType] = useState<string>("Sinh hoạt lớp cuối tuần");
+  const [activityGrade, setActivityGrade] = useState<string>("10");
+  const [activityTopic, setActivityTopic] = useState<string>("Sơ kết tuần và xây dựng tập thể lớp trung thực, kỷ luật, trách nhiệm");
+  const [activityPeriods, setActivityPeriods] = useState<number>(1);
+  const [integrateIntegrityHCM, setIntegrateIntegrityHCM] = useState<boolean>(false);
+  const [integrityHCMMode, setIntegrityHCMMode] = useState<IntegrityHoChiMinhMode>("auto");
+  const [activityResult, setActivityResult] = useState<string>("");
+  const [isGeneratingActivity, setIsGeneratingActivity] = useState<boolean>(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const activityExportRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("homeroom_students");
@@ -336,6 +355,74 @@ export function HomeroomManagement() {
     );
   });
 
+  const generateEducationalActivity = async () => {
+    if (!activityTopic.trim()) {
+      setActivityError("Vui lòng nhập chủ đề hoặc nội dung hoạt động giáo dục.");
+      return;
+    }
+    setIsGeneratingActivity(true);
+    setActivityError(null);
+    setActivityResult("");
+
+    try {
+      const integrityBlock = buildIntegrityHoChiMinhPromptBlock(
+        integrateIntegrityHCM,
+        integrityHCMMode
+      );
+
+      const systemInstruction = `Bạn là Chuyên gia Giáo dục và Giáo viên Chủ nhiệm giỏi cấp THPT theo Chương trình GDPT 2018.
+Nhiệm vụ của bạn là biên soạn KẾ HOẠCH TỔ CHỨC HOẠT ĐỘNG GIÁO DỤC (${activityType}) chi tiết, sinh động, thực tiễn, đúng chuẩn Công văn 5512/BGDĐT-GDTrH, sẵn sàng dùng ngay trên lớp và xuất Word chuẩn mực.
+- Trình bày bằng Markdown chuẩn (tiêu đề #, ##, ###, danh sách, bảng Markdown). TUYỆT ĐỐI KHÔNG dùng thẻ HTML inline (<mark>, <span>, <br>).
+${integrityBlock ? `\n${integrityBlock}` : ""}`;
+
+      const userPrompt = `Hãy soạn chi tiết KẾ HOẠCH TỔ CHỨC HOẠT ĐỘNG GIÁO DỤC:
+- Hình thức: ${activityType}
+- Khối lớp: Lớp ${activityGrade}
+- Chủ đề / Nội dung trọng tâm: ${activityTopic.trim()}
+- Thời lượng: ${activityPeriods} tiết
+${competitionRules.trim() ? `- Tham chiếu nội quy / tiêu chí thi đua của lớp:\n${competitionRules.trim()}` : ""}
+
+Cấu trúc bắt buộc:
+# KẾ HOẠCH TỔ CHỨC ${activityType.toUpperCase()}
+**Chủ đề:** ${activityTopic.trim()} | **Lớp:** ${activityGrade} | **Thời lượng:** ${activityPeriods} tiết
+
+## I. MỤC TIÊU
+1. **Năng lực** (Năng lực chung & Năng lực đặc thù HĐTN-HN)
+2. **Phẩm chất**
+## II. THIẾT BỊ GIÁO DỤC VÀ HỌC LIỆU
+## III. TIẾN TRÌNH TỔ CHỨC HOẠT ĐỘNG
+(Gồm đầy đủ các phần: Sơ kết/Khởi động, Tổ chức hoạt động trọng tâm với tình huống thực tiễn cụ thể & lời thoại dẫn dắt của GVCN/BCS lớp, Tiêu chí đánh giá/thi đua minh bạch, Tổng kết & Cam kết hành động sau tiết học.)
+${integrityBlock ? `\n${integrityBlock}` : ""}`;
+
+      const res = await apiFetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: userPrompt,
+          messages: [{ role: "user", parts: [{ text: userPrompt }] }],
+          context: { systemInstruction },
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || `Lỗi máy chủ (${res.status})`);
+      }
+
+      const data = await res.json();
+      const replyText = data.text || data.result || "";
+      if (!replyText) {
+        throw new Error(data.error || "Không nhận được nội dung phản hồi từ AI.");
+      }
+      setActivityResult(replyText);
+    } catch (err: any) {
+      console.error("Lỗi tạo kế hoạch HĐGD:", err);
+      setActivityError(err?.message || "Không thể soạn kế hoạch hoạt động lúc này. Vui lòng thử lại.");
+    } finally {
+      setIsGeneratingActivity(false);
+    }
+  };
+
   return (
     <div className="p-4 lg:p-8 max-w-6xl mx-auto h-full flex flex-col">
       <FeatureQuickGuideBanner sectionId="homeroom" />
@@ -357,6 +444,12 @@ export function HomeroomManagement() {
             className={`pb-3 px-1 border-b-2 font-medium text-sm transition-colors ${activeTab === "competition" ? 'border-emerald-500 text-emerald-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
           >
             Quy định & Thi đua
+          </button>
+          <button 
+            onClick={() => setActiveTab("activities")}
+            className={`pb-3 px-1 border-b-2 font-medium text-sm transition-colors ${activeTab === "activities" ? 'border-emerald-500 text-emerald-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+          >
+            HĐTN-HN / Sinh hoạt lớp
           </button>
         </div>
         
@@ -660,6 +753,176 @@ export function HomeroomManagement() {
                <button onClick={() => saveCompetitionScores(competitionScores)} className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium shadow-sm transition-colors flex items-center gap-2">
                  <Save className="w-4 h-4" /> Lưu thủ công
                </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "activities" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-h-0">
+          <div className="lg:col-span-5 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4 self-start">
+            <div>
+              <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-600" />
+                Soạn Hoạt động Giáo dục (HĐTN-HN / Sinh hoạt lớp)
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Thiết kế kịch bản Sinh hoạt lớp, HĐTN-HN gắn tình huống thực tiễn và tiêu chí thi đua minh bạch.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Hình thức tổ chức</label>
+                <select
+                  value={activityType}
+                  onChange={(e) => setActivityType(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="Sinh hoạt lớp cuối tuần">Sinh hoạt lớp cuối tuần</option>
+                  <option value="Hoạt động trải nghiệm, hướng nghiệp (HĐTN-HN)">HĐTN-HN theo chủ đề</option>
+                  <option value="Sinh hoạt dưới cờ / Sinh hoạt chủ điểm tháng">Sinh hoạt chủ điểm tháng</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Khối lớp</label>
+                  <select
+                    value={activityGrade}
+                    onChange={(e) => setActivityGrade(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  >
+                    <option value="10">Lớp 10</option>
+                    <option value="11">Lớp 11</option>
+                    <option value="12">Lớp 12</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Số tiết</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={activityPeriods}
+                    onChange={(e) => setActivityPeriods(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Chủ đề / Nội dung trọng tâm</label>
+              <textarea
+                rows={3}
+                value={activityTopic}
+                onChange={(e) => setActivityTopic(e.target.value)}
+                placeholder="VD: Sơ kết tuần, xây dựng nội quy lớp học công bằng, thực hành tiết kiệm và trung thực trong kiểm tra..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-700">Tùy chọn tích hợp</div>
+              <IntegrityHoChiMinhOption
+                enabled={integrateIntegrityHCM}
+                onEnabledChange={setIntegrateIntegrityHCM}
+                mode={integrityHCMMode}
+                onModeChange={setIntegrityHCMMode}
+                idPrefix="homeroom-integrity-hcm"
+              />
+            </div>
+
+            {activityError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {activityError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={generateEducationalActivity}
+              disabled={isGeneratingActivity}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer shadow-sm"
+            >
+              {isGeneratingActivity ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Đang soạn kịch bản hoạt động...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  AI Soạn kế hoạch HĐTN-HN / Sinh hoạt lớp
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col min-h-[460px] overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-sm text-slate-800">Kịch bản Hoạt động Giáo dục</span>
+              {activityResult && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activityExportRef.current) {
+                        exportHtmlToWord(
+                          activityExportRef.current,
+                          `HDGD_${activityTopic.trim().slice(0, 30).replace(/\s+/g, "_") || "SinhHoatLop"}.doc`
+                        );
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Xuất Word
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activityExportRef.current) {
+                        exportHtmlToWord(
+                          activityExportRef.current,
+                          `HDGD_${activityTopic.trim().slice(0, 30).replace(/\s+/g, "_") || "SinhHoatLop"}_MathType.doc`,
+                          true
+                        );
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Word (MathType)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => printElement(activityExportRef.current, "HoatDongGiaoDuc")}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    In / PDF
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              {activityResult ? (
+                <div ref={activityExportRef} className="prose prose-slate max-w-none text-sm">
+                  <MarkdownRenderer content={activityResult} />
+                </div>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 py-16">
+                  <Sparkles className="w-10 h-10 text-slate-300 mb-3" />
+                  <p className="text-sm font-medium text-slate-600">
+                    Chưa có kịch bản Hoạt động giáo dục nào được tạo
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1 max-w-md">
+                    Chọn hình thức, nhập chủ đề và bật tùy chọn tích hợp Khung 2907 &amp; Khung 2995 (nếu cần), sau đó nhấn nút soạn bằng AI.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </div>
