@@ -83,6 +83,7 @@ const PhysicsWorkspace = safeLazy(() => import('./features/physics/PhysicsWorksp
 const SubjectHubWorkspace = safeLazy(() => import('./features/subjects/SubjectHubWorkspace.tsx'), "SubjectHubWorkspace");
 const GraduationReviewPlanner = safeLazy(() => import('./features/graduationReview/GraduationReviewPlanner.tsx'), "GraduationReviewPlannerModule");
 const IsomorphicExamGenerator = safeLazy(() => import('./features/isomorphicExam/IsomorphicExamGenerator.tsx'), "IsomorphicExamGenerator");
+const StudyGuideMatrixPage = safeLazy(() => import('./pages/StudyGuideMatrixPage.tsx'), "StudyGuideMatrixPage");
 const OnThiTNTHPTModule = safeLazy(() => import('./components/OnThiTNTHPTModule.tsx'), "OnThiTNTHPTModule");
 
 import { parseExamIdFromLocation, registerExamUrlMapping } from "./lib/smartRouter";
@@ -418,6 +419,7 @@ export default function App() {
               {activeTab === "exam_shuffler" && <ExamShufflerView />}
               {activeTab === "exam" && <ExamGenerator />}
               {activeTab === "isomorphic_exam" && <IsomorphicExamGenerator />}
+              {activeTab === "study_guide_matrix" && <StudyGuideMatrixPage />}
               {activeTab === "exam_stats" && <ExamStatsDashboard initialExamId={statsExamId} onBackToExam={() => setActiveTab("exam")} />}
               {activeTab === "overall_dashboard" && <OverallAnalyticsDashboard />}
               {activeTab === "pdf2word" && <PdfToWord />}

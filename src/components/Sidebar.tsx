@@ -2,7 +2,7 @@ import {
   Trophy, BookOpen, Calendar, FileText, Settings, Sparkles, Clock, 
   ClipboardList, FileEdit, FileCheck, Users, ShieldCheck, 
   Key, Calculator, HelpCircle, PlayCircle, Sun, Moon, GraduationCap, BarChart3,
-  Dna, Zap, Lock, Shuffle, PieChart, FlaskConical, Languages, Bot, Target
+  Dna, Zap, Lock, Shuffle, PieChart, FlaskConical, Languages, Bot, Target, BookOpenCheck
 } from "lucide-react";
 import { cn } from "../lib/utils";
 
@@ -34,6 +34,7 @@ export function Sidebar({
         { id: "exam_shuffler", label: "4. Khảo thí & Chấm OMR", icon: Shuffle },
         { id: "exam", label: "5. Tạo & Trộn đề (Ma trận)", icon: FileCheck },
         { id: "isomorphic_exam", label: "5b. Tạo đề tương tự (Đề đẳng cấu)", icon: Sparkles, badge: "2-Step AI" },
+        { id: "study_guide_matrix", label: "5c. Soạn Đề cương theo Ma trận", icon: BookOpenCheck, badge: "Mới" },
         { id: "de_online_pdf", label: "6. Đề online từ PDF của GV", icon: FileText },
         { id: "khgd", label: "7. Kế hoạch giáo dục", icon: Calendar },
         { id: "khdh", label: "8. Kế hoạch dạy học", icon: BookOpen },
