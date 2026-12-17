@@ -996,9 +996,12 @@ function getNodeLatexOrText(node: Node): string {
       const isBlock =
         el.getAttribute('data-block') === '1' ||
         el.getAttribute('display') === 'true' ||
-        el.classList.contains('katex-display');
+        el.classList.contains('katex-display') ||
+        el.classList.contains('math-display');
       if (tex) {
-        return isBlock ? `\n\n$$${tex}$$\n\n` : ` $${tex}$ `;
+        const cleanTex = tex.replace(/^(?:\$+\s*)+|(?:\s*\$+)+$/g, '').trim();
+        if (!cleanTex) return '';
+        return isBlock ? `\n\n$$${cleanTex}$$\n\n` : ` $${cleanTex}$ `;
       }
       return '';
     }
@@ -1008,10 +1011,16 @@ function getNodeLatexOrText(node: Node): string {
       const ann = el.querySelector("annotation[encoding='application/x-tex']") || el.querySelector("annotation");
       const isBlock = el.classList.contains('katex-display') || !!el.closest('.katex-display');
       if (ann && ann.textContent) {
-        return isBlock ? `\n\n$$${ann.textContent.trim()}$$\n\n` : ` $${ann.textContent.trim()}$ `;
+        const cleanAnn = ann.textContent.trim().replace(/^(?:\$+\s*)+|(?:\s*\$+)+$/g, '').trim();
+        if (!cleanAnn) return '';
+        return isBlock ? `\n\n$$${cleanAnn}$$\n\n` : ` $${cleanAnn}$ `;
       }
       const texAttr = el.getAttribute('data-tex') || el.getAttribute('data-latex');
-      if (texAttr) return isBlock ? `\n\n$$${texAttr}$$\n\n` : ` $${texAttr}$ `;
+      if (texAttr) {
+        const cleanAttr = texAttr.trim().replace(/^(?:\$+\s*)+|(?:\s*\$+)+$/g, '').trim();
+        if (!cleanAttr) return '';
+        return isBlock ? `\n\n$$${cleanAttr}$$\n\n` : ` $${cleanAttr}$ `;
+      }
       return '';
     }
 
@@ -1849,7 +1858,7 @@ function parseInlineContent(
         try { mathml = decodeURIComponent(mathml).trim(); } catch { mathml = mathml.trim(); }
       }
 
-      const isBlock = el.classList.contains('katex-display') || el.getAttribute('display') === 'true' || el.getAttribute('data-block') === '1' || (tagName === 'MJX-CONTAINER' && el.getAttribute('display') === 'true');
+      const isBlock = el.classList.contains('katex-display') || el.classList.contains('math-display') || el.getAttribute('display') === 'true' || el.getAttribute('data-block') === '1' || (tagName === 'MJX-CONTAINER' && el.getAttribute('display') === 'true');
 
       if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
         if (tex) {
@@ -4219,6 +4228,7 @@ export async function exportHtmlToWord(
         const cleanedFallback = rawBroken
           .replace(/You can't use 'macro parameter character #' in math mode/gi, '')
           .replace(/^#{1,6}\s*/gm, '')
+          .replace(/^(?:\$+\s*)+|(?:\s*\$+)+$/g, '')
           .trim();
         mc.parentNode.replaceChild(document.createTextNode(cleanedFallback ? ` $${cleanedFallback}$ ` : ''), mc);
         continue;
@@ -4243,6 +4253,7 @@ export async function exportHtmlToWord(
 
       const isBlock =
         mc.classList.contains('katex-display') ||
+        mc.classList.contains('math-display') ||
         mc.getAttribute('display') === 'true' ||
         mc.getAttribute('data-block') === '1' ||
         (mc.tagName === 'MJX-CONTAINER' && mc.getAttribute('display') === 'true');

@@ -271,11 +271,16 @@ export function normalizeClassicLatexForMathType(tex: string): string {
 }
 
 function stripOuterMathDelimiters(raw: string): string {
-  return (raw || '')
-    .trim()
-    .replace(/^(?:\$\$|\\\[|\\\(|(?<!\\)\$)+/, '')
-    .replace(/(?:\$\$|\\\]|\\\)|(?<!\\)\$)+$/, '')
-    .trim();
+  let s = (raw || '').trim();
+  let prev = '';
+  while (prev !== s) {
+    prev = s;
+    s = s
+      .replace(/^(?:\$\$|\\\[|\\\(|(?<!\\)\$)+\s*/, '')
+      .replace(/\s*(?:\$\$|\\\]|\\\)|(?<!\\)\$)+$/, '')
+      .trim();
+  }
+  return s;
 }
 
 const VIETNAMESE_DIACRITIC_RE = /[À-ỹĐđ]/;
@@ -736,15 +741,18 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
   // Step 4: Reassemble segments cleanly into pure ASCII math ($...$ / $$...$$) + plain Vietnamese text
   const mathCount = cleaned.filter((s) => s.kind === 'math').length;
-  const useDisplayDelimiter = isBlock && mathCount === 1;
+  const hasText = cleaned.some((s) => s.kind === 'text' && s.value.trim().length > 0);
+  const useDisplayDelimiter = isBlock && mathCount === 1 && !hasText;
   let output = '';
 
   for (let idx = 0; idx < cleaned.length; idx++) {
     const seg = cleaned[idx];
     if (seg.kind === 'math') {
+      const cleanVal = seg.value.trim();
+      if (!cleanVal) continue;
       const wrapped = useDisplayDelimiter
-        ? `$$${seg.value}$$`
-        : `$${wrapSpecialInlineMathForMathType(seg.value)}$`;
+        ? `$$${cleanVal}$$`
+        : `$${wrapSpecialInlineMathForMathType(cleanVal)}$`;
       if (output && !/[\s(\[{]$/.test(output)) {
         output += ' ';
       }
@@ -899,22 +907,274 @@ function convertOutsideUnicodeMathToLatex(content: string): string {
   return parts.join('');
 }
 
+interface DollarDelimiterEdit {
+  start: number;
+  end: number;
+  replacement: string;
+}
+
+const STANDALONE_MATH_LINE_RE =
+  /^([\s\u00A0\u200B\uFEFF]*)((?:(?<!\\)\$[\s\u00A0\u200B\uFEFF]*)+)([^\r\n]*?)((?:[\s\u00A0\u200B\uFEFF]*(?<!\\)\$)+)([\s\u00A0\u200B\uFEFF.,;:]*)$/;
+
+function isUnescapedDollarAt(str: string, idx: number): boolean {
+  if (idx < 0 || idx >= str.length || str[idx] !== '$') return false;
+  let bsCount = 0;
+  for (let k = idx - 1; k >= 0 && str[k] === '\\'; k--) {
+    bsCount++;
+  }
+  return bsCount % 2 === 0;
+}
+
+function countUnescapedDollars(str: string, fromIdx: number = 0): number {
+  let count = 0;
+  for (let i = fromIdx; i < str.length; i++) {
+    if (isUnescapedDollarAt(str, i)) count++;
+  }
+  return count;
+}
+
+/**
+ * Computes exact non-overlapping character-range edits to normalize `$` / `$$` delimiters on a single line:
+ * - For a standalone single-formula line, REPLACES the entire old opening/closing delimiter cluster
+ *   (`$`, `$$`, `$$$`, `$ $`, `$ $$`, `$$ $`, etc.) with exact tight `$$...$$` (when upgrading to Display Style
+ *   or collapsing excess `$`) — never stacking `$` on top of existing delimiters.
+ * - For a non-standalone line (formula inside a sentence or with other text), collapses any stacked/excess
+ *   delimiter cluster (`$$$...$$$`, `$ $...$ $`, `$ $$...$$ $`, `$$...$$`, etc.) down to a single tight `$...$`
+ *   without disturbing adjacent valid inline pairs like `$a = 1$ $b = 2$`.
+ */
+function collectDollarDelimiterEditsForLine(
+  line: string,
+  upgradeStandaloneInline: boolean
+): DollarDelimiterEdit[] {
+  if (!line || !line.includes('$')) return [];
+
+  // 1. Standalone single-formula line (ignoring outer whitespace and optional trailing . , ; :)
+  const standaloneMatch = line.match(STANDALONE_MATH_LINE_RE);
+  if (standaloneMatch) {
+    const lead = standaloneMatch[1];
+    const openCluster = standaloneMatch[2];
+    const innerRaw = standaloneMatch[3];
+    const closeCluster = standaloneMatch[4];
+    const innerTrimmed = innerRaw.trim();
+
+    if (innerTrimmed && countUnescapedDollars(innerRaw) === 0) {
+      const openCount = countUnescapedDollars(openCluster);
+      const closeCount = countUnescapedDollars(closeCluster);
+      const isVietnameseCurrencyLeak =
+        openCount === 1 &&
+        closeCount === 1 &&
+        !upgradeStandaloneInline &&
+        VIETNAMESE_DIACRITIC_RE.test(innerTrimmed) &&
+        !innerTrimmed.includes('\\');
+
+      if (!isVietnameseCurrencyLeak) {
+        const useDisplay = upgradeStandaloneInline || openCount >= 2 || closeCount >= 2;
+        const targetDelim = useDisplay ? '$$' : '$';
+
+        const openStart = lead.length;
+        const innerLeadWsLen = innerRaw.length - innerRaw.trimStart().length;
+        const innerTrailWsLen = innerRaw.length - innerRaw.trimEnd().length;
+        const openEnd = openStart + openCluster.length + innerLeadWsLen;
+        const closeStart = openStart + openCluster.length + innerRaw.length - innerTrailWsLen;
+        const closeEnd = openStart + openCluster.length + innerRaw.length + closeCluster.length;
+
+        const edits: DollarDelimiterEdit[] = [];
+        if (line.slice(openStart, openEnd) !== targetDelim) {
+          edits.push({ start: openStart, end: openEnd, replacement: targetDelim });
+        }
+        if (line.slice(closeStart, closeEnd) !== targetDelim) {
+          edits.push({ start: closeStart, end: closeEnd, replacement: targetDelim });
+        }
+        return edits;
+      }
+    }
+  }
+
+  // 2. Non-standalone line: left-to-right parity-aware scanner to collapse excess $ around inline formulas
+  const edits: DollarDelimiterEdit[] = [];
+  const HWS_RE = /[ \t\u00A0\u200B\uFEFF]/;
+  const BOUNDARY_AFTER_CLOSE_RE = /[\s\u00A0\u200B\uFEFF.,;:!?)\]}]/;
+  let i = 0;
+
+  while (i < line.length) {
+    if (!isUnescapedDollarAt(line, i)) {
+      i++;
+      continue;
+    }
+
+    // Read opening delimiter cluster (contiguous $ or $ separated only by horizontal spaces)
+    const openStart = i;
+    let openEnd = i + 1;
+    let openCount = 1;
+    let openHasSpace = false;
+
+    while (openEnd < line.length) {
+      let wsEnd = openEnd;
+      while (wsEnd < line.length && HWS_RE.test(line[wsEnd])) wsEnd++;
+      if (wsEnd < line.length && isUnescapedDollarAt(line, wsEnd)) {
+        if (wsEnd > openEnd) openHasSpace = true;
+        openEnd = wsEnd + 1;
+        openCount++;
+      } else {
+        break;
+      }
+    }
+
+    // Skip inner horizontal whitespace after opening delimiter
+    let bodyStart = openEnd;
+    while (bodyStart < line.length && HWS_RE.test(line[bodyStart])) bodyStart++;
+
+    // Find next unescaped $ that starts the closing delimiter
+    let closeStart = -1;
+    for (let k = bodyStart; k < line.length; k++) {
+      if (isUnescapedDollarAt(line, k)) {
+        closeStart = k;
+        break;
+      }
+    }
+    if (closeStart < 0) break;
+
+    let bodyEnd = closeStart;
+    while (bodyEnd > bodyStart && HWS_RE.test(line[bodyEnd - 1])) bodyEnd--;
+    if (bodyEnd <= bodyStart) {
+      i = closeStart + 1;
+      continue;
+    }
+
+    const bodyText = line.slice(bodyStart, bodyEnd);
+
+    // Read immediately adjacent tight closing $
+    let tightEnd = closeStart;
+    while (tightEnd < line.length && isUnescapedDollarAt(line, tightEnd)) tightEnd++;
+    const tightCount = tightEnd - closeStart;
+
+    let closeEnd = closeStart + 1;
+    let closeCount = 1;
+
+    if (openCount === 1) {
+      if (
+        tightCount >= 2 &&
+        (tightEnd === line.length || BOUNDARY_AFTER_CLOSE_RE.test(line[tightEnd])) &&
+        countUnescapedDollars(line, closeStart + 1) % 2 === 1
+      ) {
+        closeEnd = tightEnd;
+        closeCount = tightCount;
+      }
+    } else {
+      closeEnd = tightEnd;
+      closeCount = tightCount;
+
+      // Absorb trailing spaced closing $ (e.g. "$ $x = 1$ $", "$ $$x = 1$$ $", "$$ $x = 1$ $$")
+      while (closeCount < openCount) {
+        let wsEnd = closeEnd;
+        while (wsEnd < line.length && HWS_RE.test(line[wsEnd])) wsEnd++;
+        if (wsEnd >= line.length || !isUnescapedDollarAt(line, wsEnd)) break;
+
+        let nextTightEnd = wsEnd;
+        while (nextTightEnd < line.length && isUnescapedDollarAt(line, nextTightEnd)) nextTightEnd++;
+        const afterNextIsBoundary =
+          nextTightEnd === line.length || BOUNDARY_AFTER_CLOSE_RE.test(line[nextTightEnd]);
+        const remainingOdd = countUnescapedDollars(line, closeEnd) % 2 === 1;
+
+        if (openHasSpace || afterNextIsBoundary || remainingOdd) {
+          closeCount += nextTightEnd - wsEnd;
+          closeEnd = nextTightEnd;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const isVietnameseCurrencyLeak =
+      openCount === 1 &&
+      closeCount === 1 &&
+      VIETNAMESE_DIACRITIC_RE.test(bodyText) &&
+      !bodyText.includes('\\');
+
+    if (!isVietnameseCurrencyLeak) {
+      if (line.slice(openStart, bodyStart) !== '$') {
+        edits.push({ start: openStart, end: bodyStart, replacement: '$' });
+      }
+      if (line.slice(bodyEnd, closeEnd) !== '$') {
+        edits.push({ start: bodyEnd, end: closeEnd, replacement: '$' });
+      }
+    }
+
+    i = closeEnd;
+  }
+
+  return edits;
+}
+
+function applyStringEdits(text: string, edits: DollarDelimiterEdit[]): string {
+  if (edits.length === 0) return text;
+  let out = text;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const { start, end, replacement } = edits[i];
+    out = out.slice(0, start) + replacement + out.slice(end);
+  }
+  return out;
+}
+
+/**
+ * Final normalization pass that collapses all excess or space-separated `$` delimiter clusters
+ * (e.g. `$$$...$$$`, `$ $...$ $`, `$ $$...$$ $`, `$$ $...$ $$`, `$$ ... $$`) into a single canonical pair:
+ * - `$$...$$` (tight, no inner whitespace) for standalone single-formula lines / display blocks
+ * - `$...$` (tight, no inner whitespace) for inline formulas inside a sentence
+ */
+export function normalizeExcessDollarDelimitersForMathType(
+  content: string,
+  options?: { upgradeStandaloneInline?: boolean }
+): string {
+  if (!content || !content.includes('$')) return content || '';
+  const upgradeStandaloneInline = Boolean(options?.upgradeStandaloneInline);
+
+  // 1. Collapse multi-line stacked display delimiter blocks (e.g. "$$$\n...\n$$$" or "$ $$\n...\n$$ $")
+  let normalized = content.replace(
+    /(^|\r?\n)([ \t\u00A0\u200B\uFEFF]*)(?:(?<!\\)\$[ \t\u00A0\u200B\uFEFF]*){2,}([^$]*\r?\n[^$]*?)(?:[ \t\u00A0\u200B\uFEFF]*(?<!\\)\$){2,}([ \t\u00A0\u200B\uFEFF.,;:]*)(?=\r?\n|$)/g,
+    (full, lead: string, indent: string, body: string, trail: string) => {
+      const trimmedBody = body.trim();
+      if (!trimmedBody) return full;
+      return `${lead}${indent}$$${trimmedBody}$$${trail}`;
+    }
+  );
+
+  // 2. Normalize each line individually while preserving original line endings
+  const parts = normalized.split(/(\r?\n)/);
+  for (let idx = 0; idx < parts.length; idx += 2) {
+    const line = parts[idx];
+    if (!line || !line.includes('$')) continue;
+    const edits = collectDollarDelimiterEditsForLine(line, upgradeStandaloneInline);
+    if (edits.length > 0) {
+      parts[idx] = applyStringEdits(line, edits);
+    }
+  }
+
+  return parts.join('');
+}
+
 /**
  * Preprocesses an entire HTML or plain-text string containing LaTeX delimiters
  * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron):
- * 1. Sanitizes UTF-8 (strips U+FFFD / lone surrogates) and converts ALL Unicode math symbols
- *    (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞) to standard ASCII LaTeX commands FIRST.
+ * 1. Sanitizes UTF-8 (strips U+FFFD / lone surrogates), collapses any excess $ clusters ($$$, $ $),
+ *    and converts ALL Unicode math symbols (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞) to ASCII LaTeX commands FIRST.
  * 2. Keeps logical arrow chains (\Leftrightarrow, \Rightarrow, \Leftarrow) inside ONE single $...$.
  * 3. Ensures space after A. B. C. D. before opening $.
  * 4. Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$).
  * 5. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
  * 6. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
+ * 7. Runs a final delimiter-normalization pass so no $$$...$$$ or "$ $" can ever leak out.
  */
 export function preprocessLatexStringForMathType(content: string): string {
   if (!content) return '';
 
+  // Step 0: Collapse any pre-existing stacked/excess $ delimiters before arrow merging & tokenization
+  const preNormalized = normalizeExcessDollarDelimitersForMathType(sanitizeUtf8ForDocx(content), {
+    upgradeStandaloneInline: false,
+  });
+
   // Step 1: UTF-8 cleanup + merge arrow chains BEFORE per-token processing so ⇔ / \Leftrightarrow never splits
-  const merged = mergeMathArrowChainsForMathType(content);
+  const merged = mergeMathArrowChainsForMathType(preNormalized);
   const asciiOutside = convertOutsideUnicodeMathToLatex(merged);
   const reMerged = mergeMathArrowChainsForMathType(asciiOutside);
 
@@ -933,7 +1193,12 @@ export function preprocessLatexStringForMathType(content: string): string {
       preprocessMathTokenForMathType(inner, false)
     );
 
-  return ensureSpaceAfterChoiceLabelsBeforeMath(processed);
+  // Final pass: collapse any residual excess $ clusters ($$$...$$$, $ $...$ $, etc.) into exact $$...$$ or $...$
+  const finalized = normalizeExcessDollarDelimitersForMathType(processed, {
+    upgradeStandaloneInline: false,
+  });
+
+  return ensureSpaceAfterChoiceLabelsBeforeMath(finalized);
 }
 
 /**
@@ -1079,25 +1344,36 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
       return segments.filter((seg) => seg.length > 0);
     };
 
-    const replaceCharAtGlobalOffset = (
+    const replaceGlobalRange = (
       tNodes: Element[],
-      globalOffset: number,
-      expectedChar: string,
+      start: number,
+      end: number,
       replacement: string
     ): boolean => {
+      if (start < 0 || end < start) return false;
       let cursor = 0;
+      let placed = false;
       for (const tNode of tNodes) {
         const text = tNode.textContent || '';
-        const nextCursor = cursor + text.length;
-        if (globalOffset >= cursor && globalOffset < nextCursor) {
-          const localIdx = globalOffset - cursor;
-          if (text[localIdx] !== expectedChar) return false;
-          tNode.textContent = text.slice(0, localIdx) + replacement + text.slice(localIdx + 1);
-          return true;
+        const len = text.length;
+        const nodeStart = cursor;
+        const nodeEnd = cursor + len;
+        cursor = nodeEnd;
+
+        if (nodeEnd <= start || nodeStart >= end) continue;
+
+        const localStart = Math.max(0, start - nodeStart);
+        const localEnd = Math.min(len, end - nodeStart);
+        const before = text.slice(0, localStart);
+        const after = text.slice(localEnd);
+        const nextText = placed ? before + after : before + replacement + after;
+        tNode.textContent = nextText;
+        if (/^\s|\s$/.test(nextText)) {
+          tNode.setAttribute('xml:space', 'preserve');
         }
-        cursor = nextCursor;
+        placed = true;
       }
-      return false;
+      return placed;
     };
 
     for (const xmlPath of xmlPaths) {
@@ -1127,29 +1403,20 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
           const segmentText = tNodes.map((n) => n.textContent || '').join('');
           if (!segmentText.includes('$')) continue;
 
-          // Match a paragraph/line whose entire content (aside from outer whitespace and optional trailing . , ; :)
-          // is a single inline-style $...$ equation (NOT already $$...$$).
-          const standaloneMatch = segmentText.match(
-            /^([\s\u00A0\u200B\uFEFF]*)(\$(?!\$)[\s\S]*?(?<!\\)(?<!\$)\$)([\s\u00A0\u200B\uFEFF.,;:]*)$/
-          );
-          if (!standaloneMatch) continue;
+          // Replaces standalone line/bullet formula delimiters ($...$, $$...$$, $$$...$$$, $ $...$ $)
+          // with exact tight $$...$$ (never stacking extra $), and collapses any excess $ in inline sentences to $...$.
+          const edits = collectDollarDelimiterEditsForLine(segmentText, true);
+          if (edits.length === 0) continue;
 
-          const leading = standaloneMatch[1];
-          const mathChunk = standaloneMatch[2];
-          if (mathChunk.length < 3) continue;
-
-          const inner = mathChunk.slice(1, -1);
-          if (!inner.trim()) continue;
-          // Must be ONE single inline equation on the line (no other unescaped $ inside)
-          if (/(?<!\\)\$/.test(inner)) continue;
-
-          const openOffset = leading.length;
-          const closeOffset = leading.length + mathChunk.length - 1;
-
-          // Mutate closing $ first so opening $ offset stays exact even if both live in the same <w:t>
-          const closedOk = replaceCharAtGlobalOffset(tNodes, closeOffset, '$', '$$');
-          const openedOk = closedOk ? replaceCharAtGlobalOffset(tNodes, openOffset, '$', '$$') : false;
-          if (closedOk && openedOk) {
+          // Apply in reverse offset order so earlier global indices remain exact across all <w:t> nodes
+          let segmentChanged = false;
+          for (let eIdx = edits.length - 1; eIdx >= 0; eIdx--) {
+            const { start, end, replacement } = edits[eIdx];
+            if (replaceGlobalRange(tNodes, start, end, replacement)) {
+              segmentChanged = true;
+            }
+          }
+          if (segmentChanged) {
             xmlModified = true;
           }
         }
