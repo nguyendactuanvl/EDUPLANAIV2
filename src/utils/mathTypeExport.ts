@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import JSZip from 'jszip';
 
 /**
  * Safe TypeScript definitions for Electron preload bridge (window.electronAPI).
@@ -1023,6 +1024,159 @@ export function extractCleanHtmlWithLatex(element: HTMLElement): string {
   });
 
   return clone.innerHTML;
+}
+
+/**
+ * Post-processes a generated .docx Blob (in MathType 'latex' mode) so that ANY paragraph or soft-break line
+ * whose sole content is a single inline-style equation ($...$) is upgraded to display-style delimiters ($$...$$).
+ *
+ * Why: Microsoft Word's MathType "Toggle TeX" macro pops up a blocking modal dialog
+ * ("Convert To Display Style? From the location of this equation in the document, it seems likely that
+ * you want a display style MathType equation even though it has inline style ($...$) delimiters.")
+ * whenever an entire paragraph contains only a single inline $...$ formula. That modal halts automated
+ * Electron/Word conversion until timeout. Using $$...$$ eliminates the dialog 100%.
+ */
+export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Promise<Blob> {
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
+    return docxBlob;
+  }
+
+  try {
+    const zip = await JSZip.loadAsync(docxBlob);
+    const xmlPaths = Object.keys(zip.files).filter((p) =>
+      /^word\/(?:document|header\d*|footer\d*)\.xml$/i.test(p)
+    );
+    if (xmlPaths.length === 0) return docxBlob;
+
+    let anyZipChanged = false;
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+
+    const collectLineSegments = (pEl: Element): Element[][] => {
+      const segments: Element[][] = [[]];
+      const walk = (node: Node) => {
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const el = node as Element;
+        const local = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase();
+        // Do not descend into nested paragraphs (e.g. textboxes inside shapes)
+        if (local === 'p' && el !== pEl) return;
+        if (local === 'br' || local === 'cr') {
+          if (segments[segments.length - 1].length > 0) {
+            segments.push([]);
+          }
+          return;
+        }
+        if (local === 't') {
+          segments[segments.length - 1].push(el);
+          return;
+        }
+        const children = el.childNodes;
+        for (let i = 0; i < children.length; i++) {
+          walk(children[i]);
+        }
+      };
+      walk(pEl);
+      return segments.filter((seg) => seg.length > 0);
+    };
+
+    const replaceCharAtGlobalOffset = (
+      tNodes: Element[],
+      globalOffset: number,
+      expectedChar: string,
+      replacement: string
+    ): boolean => {
+      let cursor = 0;
+      for (const tNode of tNodes) {
+        const text = tNode.textContent || '';
+        const nextCursor = cursor + text.length;
+        if (globalOffset >= cursor && globalOffset < nextCursor) {
+          const localIdx = globalOffset - cursor;
+          if (text[localIdx] !== expectedChar) return false;
+          tNode.textContent = text.slice(0, localIdx) + replacement + text.slice(localIdx + 1);
+          return true;
+        }
+        cursor = nextCursor;
+      }
+      return false;
+    };
+
+    for (const xmlPath of xmlPaths) {
+      const fileEntry = zip.file(xmlPath);
+      if (!fileEntry) continue;
+      const originalXml = await fileEntry.async('string');
+      if (!originalXml.includes('$')) continue;
+
+      const xmlDoc = parser.parseFromString(originalXml, 'application/xml');
+      if (xmlDoc.getElementsByTagName('parsererror').length > 0) continue;
+
+      const paragraphs = Array.from(xmlDoc.getElementsByTagNameNS('*', 'p'));
+      let xmlModified = false;
+
+      for (const pEl of paragraphs) {
+        // Skip paragraphs that also contain drawings/images/OLE objects
+        if (
+          pEl.getElementsByTagNameNS('*', 'drawing').length > 0 ||
+          pEl.getElementsByTagNameNS('*', 'pict').length > 0 ||
+          pEl.getElementsByTagNameNS('*', 'object').length > 0
+        ) {
+          continue;
+        }
+
+        const segments = collectLineSegments(pEl);
+        for (const tNodes of segments) {
+          const segmentText = tNodes.map((n) => n.textContent || '').join('');
+          if (!segmentText.includes('$')) continue;
+
+          // Match a paragraph/line whose entire content (aside from outer whitespace and optional trailing . , ; :)
+          // is a single inline-style $...$ equation (NOT already $$...$$).
+          const standaloneMatch = segmentText.match(
+            /^([\s\u00A0\u200B\uFEFF]*)(\$(?!\$)[\s\S]*?(?<!\\)(?<!\$)\$)([\s\u00A0\u200B\uFEFF.,;:]*)$/
+          );
+          if (!standaloneMatch) continue;
+
+          const leading = standaloneMatch[1];
+          const mathChunk = standaloneMatch[2];
+          if (mathChunk.length < 3) continue;
+
+          const inner = mathChunk.slice(1, -1);
+          if (!inner.trim()) continue;
+          // Must be ONE single inline equation on the line (no other unescaped $ inside)
+          if (/(?<!\\)\$/.test(inner)) continue;
+
+          const openOffset = leading.length;
+          const closeOffset = leading.length + mathChunk.length - 1;
+
+          // Mutate closing $ first so opening $ offset stays exact even if both live in the same <w:t>
+          const closedOk = replaceCharAtGlobalOffset(tNodes, closeOffset, '$', '$$');
+          const openedOk = closedOk ? replaceCharAtGlobalOffset(tNodes, openOffset, '$', '$$') : false;
+          if (closedOk && openedOk) {
+            xmlModified = true;
+          }
+        }
+      }
+
+      if (xmlModified) {
+        let serialized = serializer.serializeToString(xmlDoc);
+        const origDeclMatch = originalXml.match(/^<\?xml[^>]*\?>/);
+        if (origDeclMatch && !serialized.startsWith('<?xml')) {
+          serialized = `${origDeclMatch[0]}\n${serialized}`;
+        }
+        zip.file(xmlPath, serialized);
+        anyZipChanged = true;
+      }
+    }
+
+    if (!anyZipChanged) return docxBlob;
+
+    return await zip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      compression: 'DEFLATE',
+    });
+  } catch (err) {
+    console.warn('upgradeStandaloneInlineMathInDocxBlob fallback to original blob:', err);
+    return docxBlob;
+  }
 }
 
 /**

@@ -71,6 +71,7 @@ import {
   ensureSpaceAfterChoiceLabelsBeforeMath,
   normalizeClassicLatexForMathType,
   sanitizeUtf8ForDocx,
+  upgradeStandaloneInlineMathInDocxBlob,
 } from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
@@ -4893,7 +4894,12 @@ export async function exportHtmlToWord(
 
     // 5. Generate and download genuine .docx file
     await yieldToMain(10);
-    const docBlob = await Packer.toBlob(doc);
+    let docBlob = await Packer.toBlob(doc);
+    if (isMathTypeMode) {
+      // Nâng cấp mọi dòng/đoạn đứng riêng lẻ chỉ chứa 1 công thức $...$ thành $$...$$
+      // để MathType Toggle TeX trong Word KHÔNG bật hộp thoại "Convert To Display Style?" làm treo quá trình xuất tự động.
+      docBlob = await upgradeStandaloneInlineMathInDocxBlob(docBlob);
+    }
     await yieldToMain(0);
     const cleanBaseName = filename.replace(/\.(docx?|DOCX?)$/i, '').replace(/[:\\/*?"<>|]+/g, '_');
     const finalFilename = `${cleanBaseName}.docx`;
