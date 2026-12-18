@@ -17,6 +17,9 @@ import {
   Eye,
   EyeOff,
   Check,
+  TrendingUp,
+  SlidersHorizontal,
+  RotateCcw,
 } from "lucide-react";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { generateContent } from "../services/geminiService";
@@ -51,6 +54,18 @@ import {
 } from "../lib/examQualityAudit";
 import { ExamQualityAuditPanel } from "./ExamQualityAuditPanel";
 import { useMathTypeExport } from "../utils/mathTypeExport";
+import {
+  DifficultyBoostConfig,
+  ProvincialPartKey,
+  DIFFICULTY_BOOST_PRESETS,
+  getAvailableTemplateParts,
+  createDefaultDifficultyBoostConfig,
+  computeDifficultyBoostSummary,
+  buildDifficultyBoostDirective,
+  resolveTargetsForExistingExam,
+  buildUpgradeExistingExamPrompt,
+  mergeUpgradedProvincialExam,
+} from "../utils/provincialDifficultyBoost";
 
 interface ProvincialExamTemplatePanelProps {
   templateId: string;
@@ -372,7 +387,8 @@ function buildGeminiSpecPrompt(
   template: ProvincialExamTemplate,
   teacherCustomNote: string,
   realWorldConfig?: { enabled: boolean; ratioPercent: number },
-  optionalSelection?: OptionalSelectionState
+  optionalSelection?: OptionalSelectionState,
+  difficultyBoostConfig?: DifficultyBoostConfig
 ): { systemInstruction: string; prompt: string } {
   const mcPart = template.parts.find((p) => p.key === "mc");
   const tfPart = template.parts.find((p) => p.key === "tf");
@@ -530,6 +546,11 @@ QUY TẮC BẮT BUỘC:
   const realWorldDirective = realWorldConfig?.enabled
     ? `\n- TĂNG CƯỜNG CÂU HỎI THỰC TẾ (TÙY CHỌN GIÁO VIÊN): Thiết kế khoảng ${realWorldConfig.ratioPercent}% số lệnh/câu hỏi toàn đề (xấp xỉ ${targetRealWorldCount}/${totalCommandsCount} lệnh/câu) gắn với bối cảnh thực tiễn đời sống, kinh tế, kỹ thuật, vật lí, tài chính, dân số hoặc bài toán thực tế địa phương. Ưu tiên lồng ghép tự nhiên vào các ý Đúng/Sai, Trả lời ngắn, Thông hiểu/Vận dụng nhưng VẪN TUÂN THỦ 100% cấu trúc số câu, tỉ lệ mức độ nhận thức và đơn vị kiến thức của Ma trận/Đặc tả.`
     : "";
+  const difficultyBoostDirective = buildDifficultyBoostDirective(
+    template,
+    difficultyBoostConfig,
+    resolvedEssayCount
+  );
 
   const primarySpecBlock = template.primaryMatrix?.questionSpecs?.length
     ? `\nBẢNG ĐẶC TẢ VỊ TRÍ TỪNG CÂU HỎI BẮT BUỘC (KHỚP ĐÚNG THỨ TỰ CÂU & ĐIỂM SỐ):\n${template.primaryMatrix.questionSpecs
@@ -552,7 +573,7 @@ QUY TẮC BẮT BUỘC:
 
 RÀNG BUỘC CỨNG CỦA SỞ GD&ĐT:
 ${template.promptConstraints.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${optionalSelectionDirective}${realWorldDirective}
+${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${optionalSelectionDirective}${realWorldDirective}${difficultyBoostDirective}
 ${teacherCustomNote.trim() ? `- GHI CHÚ BỔ SUNG CỦA GIÁO VIÊN: ${teacherCustomNote.trim()}` : ""}
 ${refStyleBlock}${fiveCompBlock}${primarySpecBlock}
 BẢNG ĐẶC TẢ CHI TIẾT TỪNG MÃ CÂU / LỆNH HỎI:
@@ -1589,6 +1610,13 @@ export function ProvincialExamTemplatePanel({
   const [teacherNote, setTeacherNote] = useState("");
   const [boostRealWorld, setBoostRealWorld] = useState(false);
   const [realWorldRatio, setRealWorldRatio] = useState<number>(30);
+  const [difficultyBoost, setDifficultyBoost] = useState<DifficultyBoostConfig>(() =>
+    createDefaultDifficultyBoostConfig(template)
+  );
+  const [showSpecificItemPicker, setShowSpecificItemPicker] = useState(false);
+  const [isUpgradingDifficulty, setIsUpgradingDifficulty] = useState(false);
+  const [preDifficultyUpgradeBackupByTemplate, setPreDifficultyUpgradeBackupByTemplate] =
+    useState<Record<string, ProvincialExamData | null>>({});
   const [optionalSelection, setOptionalSelection] = useState<OptionalSelectionState | null>(
     template.optionalSelectionRules ? { ...template.optionalSelectionRules.defaultSelection, star1: [...template.optionalSelectionRules.defaultSelection.star1] } : null
   );
@@ -1635,6 +1663,8 @@ export function ProvincialExamTemplatePanel({
     setGenError(null);
     setBaseAuditError(null);
     setPreviewShuffledIdx(0);
+    setShowSpecificItemPicker(false);
+    setDifficultyBoost(createDefaultDifficultyBoostConfig(template));
     setOptionalSelection(
       template.optionalSelectionRules
         ? {
@@ -1644,6 +1674,84 @@ export function ProvincialExamTemplatePanel({
         : null
     );
   }, [template.id]);
+
+  const resolvedEssayCountForBoost = useMemo(() => {
+    if (template.optionalSelectionRules && optionalSelection) {
+      return 1 + optionalSelection.star3EssayCount;
+    }
+    return template.parts.find((p) => p.key === "essay")?.questionCount ?? 0;
+  }, [template, optionalSelection]);
+
+  const availableTemplateParts = useMemo(
+    () => getAvailableTemplateParts(template, resolvedEssayCountForBoost),
+    [template, resolvedEssayCountForBoost]
+  );
+
+  const difficultyBoostSummary = useMemo(
+    () => computeDifficultyBoostSummary(template, difficultyBoost, resolvedEssayCountForBoost),
+    [template, difficultyBoost, resolvedEssayCountForBoost]
+  );
+
+  const currentPreDifficultyBackup = preDifficultyUpgradeBackupByTemplate[template.id] || null;
+
+  const toggleBoostPart = (partKey: ProvincialPartKey) => {
+    setDifficultyBoost((prev) => {
+      const exists = prev.targetParts.includes(partKey);
+      const nextParts = exists
+        ? prev.targetParts.filter((k) => k !== partKey)
+        : [...prev.targetParts, partKey];
+      return {
+        ...prev,
+        targetParts: nextParts.length > 0 ? nextParts : [partKey],
+      };
+    });
+  };
+
+  const toggleSpecificBoostItem = (token: string) => {
+    setDifficultyBoost((prev) => {
+      const exists = prev.specificItems.includes(token);
+      return {
+        ...prev,
+        specificItems: exists
+          ? prev.specificItems.filter((t) => t !== token)
+          : [...prev.specificItems, token],
+      };
+    });
+  };
+
+  const applyQuickSpecificPreset = (
+    preset: "mc_tail" | "tf_cd" | "sa_all" | "clear"
+  ) => {
+    if (preset === "clear") {
+      setDifficultyBoost((prev) => ({
+        ...prev,
+        specificItems: [],
+        customSpecificText: "",
+      }));
+      return;
+    }
+    const tokens = new Set<string>(difficultyBoost.specificItems);
+    const mcInfo = availableTemplateParts.find((p) => p.key === "mc");
+    const tfInfo = availableTemplateParts.find((p) => p.key === "tf");
+    const saInfo = availableTemplateParts.find((p) => p.key === "sa");
+
+    if (preset === "mc_tail" && mcInfo) {
+      const start = Math.max(1, mcInfo.questionCount - 2);
+      for (let i = start; i <= mcInfo.questionCount; i++) tokens.add(`mc:${i}`);
+    } else if (preset === "tf_cd" && tfInfo) {
+      for (let q = 1; q <= tfInfo.questionCount; q++) {
+        tokens.add(`tf:${q}:c`);
+        tokens.add(`tf:${q}:d`);
+      }
+    } else if (preset === "sa_all" && saInfo) {
+      for (let i = 1; i <= saInfo.questionCount; i++) tokens.add(`sa:${i}`);
+    }
+
+    setDifficultyBoost((prev) => ({
+      ...prev,
+      specificItems: Array.from(tokens),
+    }));
+  };
 
   const handleSelectStar1Chapter = (key: string) => {
     if (!template.optionalSelectionRules) return;
@@ -1767,19 +1875,27 @@ export function ProvincialExamTemplatePanel({
     showToast("↩️ Đã hoàn tác Đề gốc (và 04 mã đề trộn) về trạng thái trước khi AI tự sửa.");
   };
 
-  const handleGenerateBaseExam = async () => {
+  const handleGenerateBaseExam = async (forceDifficultyBoost = false) => {
+    const effectiveDifficultyBoost: DifficultyBoostConfig = forceDifficultyBoost
+      ? { ...difficultyBoost, enabled: true }
+      : difficultyBoost;
+    if (forceDifficultyBoost && !difficultyBoost.enabled) {
+      setDifficultyBoost((prev) => ({ ...prev, enabled: true }));
+    }
     setIsGenerating(true);
     setGenError(null);
     setBaseAuditError(null);
     setBaseAuditReportByTemplate((prev) => ({ ...prev, [template.id]: null }));
     setPreAuditExamBackupByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    setPreDifficultyUpgradeBackupByTemplate((prev) => ({ ...prev, [template.id]: null }));
     let generatedForAudit: ProvincialExamData | null = null;
     try {
       const { systemInstruction, prompt } = buildGeminiSpecPrompt(
         template,
         teacherNote,
         { enabled: boostRealWorld, ratioPercent: realWorldRatio },
-        optionalSelection || undefined
+        optionalSelection || undefined,
+        effectiveDifficultyBoost
       );
       const { text } = await generateContent(prompt, systemInstruction);
       const parsedObj = extractJsonObjectFromAiText(text);
@@ -1787,10 +1903,13 @@ export function ProvincialExamTemplatePanel({
       setExamsByTemplate((prev) => ({ ...prev, [template.id]: normalized }));
       setActiveTab("base_exam");
       generatedForAudit = normalized;
+      const boostSuffix = effectiveDifficultyBoost.enabled
+        ? ` (đã tăng +${effectiveDifficultyBoost.increasePercent}% cho HS Khá – Giỏi)`
+        : "";
       showToast(
         autoVerifyBaseExam
-          ? "Đã sinh đề gốc — AI đang tự động rà soát & thẩm định Toán học 100%..."
-          : "Đã sinh đề gốc chuẩn đặc tả & lời giải chi tiết!"
+          ? `Đã sinh đề gốc${boostSuffix} — AI đang tự động rà soát & thẩm định Toán học 100%...`
+          : `Đã sinh đề gốc chuẩn đặc tả${boostSuffix} & lời giải chi tiết!`
       );
     } catch (err: any) {
       setGenError(
@@ -1804,6 +1923,70 @@ export function ProvincialExamTemplatePanel({
     if (generatedForAudit && autoVerifyBaseExam) {
       void handleVerifyBaseExam(generatedForAudit, template);
     }
+  };
+
+  const handleUpgradeCurrentExamDifficulty = async () => {
+    if (!baseExam) return;
+    const effectiveConfig: DifficultyBoostConfig = { ...difficultyBoost, enabled: true };
+    const targets = resolveTargetsForExistingExam(baseExam, effectiveConfig);
+    if (!targets.hasAnyTarget) {
+      setGenError("Vui lòng chọn ít nhất một Phần hoặc Câu/Ý cụ thể để nâng mức độ.");
+      return;
+    }
+
+    setIsUpgradingDifficulty(true);
+    setGenError(null);
+    let upgradedForAudit: ProvincialExamData | null = null;
+    try {
+      const { systemInstruction, prompt } = buildUpgradeExistingExamPrompt(
+        template,
+        baseExam,
+        effectiveConfig,
+        targets,
+        teacherNote
+      );
+      const { text } = await generateContent(prompt, systemInstruction);
+      const patchObj = extractJsonObjectFromAiText(text);
+      const { updatedExam, upgradedCount } = mergeUpgradedProvincialExam(
+        baseExam,
+        patchObj,
+        template,
+        targets
+      );
+      if (upgradedCount === 0) {
+        throw new Error(
+          "AI chưa trả về câu/ý nâng cấp khớp phạm vi đã chọn. Vui lòng bấm thử lại."
+        );
+      }
+      setPreDifficultyUpgradeBackupByTemplate((prev) => ({
+        ...prev,
+        [template.id]: baseExam,
+      }));
+      setExamsByTemplate((prev) => ({ ...prev, [template.id]: updatedExam }));
+      upgradedForAudit = updatedExam;
+      showToast(
+        `Đã nâng mức độ +${effectiveConfig.increasePercent}% (HS Khá – Giỏi) cho ${upgradedCount} câu/ý và tự đồng bộ 04 mã đề trộn!`
+      );
+    } catch (err: any) {
+      setGenError(
+        err?.message ||
+          "Không thể nâng mức độ đề gốc hiện tại. Vui lòng kiểm tra API Key hoặc thử lại."
+      );
+    } finally {
+      setIsUpgradingDifficulty(false);
+    }
+
+    if (upgradedForAudit && autoVerifyBaseExam) {
+      void handleVerifyBaseExam(upgradedForAudit, template);
+    }
+  };
+
+  const handleUndoDifficultyUpgrade = () => {
+    const backup = preDifficultyUpgradeBackupByTemplate[template.id];
+    if (!backup) return;
+    setExamsByTemplate((prev) => ({ ...prev, [template.id]: backup }));
+    setPreDifficultyUpgradeBackupByTemplate((prev) => ({ ...prev, [template.id]: null }));
+    showToast("Đã hoàn tác Đề gốc (và 04 mã đề trộn) về mức độ trước khi tăng độ khó.");
   };
 
   // =========================================================================
@@ -2250,14 +2433,28 @@ export function ProvincialExamTemplatePanel({
               <strong>Quy tắc chấm điểm chuẩn {template.provinceShort}:</strong>{" "}
               {template.scoringSummaryNote}
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab("base_exam")}
-              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Sang Sinh đề theo ma trận này</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setDifficultyBoost((prev) => ({ ...prev, enabled: true }));
+                  setActiveTab("base_exam");
+                }}
+                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-all"
+                title="Mở tùy chọn tăng mức độ đề dành cho HS Khá – Giỏi (chọn % tăng, Phần I/II/III hoặc câu/ý cụ thể)"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Tăng mức độ (HS Khá – Giỏi)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("base_exam")}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Sang Sinh đề theo ma trận này</span>
+              </button>
+            </div>
           </div>
 
           {/* Merged-cell Matrix Table (Primary TT 27/89 OR 3-Competency Layout OR Standard 4-Format Layout) */}
@@ -3513,7 +3710,7 @@ export function ProvincialExamTemplatePanel({
                 {baseExam && (
                   <button
                     type="button"
-                    disabled={isAuditingBaseExam || isGenerating}
+                    disabled={isAuditingBaseExam || isGenerating || isUpgradingDifficulty}
                     onClick={() => handleVerifyBaseExam()}
                     className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
                     title="AI tự giải độc lập từng câu hỏi, tự phát hiện và chỉnh sửa ngay sai sót Toán học & đáp án (tự đồng bộ cả 04 mã đề trộn)"
@@ -3533,8 +3730,27 @@ export function ProvincialExamTemplatePanel({
                 )}
                 <button
                   type="button"
-                  disabled={isGenerating || isAuditingBaseExam}
-                  onClick={handleGenerateBaseExam}
+                  disabled={isGenerating || isAuditingBaseExam || isUpgradingDifficulty}
+                  onClick={() =>
+                    setDifficultyBoost((prev) => ({ ...prev, enabled: !prev.enabled }))
+                  }
+                  className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all border ${
+                    difficultyBoost.enabled
+                      ? "bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white border-orange-600"
+                      : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
+                  }`}
+                  title="Tăng mức độ phân hóa đề dành cho HS Khá – Giỏi (chọn % tăng, Phần I/II/III hoặc câu/ý cụ thể)"
+                >
+                  <TrendingUp className="w-4 h-4" />
+                  <span>
+                    Tăng mức độ HS Khá – Giỏi
+                    {difficultyBoost.enabled ? ` (+${difficultyBoost.increasePercent}%)` : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isGenerating || isAuditingBaseExam || isUpgradingDifficulty}
+                  onClick={() => handleGenerateBaseExam(false)}
                   className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
                 >
                   {isGenerating ? (
@@ -3546,7 +3762,13 @@ export function ProvincialExamTemplatePanel({
                     <>
                       <Sparkles className="w-4 h-4" />
                       <span>
-                        {baseExam ? "Sinh lại Đề gốc mới (Gemini AI)" : "Sinh Đề gốc theo Đặc tả (Gemini AI)"}
+                        {baseExam
+                          ? difficultyBoost.enabled
+                            ? `Sinh lại Đề (+${difficultyBoost.increasePercent}% Khá – Giỏi)`
+                            : "Sinh lại Đề gốc mới (Gemini AI)"
+                          : difficultyBoost.enabled
+                          ? `Sinh Đề gốc (+${difficultyBoost.increasePercent}% Khá – Giỏi)`
+                          : "Sinh Đề gốc theo Đặc tả (Gemini AI)"}
                       </span>
                     </>
                   )}
@@ -3801,6 +4023,389 @@ export function ProvincialExamTemplatePanel({
                       className="w-16 px-2 py-1 text-xs font-bold text-center border border-emerald-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                     <span className="text-xs font-bold text-emerald-800">%</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Optional Difficulty Boost for HS Khá – Giỏi (% + Parts I/II/III/IV + Flexible Specific Questions/Items) */}
+            <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={difficultyBoost.enabled}
+                    onChange={(e) =>
+                      setDifficultyBoost((prev) => ({ ...prev, enabled: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-orange-600 rounded cursor-pointer"
+                  />
+                  <TrendingUp className="w-4 h-4 text-orange-600 shrink-0" />
+                  <span className="text-xs font-black text-amber-950">
+                    Tăng mức độ đề dành cho HS Khá – Giỏi (Tùy chọn GV)
+                  </span>
+                </label>
+                <span className="text-[11px] font-semibold text-orange-800">
+                  {difficultyBoost.enabled
+                    ? `Đang bật: +${difficultyBoost.increasePercent}% (${difficultyBoostSummary.tierLabel}) • ${
+                        difficultyBoostSummary.hasSpecificSelection
+                          ? difficultyBoostSummary.scopeSummaryText
+                          : `≈ ${difficultyBoostSummary.estimatedUpgradedItems}/${difficultyBoostSummary.scopedItemsCount} lệnh trong ${difficultyBoostSummary.scopeSummaryText}`
+                      }`
+                    : "Đang tắt: sinh đúng mức độ chuẩn mặc định của Sở"}
+                </span>
+              </div>
+
+              {difficultyBoost.enabled && (
+                <div className="space-y-3 pt-2 border-t border-amber-200/90">
+                  {/* Row 1: Percentage Increase Selector */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-800">
+                      Chọn mức % tăng độ khó:
+                    </span>
+                    {DIFFICULTY_BOOST_PRESETS.map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() =>
+                          setDifficultyBoost((prev) => ({ ...prev, increasePercent: pct }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-all ${
+                          difficultyBoost.increasePercent === pct
+                            ? "bg-orange-600 text-white border-orange-700 shadow-2xs"
+                            : "bg-white text-orange-900 border-amber-300 hover:bg-amber-100"
+                        }`}
+                      >
+                        +{pct}%
+                      </button>
+                    ))}
+                    <div className="flex items-center gap-1 ml-auto">
+                      <span className="text-[11px] font-semibold text-slate-600">Tùy chỉnh:</span>
+                      <span className="text-xs font-bold text-orange-700">+</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={80}
+                        step={5}
+                        value={difficultyBoost.increasePercent}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (!Number.isNaN(val)) {
+                            setDifficultyBoost((prev) => ({
+                              ...prev,
+                              increasePercent: Math.min(80, Math.max(5, val)),
+                            }));
+                          }
+                        }}
+                        className="w-16 px-2 py-1 text-xs font-bold text-center border border-amber-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      />
+                      <span className="text-xs font-bold text-orange-800">%</span>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Flexible Scope by Part (Phần I, II, III, IV) */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-800">
+                        Chọn Phần áp dụng tăng mức độ:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDifficultyBoost((prev) => ({
+                              ...prev,
+                              targetParts: availableTemplateParts.map((p) => p.key),
+                            }))
+                          }
+                          className="px-2 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 text-[10.5px] font-bold text-amber-900 cursor-pointer"
+                        >
+                          Tất cả phần
+                        </button>
+                        {availableTemplateParts.some((p) => p.key === "tf") &&
+                          availableTemplateParts.some((p) => p.key === "sa") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDifficultyBoost((prev) => ({
+                                  ...prev,
+                                  targetParts: ["tf", "sa"],
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 text-[10.5px] font-bold text-amber-900 cursor-pointer"
+                            >
+                              Chỉ Phần II &amp; III
+                            </button>
+                          )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {availableTemplateParts.map((part) => {
+                        const active = difficultyBoost.targetParts.includes(part.key);
+                        return (
+                          <button
+                            key={part.key}
+                            type="button"
+                            onClick={() => toggleBoostPart(part.key)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-all flex items-center gap-1.5 ${
+                              active
+                                ? "bg-amber-600 text-white border-amber-700 shadow-2xs"
+                                : "bg-white text-slate-700 border-slate-300 hover:bg-amber-50"
+                            }`}
+                          >
+                            <span>{active ? "✓" : "+"}</span>
+                            <span>{part.label}</span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                                active
+                                  ? "bg-amber-700/80 text-amber-50"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {part.questionCount} câu
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Row 3: Specific Questions / Sub-items Flexible Selector */}
+                  <div className="rounded-lg border border-amber-200 bg-white/90 p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowSpecificItemPicker((v) => !v)}
+                        className="text-[11px] font-black text-amber-950 flex items-center gap-1.5 cursor-pointer hover:text-orange-700"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-orange-600" />
+                        <span>
+                          Chọn câu / ý cụ thể linh hoạt{" "}
+                          {difficultyBoost.specificItems.length > 0
+                            ? `(đang chọn ${difficultyBoost.specificItems.length} câu/ý)`
+                            : "(tùy chọn — bỏ trống để tăng đều theo Phần đã chọn)"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSpecificItemPicker((v) => !v)}
+                        className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 text-[10.5px] font-bold cursor-pointer"
+                      >
+                        {showSpecificItemPicker ? "Thu gọn bảng chọn" : "Mở bảng chọn nhanh câu/ý"}
+                      </button>
+                    </div>
+
+                    {showSpecificItemPicker && (
+                      <div className="space-y-2.5 pt-2 border-t border-amber-100">
+                        {/* Quick selection helpers */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10.5px] font-bold text-slate-600">Chọn nhanh:</span>
+                          {availableTemplateParts.some((p) => p.key === "mc") && (
+                            <button
+                              type="button"
+                              onClick={() => applyQuickSpecificPreset("mc_tail")}
+                              className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              + 3 câu cuối P.I
+                            </button>
+                          )}
+                          {availableTemplateParts.some((p) => p.key === "tf") && (
+                            <button
+                              type="button"
+                              onClick={() => applyQuickSpecificPreset("tf_cd")}
+                              className="px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              + Tất cả ý c, d P.II
+                            </button>
+                          )}
+                          {availableTemplateParts.some((p) => p.key === "sa") && (
+                            <button
+                              type="button"
+                              onClick={() => applyQuickSpecificPreset("sa_all")}
+                              className="px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              + Toàn bộ P.III
+                            </button>
+                          )}
+                          {(difficultyBoost.specificItems.length > 0 ||
+                            difficultyBoost.customSpecificText.trim()) && (
+                            <button
+                              type="button"
+                              onClick={() => applyQuickSpecificPreset("clear")}
+                              className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10.5px] font-bold cursor-pointer ml-auto"
+                            >
+                              Xóa tất cả chọn cụ thể
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Visual chips per Part */}
+                        <div className="space-y-2">
+                          {availableTemplateParts.map((part) => {
+                            if (part.key === "tf") {
+                              return (
+                                <div key={part.key} className="space-y-1">
+                                  <div className="text-[10.5px] font-extrabold text-purple-900">
+                                    {part.label} (chọn từng ý a, b, c, d):
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {Array.from({ length: part.questionCount }, (_, qIdx) => {
+                                      const qNum = qIdx + 1;
+                                      return (
+                                        <div
+                                          key={qNum}
+                                          className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-purple-50/70 border border-purple-200"
+                                        >
+                                          <span className="text-[10.5px] font-black text-purple-900 mr-0.5">
+                                            C{qNum}:
+                                          </span>
+                                          {(["a", "b", "c", "d"] as const).map((sub) => {
+                                            const token = `tf:${qNum}:${sub}`;
+                                            const active =
+                                              difficultyBoost.specificItems.includes(token);
+                                            return (
+                                              <button
+                                                key={sub}
+                                                type="button"
+                                                onClick={() => toggleSpecificBoostItem(token)}
+                                                className={`w-5 h-5 rounded text-[10px] font-black cursor-pointer transition-all ${
+                                                  active
+                                                    ? "bg-orange-600 text-white shadow-2xs"
+                                                    : "bg-white text-purple-900 border border-purple-200 hover:bg-orange-100"
+                                                }`}
+                                              >
+                                                {sub}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            const prefix =
+                              part.key === "mc"
+                                ? "C"
+                                : part.key === "sa"
+                                ? "C"
+                                : "Bài ";
+                            const colorCls =
+                              part.key === "mc"
+                                ? "text-indigo-900 border-indigo-200"
+                                : part.key === "sa"
+                                ? "text-amber-900 border-amber-200"
+                                : "text-emerald-900 border-emerald-200";
+                            return (
+                              <div key={part.key} className="space-y-1">
+                                <div className={`text-[10.5px] font-extrabold ${colorCls.split(" ")[0]}`}>
+                                  {part.label}:
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {Array.from({ length: part.questionCount }, (_, qIdx) => {
+                                    const qNum = qIdx + 1;
+                                    const token = `${part.key}:${qNum}`;
+                                    const active = difficultyBoost.specificItems.includes(token);
+                                    return (
+                                      <button
+                                        key={token}
+                                        type="button"
+                                        onClick={() => toggleSpecificBoostItem(token)}
+                                        className={`px-2 py-0.5 rounded text-[10.5px] font-bold border cursor-pointer transition-all ${
+                                          active
+                                            ? "bg-orange-600 text-white border-orange-700 shadow-2xs"
+                                            : `bg-white hover:bg-orange-50 ${colorCls}`
+                                        }`}
+                                      >
+                                        {prefix}
+                                        {qNum}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Flexible free-text input for specific questions/sub-items */}
+                    <input
+                      type="text"
+                      value={difficultyBoost.customSpecificText}
+                      onChange={(e) =>
+                        setDifficultyBoost((prev) => ({
+                          ...prev,
+                          customSpecificText: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc nhập linh hoạt câu/ý cần tăng (VD: Phần I câu 10-12; Phần II câu 1d, 2c, 2d; Phần III câu 4, 5)"
+                      className="w-full px-2.5 py-1.5 text-[11.5px] bg-amber-50/40 border border-amber-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+
+                  {/* Row 4: Quick Actions (Generate New Boosted OR Upgrade Current Base Exam In-Place) */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isGenerating || isAuditingBaseExam || isUpgradingDifficulty}
+                      onClick={() => handleGenerateBaseExam(true)}
+                      className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 disabled:opacity-60 text-white text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all"
+                    >
+                      {isGenerating ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Đang sinh đề nâng mức độ...</span>
+                        </>
+                      ) : (
+                        <>
+                          <TrendingUp className="w-3.5 h-3.5" />
+                          <span>
+                            Sinh đề mới tăng +{difficultyBoost.increasePercent}% (HS Khá – Giỏi)
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    {baseExam && (
+                      <button
+                        type="button"
+                        disabled={isGenerating || isAuditingBaseExam || isUpgradingDifficulty}
+                        onClick={handleUpgradeCurrentExamDifficulty}
+                        className="px-3.5 py-2 rounded-lg bg-white hover:bg-orange-50 border border-orange-400 disabled:opacity-60 text-orange-900 text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all"
+                        title="Chỉ nâng độ khó các Phần / Câu / Ý đã chọn ngay trên Đề gốc hiện tại, giữ nguyên các câu còn lại và tự đồng bộ 04 mã đề trộn"
+                      >
+                        {isUpgradingDifficulty ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-600" />
+                            <span>Đang nâng mức độ đề hiện tại...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5 text-orange-600" />
+                            <span>
+                              Nâng mức độ Đề gốc hiện tại (+{difficultyBoost.increasePercent}%)
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {currentPreDifficultyBackup && (
+                      <button
+                        type="button"
+                        disabled={isGenerating || isAuditingBaseExam || isUpgradingDifficulty}
+                        onClick={handleUndoDifficultyUpgrade}
+                        className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer ml-auto"
+                        title="Khôi phục Đề gốc về trạng thái trước lần nâng mức độ gần nhất"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Hoàn tác nâng mức độ</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
