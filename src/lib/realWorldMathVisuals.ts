@@ -2926,11 +2926,45 @@ export function reconcileSolid3DSpecWithQuestionContext(
 ): RealWorldFigureSpec | null {
   if (!spec || typeof spec !== 'object') return null;
   const type = String(spec.type || '').toLowerCase().trim();
+  const cleanQ = normalizeMathTextFor3DParser(questionContext || '');
+
+  // Cross-type relevance guard for non-3D figure specs when question context is available
   if (type !== 'solid_3d' && type !== '3d' && type !== 'solid') {
+    if (cleanQ.length >= 25) {
+      const isPure3DPoly =
+        /(?:hình\s*chóp|khối\s*chóp|tứ\s*diện|lăng\s*trụ|hình\s*hộp|lập\s*phương)\s+[A-Z]/i.test(cleanQ) &&
+        !/(?:đồ\s*thị|parabol|hệ\s*trục\s*Oxy|tiệm\s*cận|hàm\s*số\s*y\s*=|diện\s*tích\s*hình\s*phẳng)/i.test(cleanQ);
+      if ((type === 'function_plot' || type === 'parabola' || type === 'graph' || type === 'curve') && isPure3DPoly) {
+        return null;
+      }
+      if (
+        (type === 'triangle_survey' || type === 'triangle' || type === 'survey') &&
+        !/(?:tam\s*giác|góc|chiều\s*cao|khoảng\s*cách|tháp|cột|tòa\s*nhà|ngọn\s*hải\s*đăng|giác\s*kế|đo\s*đạc|tàu|máy\s*bay|cầu|đỉnh|chân)/i.test(cleanQ)
+      ) {
+        return null;
+      }
+      if (
+        (type === 'probability_tree' || type === 'probability' || type === 'tree') &&
+        !/(?:xác\s*suất|biến\s*cố|rút|bốc|gieo|tung|ngẫu\s*nhiên|Bayes|P\()/i.test(cleanQ)
+      ) {
+        return null;
+      }
+      if (
+        (type === 'statistics_chart' || type === 'statistics' || type === 'histogram') &&
+        !/(?:biểu\s*đồ|tần\s*số|mẫu\s*số\s*liệu|thống\s*kê|trung\s*bình|trung\s*vị|tứ\s*phân\s*vị|phương\s*sai|doanh\s*thu|sản\s*lượng|ghép\s*nhóm)/i.test(cleanQ)
+      ) {
+        return null;
+      }
+      if (
+        (type === 'vector_physics' || type === 'vector' || type === 'vectors') &&
+        !/(?:vectơ|lực|vận\s*tốc|dòng\s*chảy|hợp\s*lực|kéo|tác\s*dụng|chuyển\s*động|tọa\s*độ)/i.test(cleanQ)
+      ) {
+        return null;
+      }
+    }
     return spec;
   }
 
-  const cleanQ = normalizeMathTextFor3DParser(questionContext || '');
   if (cleanQ.length < 20) {
     return spec;
   }
@@ -2948,19 +2982,62 @@ export function reconcileSolid3DSpecWithQuestionContext(
     }
   }
 
-  const rawShape = String(p.shape || '').toLowerCase().trim();
-  // Keep explicit custom_3d or curved/real-world containers intact unless totally contradicted
+  const rawShape = String(p.shape || p.solid || '').toLowerCase().trim();
+  if (rawShape && !p.shape) p.shape = rawShape;
+  if (p.r === undefined && p.radius !== undefined) p.r = p.radius;
+  if (p.h === undefined && p.height !== undefined) p.h = p.height;
+
+  // Keep explicit custom_3d intact unless totally contradicted
   if (rawShape === 'custom_3d' && p.vertices && Array.isArray(p.faces) && p.faces.length >= 4) {
     return spec;
   }
+
+  const hasExactNumInQ = (val: any): boolean => {
+    if (val === undefined || val === null || val === '') return false;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return false;
+    const s1 = String(n);
+    const s2 = s1.replace('.', ',');
+    const escaped = s1.replace('.', '[.,]');
+    return new RegExp(`(?:^|[^0-9])${escaped}(?:$|[^0-9])`).test(cleanQ) || cleanQ.includes(s2);
+  };
+
   if (
     rawShape === 'open_box_cut' ||
     (rawShape === 'cone' && /nón/i.test(cleanQ)) ||
-    (rawShape === 'frustum' && /cụt|chậu|xô|ly|cốc/i.test(cleanQ)) ||
-    (rawShape === 'cylinder' && /trụ|bể\s*tròn|lon|ống/i.test(cleanQ)) ||
-    (rawShape === 'sphere' && /cầu/i.test(cleanQ))
+    (rawShape === 'frustum' && /cụt|chậu|xô|ly|cốc|thùng/i.test(cleanQ)) ||
+    (rawShape === 'cylinder' && /trụ|bể\s*tròn|lon|ống|thùng/i.test(cleanQ)) ||
+    (rawShape === 'sphere' && /cầu|bóng/i.test(cleanQ))
   ) {
-    return spec;
+    // Reconcile curved-solid / open-box dimensions so hallucinated example numbers never appear on the diagram
+    const unitRaw = cleanQ.match(/\d(?:[.,]\d+)?\s*(?:\\text\{\s*)?(cm|mm|dm|km|m)(?=\s*\}|\s|[^a-zA-ZÀ-ỹ]|$)/i)?.[1];
+    const unitInQ = unitRaw ? unitRaw.toLowerCase() : undefined;
+    if (p.unit && (!unitInQ || unitInQ !== String(p.unit).toLowerCase())) {
+      p.unit = unitInQ || '';
+    }
+    if (rawShape === 'cone' || rawShape === 'cylinder' || rawShape === 'sphere') {
+      const rMatch = cleanQ.match(/(?:bán\s*kính(?:\s*đáy)?\s*(?:bằng|=|là)?\s*(?:[rR]\s*=\s*)?|\b[rR]\s*=\s*)(\d+(?:[.,]\d+)?)/i);
+      const hMatch = cleanQ.match(/(?:chiều\s*cao\s*(?:bằng|=|là)?\s*(?:h\s*=\s*)?|\bh\s*=\s*)(\d+(?:[.,]\d+)?)/i);
+      if (rMatch) {
+        const rv = parseFloat(rMatch[1].replace(',', '.'));
+        if (Number.isFinite(rv) && rv > 0) {
+          p.r = rv;
+          p.rLabel = `r = ${rMatch[1]}${unitInQ ? ` ${unitInQ}` : ''}`;
+        }
+      } else if (p.r !== undefined && !hasExactNumInQ(p.r) && p.rLabel && /\d/.test(String(p.rLabel))) {
+        p.rLabel = 'r';
+      }
+      if (hMatch && rawShape !== 'sphere') {
+        const hv = parseFloat(hMatch[1].replace(',', '.'));
+        if (Number.isFinite(hv) && hv > 0) {
+          p.h = hv;
+          p.hLabel = `h = ${hMatch[1]}${unitInQ ? ` ${unitInQ}` : ''}`;
+        }
+      } else if (p.h !== undefined && !hasExactNumInQ(p.h) && p.hLabel && /\d/.test(String(p.hLabel))) {
+        p.hLabel = 'h';
+      }
+    }
+    return { ...spec, params: p };
   }
 
   // 2. Detect EXACT polyhedron solid type & vertices from question text
@@ -3375,42 +3452,47 @@ export function renderRealWorldMathFigureSvg(
   if (!reconciled) return null;
 
   const type = String(reconciled.type || '').toLowerCase().trim();
+  const tagFigureType = (svg: string | null, canonicalType: string): string | null => {
+    if (!svg) return null;
+    if (/data-figure-type\s*=/i.test(svg)) return svg;
+    return svg.replace(/^<svg\b/i, `<svg data-figure-type="${canonicalType}"`);
+  };
   try {
     switch (type) {
       case 'function_plot':
       case 'parabola':
       case 'graph':
       case 'curve':
-        return renderFunctionPlot(reconciled);
+        return tagFigureType(renderFunctionPlot(reconciled), 'function_plot');
       case 'triangle_survey':
       case 'triangle':
       case 'survey':
-        return renderTriangleSurvey(reconciled);
+        return tagFigureType(renderTriangleSurvey(reconciled), 'triangle_survey');
       case 'geometry_2d':
       case 'polygon':
       case 'circle':
       case 'plane':
-        return renderGeometry2D(reconciled);
+        return tagFigureType(renderGeometry2D(reconciled), 'geometry_2d');
       case 'solid_3d':
       case '3d':
       case 'solid':
-        return renderSolid3D(reconciled);
+        return tagFigureType(renderSolid3D(reconciled), 'solid_3d');
       case 'sequence_chart':
       case 'sequence':
       case 'progression':
-        return renderSequenceChart(reconciled);
+        return tagFigureType(renderSequenceChart(reconciled), 'sequence_chart');
       case 'vector_physics':
       case 'vector':
       case 'vectors':
-        return renderVectorPhysics(reconciled);
+        return tagFigureType(renderVectorPhysics(reconciled), 'vector_physics');
       case 'statistics_chart':
       case 'statistics':
       case 'histogram':
-        return renderStatisticsChart(reconciled);
+        return tagFigureType(renderStatisticsChart(reconciled), 'statistics_chart');
       case 'probability_tree':
       case 'probability':
       case 'tree':
-        return renderProbabilityTree(reconciled);
+        return tagFigureType(renderProbabilityTree(reconciled), 'probability_tree');
       default:
         return null;
     }

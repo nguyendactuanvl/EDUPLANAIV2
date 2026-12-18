@@ -46,6 +46,7 @@ import {
   DEFAULT_ISOMORPHIC_GRADING_MARKDOWN,
   buildMatrixMarkdownFromBlueprint
 } from "./isomorphicPresetsAndSamples";
+import { sanitizeAndDeduplicateExamFigures } from "./isomorphicQualityHelpers";
 
 interface UploadedSourceFile {
   name: string;
@@ -64,9 +65,18 @@ export function cleanIsomorphicMarkdown(raw: string): string {
   if (!raw) return "";
   let s = raw.replace(/\r\n/g, "\n");
 
-  // Protect <svg>...</svg> blocks from text regex mutations
+  if (/\[REALWORLD_FIG:/i.test(s)) {
+    s = sanitizeAndDeduplicateExamFigures(s).markdown;
+  }
+
+  // Protect <svg-wrapper>...</svg-wrapper> and <svg>...</svg> blocks from text/LaTeX regex mutations
   const svgVault: string[] = [];
-  s = s.replace(/<svg[\s\S]*?<\/svg>/gi, (match) => {
+  s = s.replace(/<svg-wrapper\b[\s\S]*?<\/svg-wrapper>/gi, (match) => {
+    const idx = svgVault.length;
+    svgVault.push(match);
+    return `@@ISO_SVG_BLOCK_${idx}@@`;
+  });
+  s = s.replace(/<svg\b[\s\S]*?<\/svg>/gi, (match) => {
     const idx = svgVault.length;
     svgVault.push(match);
     return `@@ISO_SVG_BLOCK_${idx}@@`;

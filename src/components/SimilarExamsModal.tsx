@@ -33,6 +33,7 @@ import { exportHtmlToWord, downloadAllExamImagesFromElement } from '../lib/expor
 import { formatMathContent, sanitizeLatexString, cleanOptionText } from '../lib/utils';
 import { QuestionEditModal, QuestionData } from './QuestionEditModal';
 import { getHeaderConfig } from '../lib/headerConfig';
+import { sanitizeSimilarExamQuestionsVisuals } from '../features/isomorphicExam/isomorphicQualityHelpers';
 
 export interface SimilarQuestion {
   id: number;
@@ -434,18 +435,34 @@ export function SimilarExamsModal({
           };
         }
 
-        // Tạo câu hỏi đồng dạng bằng cách biến đổi hệ số và số liệu hợp lý
-        let newContent = origQ.content;
-        let newSolution = origQ.solution || '';
-
-        // Thay đổi các hằng số đại số đơn giản nếu có
-        newContent = newContent.replace(/\b(\d+)\b/g, (match) => {
+        // Tạo câu hỏi đồng dạng bằng cách biến đổi hệ số và số liệu hợp lý (bảo vệ tuyệt đối thẻ hình SVG / REALWORLD_FIG)
+        const visualVault: string[] = [];
+        let stemForPerturb = (origQ.content || '')
+          .replace(/<svg-wrapper\b[\s\S]*?<\/svg-wrapper>/gi, (m) => {
+            visualVault.push(m);
+            return `@@SIM_VIS_${visualVault.length - 1}@@`;
+          })
+          .replace(/<svg\b[\s\S]*?<\/svg>/gi, (m) => {
+            visualVault.push(m);
+            return `@@SIM_VIS_${visualVault.length - 1}@@`;
+          });
+        let stemNumbersChanged = false;
+        let newContent = stemForPerturb.replace(/\b(\d+)\b/g, (match) => {
           const n = parseInt(match, 10);
           if (n > 0 && n < 50) {
+            stemNumbersChanged = true;
             return String(n + codeIdx);
           }
           return match;
         });
+        newContent = newContent.replace(/@@SIM_VIS_(\d+)@@/g, (_m, idxStr) => {
+          const origVis = visualVault[Number(idxStr)] || '';
+          if (stemNumbersChanged && /<(?:svg|svg-wrapper)\b/i.test(origVis)) {
+            return '';
+          }
+          return origVis;
+        });
+        let newSolution = origQ.solution || '';
 
         // Xử lý các loại câu hỏi
         if (origQ.type === 'mc' && origQ.options && origQ.options.length === 4) {
@@ -521,7 +538,7 @@ export function SimilarExamsModal({
       return {
         code,
         examName: `${activeExamTitle} - MÃ ĐỀ ${code}`,
-        questions
+        questions: sanitizeSimilarExamQuestionsVisuals(questions)
       };
     });
   };
@@ -563,7 +580,8 @@ export function SimilarExamsModal({
               return {
                 ...found,
                 code,
-                examName: found.examName || `${activeExamTitle} - MÃ ĐỀ ${code}`
+                examName: found.examName || `${activeExamTitle} - MÃ ĐỀ ${code}`,
+                questions: sanitizeSimilarExamQuestionsVisuals(found.questions)
               };
             }
             // Hợp nhất câu hỏi nếu AI chỉ trả về một số câu, đảm bảo đề luôn đủ 100% số lượng câu của đề gốc
@@ -584,7 +602,7 @@ export function SimilarExamsModal({
             return {
               code,
               examName: found.examName || `${activeExamTitle} - MÃ ĐỀ ${code}`,
-              questions: mergedQuestions
+              questions: sanitizeSimilarExamQuestionsVisuals(mergedQuestions)
             };
           });
           setSimilarExams(sanitized);

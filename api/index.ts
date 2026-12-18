@@ -17,6 +17,10 @@ import {
   auditExamMarkdownSvgs,
   inspectSvgCompleteness,
   extractCleanSvgBlock,
+  extractAndResolveRepairVisual,
+  isFigureMismatchedWithQuestion,
+  sanitizeAndDeduplicateExamFigures,
+  sanitizeSimilarExamQuestionsVisuals,
   applySvgRepairsToExamMarkdown,
   compactInlineTableSvgs
 } from "../src/features/isomorphicExam/isomorphicQualityHelpers";
@@ -29,7 +33,10 @@ import {
   reconcileQuestionsWithBlueprint,
   ExtractedMatrixBlueprint
 } from "../src/lib/matrixBlueprint";
-import { EXACT_MATH_VISUAL_DIRECTIVE } from "../src/lib/realWorldMathVisuals";
+import {
+  EXACT_MATH_VISUAL_DIRECTIVE,
+  resolveRealWorldFiguresInText
+} from "../src/lib/realWorldMathVisuals";
 
 
 
@@ -6599,14 +6606,44 @@ function generateServerAlgorithmicVariants(originalQuestions: any[], examTitle: 
       }
 
       let newContent = origQ.content || '';
-      // Thay đổi một số hệ số / hằng số tự nhiên nhỏ để tạo câu hỏi đồng dạng
-      newContent = newContent.replace(/\b(\d+)\b/g, (match: string) => {
+      const visualVault: Array<{ kind: 'fig' | 'static'; raw: string }> = [];
+      let protectedContent = newContent
+        .replace(/<svg-wrapper\b[^>]*>[\s\S]*?<\/svg-wrapper>/gi, (m: string) => {
+          const idx = visualVault.length;
+          visualVault.push({ kind: 'static', raw: m });
+          return `@@ALG_VIS_${idx}@@`;
+        })
+        .replace(/<svg\b[\s\S]*?<\/svg>/gi, (m: string) => {
+          const idx = visualVault.length;
+          visualVault.push({ kind: 'static', raw: m });
+          return `@@ALG_VIS_${idx}@@`;
+        })
+        .replace(/\[REALWORLD_FIG:\s*\{[\s\S]*?\}\s*\]/gi, (m: string) => {
+          const idx = visualVault.length;
+          visualVault.push({ kind: 'fig', raw: m });
+          return `@@ALG_VIS_${idx}@@`;
+        });
+
+      let stemNumbersChanged = false;
+      // Thay đổi một số hệ số / hằng số tự nhiên nhỏ để tạo câu hỏi đồng dạng (KHÔNG động vào tọa độ SVG)
+      protectedContent = protectedContent.replace(/\b(\d+)\b/g, (match: string) => {
         const n = parseInt(match, 10);
         if (n > 0 && n <= 30) {
+          stemNumbersChanged = true;
           return String(n + codeIdx);
         }
         return match;
       });
+
+      newContent = protectedContent
+        .replace(/@@ALG_VIS_(\d+)@@/g, (_m: string, idxStr: string) => {
+          const item = visualVault[Number(idxStr)];
+          if (!item) return '';
+          // Nếu số liệu đề đã đổi thì loại bỏ SVG tĩnh cũ để không lệch số liệu; giữ [REALWORLD_FIG] để tự đối soát lại
+          if (stemNumbersChanged && item.kind === 'static') return '';
+          return item.raw;
+        })
+        .trim();
 
       if (origQ.type === 'mc' && Array.isArray(origQ.options) && origQ.options.length === 4) {
         const shift = codeIdx % 4;
@@ -6675,7 +6712,7 @@ function generateServerAlgorithmicVariants(originalQuestions: any[], examTitle: 
     return {
       code,
       examName: `${examTitle} - MÃ ĐỀ ${code}`,
-      questions
+      questions: sanitizeSimilarExamQuestionsVisuals(questions)
     };
   });
 }
@@ -6745,6 +6782,9 @@ NGUYÊN TẮC RA ĐỀ ĐỒNG DẠNG (BẮT BUỘC TUÂN THỦ 100%):
    TUYỆT ĐỐI KHÔNG giải chung chung kiểu "Áp dụng định lý ta chọn đáp án B" hay "Sau khi tính toán ta có đáp án C"!
 5. CÔNG THỨC TOÁN BẮT BUỘC đặt trong cặp dấu $...$ (nội dòng) hoặc $$...$$ (khối riêng), dùng \\frac thay cho \\dfrac.
 6. ${EXACT_MATH_VISUAL_DIRECTIVE}
+   - QUY TẮC CHÍNH XÁC & KHÔNG LẶP HÌNH 100%:
+     + CHỈ chèn hình (\`[REALWORLD_FIG:{...}]\`) vào ĐÚNG những câu hỏi thực sự có hình học không gian, đồ thị hàm số hoặc bài toán thực tế cần hình minh họa. TUYỆT ĐỐI KHÔNG chèn hình vào câu đại số/giải tích/lý thuyết thuần túy!
+     + MỖI câu hỏi có hình trong cùng một mã đề PHẢI có 1 hình DUY NHẤT, khớp 100% tên đỉnh, số liệu, đơn vị, hàm số của riêng câu đó và PHẢI cập nhật lại số liệu trong JSON hình theo từng mã đề (1001, 1002, 1003, 1004). TUYỆT ĐỐI KHÔNG lặp lại cùng một hình ở hai câu khác nhau trong cùng một đề!
    - LƯU Ý JSON: Khi chèn thẻ \`[REALWORLD_FIG:{...}]\` vào chuỗi \`"content"\`, BẮT BUỘC escape dấu ngoặc kép bên trong bằng \`\\"\` để JSON đầu ra hợp lệ 100%.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI CẤU TRÚC SAU:
@@ -6855,7 +6895,12 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI C
       }
     }
 
-    return { exams: finalExams };
+    const sanitizedExams = finalExams.map((exam: any) => ({
+      ...exam,
+      questions: sanitizeSimilarExamQuestionsVisuals(exam.questions || [])
+    }));
+
+    return { exams: sanitizedExams };
   });
 });
 
@@ -8261,11 +8306,54 @@ app.post("/api/isomorphic-exam/generate-exam", async (req, res) => {
       if (!raw) return "";
       let s = stripCodeFenceWrapper(raw);
       const svgVault: string[] = [];
-      s = s.replace(/<svg\b[\s\S]*?<\/svg>/gi, (m) => {
+      const vaultToken = (m: string) => {
         const idx = svgVault.length;
         svgVault.push(m);
         return `@@SRV_SVG_${idx}@@`;
-      });
+      };
+      // Protect <svg-wrapper>, raw <svg>, and balanced [REALWORLD_FIG:{...}] blocks before LaTeX normalization
+      s = s.replace(/<svg-wrapper\b[^>]*>[\s\S]*?<\/svg-wrapper>/gi, vaultToken);
+      s = s.replace(/<svg\b[\s\S]*?<\/svg>/gi, vaultToken);
+      if (/\[REALWORLD_FIG:/i.test(s)) {
+        let out = "";
+        let cursor = 0;
+        const markerRe = /\[REALWORLD_FIG\s*:/gi;
+        let match: RegExpExecArray | null;
+        while ((match = markerRe.exec(s)) !== null) {
+          const start = match.index;
+          if (start < cursor) continue;
+          const braceStart = s.indexOf("{", start + match[0].length);
+          if (braceStart === -1) continue;
+          let depth = 0;
+          let inStr = false;
+          let esc = false;
+          let braceEnd = -1;
+          for (let i = braceStart; i < s.length; i++) {
+            const ch = s[i];
+            if (inStr) {
+              if (esc) { esc = false; continue; }
+              if (ch === "\\") { esc = true; continue; }
+              if (ch === "\"") inStr = false;
+              continue;
+            }
+            if (ch === "\"") { inStr = true; continue; }
+            if (ch === "{") depth++;
+            else if (ch === "}") {
+              depth--;
+              if (depth === 0) { braceEnd = i; break; }
+            }
+          }
+          if (braceEnd === -1) continue;
+          let closeBracket = braceEnd + 1;
+          while (closeBracket < s.length && /\s/.test(s[closeBracket])) closeBracket++;
+          if (s[closeBracket] === "]") {
+            out += s.slice(cursor, start) + vaultToken(s.slice(start, closeBracket + 1));
+            cursor = closeBracket + 1;
+            markerRe.lastIndex = cursor;
+          }
+        }
+        s = out + s.slice(cursor);
+      }
       const fixInner = (inner: string) => {
         let f = inner.replace(/\\dfrac\b/g, "\\frac");
         const tv: string[] = [];
@@ -8418,9 +8506,11 @@ QUY TẮC TRÌNH BÀY BẮT BUỘC ĐỂ XUẤT WORD/PDF ĐẸP 100%:
 - Ở Phần III (Trả lời ngắn): mỗi câu phải có đầy đủ đề bài toán học hoàn chỉnh, số liệu mới hoàn toàn, kết quả tính ra số gọn gàng.
 - Ở Phần Tự luận (PHẦN IV / B. TỰ LUẬN): MỖI BÀI/CÂU PHẢI VIẾT ĐẦY ĐỦ ĐỀ BÀI CHI TIẾT, ĐỦ GIẢ THIẾT VÀ YÊU CẦU TỪNG Ý (a), (b), (c)... kèm thang điểm từng câu/ý. Đạt ĐÚNG chiều sâu tư duy theo chế độ mức độ đã chọn! NGHIÊM CẤM viết tóm tắt đại ý hoặc làm dễ đi!
 
-3. **BẢNG SỐ LIỆU & HÌNH VẼ SVG ĐẦY ĐỦ 100% CHI TIẾT**:
+3. **BẢNG SỐ LIỆU & HÌNH VẼ TOÁN HỌC CHÍNH XÁC 100% (ƯU TIÊN THẺ THAM SỐ \`[REALWORLD_FIG:{...}]\` — CẤM ĐƯA NHẦM CÂU & CẤM LẶP HÌNH)**:
 - Nếu câu hỏi có bảng số liệu thống kê hoặc bảng phân bố hoặc BBT: Phải xuống dòng, cách 1 dòng trống trước và sau bảng, viết chuẩn Markdown nhiều dòng.
-- Nếu mục có \`[BẮT BUỘC CÓ HÌNH <svg> ĐẦY ĐỦ 100% CHI TIẾT]\` hoặc là bài hình học/đồ thị/mô hình thực tế có hình vẽ: nhúng trực tiếp mã \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` vẽ ĐẦY ĐỦ 100% mọi đỉnh, điểm, cạnh thấy nét liền, cạnh khuất nét đứt, đường tròn, tiếp tuyến, ký hiệu góc vuông, hệ trục mũi tên, tiệm cận nét đứt, đường cong mượt, kích thước và nhãn chữ \`<text>\` KHÔNG chồng lấn!
+- CHỈ vẽ hình cho những mục có \`[BẮT BUỘC CÓ HÌNH <svg> ĐẦY ĐỦ 100% CHI TIẾT]\` hoặc câu hỏi thực sự cần hình học không gian / hình học phẳng / đồ thị hàm số / mô hình bài toán thực tế. TUYỆT ĐỐI KHÔNG chèn hình vào các câu đại số, lượng giác, logarit, tổ hợp, lý thuyết thuần túy không có hình!
+- MỖI câu hỏi có hình chỉ có DUY NHẤT 1 hình riêng biệt, khớp 100% tên đỉnh, số liệu, đơn vị, hàm số của chính câu đó. TUYỆT ĐỐI CẤM dùng chung hay lặp lại hình vẽ giữa 2 câu khác nhau trong cùng một đề!
+- ƯU TIÊN SỐ 1 dùng thẻ tham số \`[REALWORLD_FIG:{...}]\` (để hệ thống tự tính tọa độ toán học chính xác 100%, chuẩn nét khuất đứt đoạn cho hình không gian \`solid_3d\`, chuẩn đồ thị \`function_plot\`, và chuẩn mô hình thực tế \`triangle_survey\`, \`projectile_motion\`, \`vector_physics\`, \`probability_tree\`, \`statistics_chart\`, \`arch_bridge\`, \`geometry_2d\`, \`circle_geometry\`). Chỉ vẽ thẻ \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` thủ công khi là hình học phẳng HSG nhiều điểm/đường phụ đặc thù không có sẵn mẫu trong \`[REALWORLD_FIG]\`!
 
 DANH SÁCH ĐẦY ĐỦ TẤT CẢ CÁC PHẦN & TỪNG CÂU HỎI BẮT BUỘC PHẢI VIẾT TRỌN VẸN 100% (KHÔNG ĐƯỢC BỎ SÓT BẤT KỲ PHẦN NÀO):
 ${formatSectionChecklist(groupedSections)}
@@ -8659,41 +8749,58 @@ QUY TẮC BẮT BUỘC:
     );
 
     // =========================================================================
-    // PASS 2A-SVG: AUTOMATED SVG COMPLETENESS AUDIT & PARALLEL REPAIR PASS
+    // PASS 2A-SVG: PER-QUESTION SANITIZATION, DEDUPLICATION & PARALLEL REPAIR
     // =========================================================================
     try {
-      const svgRepairTasks = auditExamMarkdownSvgs(examMarkdown, blueprint.items || []).slice(0, 6);
+      // Step 1: Resolve [REALWORLD_FIG:{...}] strictly per question block, remove misplaced figures, deduplicate across exam
+      const preSanitized = sanitizeAndDeduplicateExamFigures(examMarkdown, blueprint.items || []);
+      examMarkdown = preSanitized.markdown;
+      const flaggedBlocks = new Set<number>([
+        ...preSanitized.duplicateBlocks,
+        ...preSanitized.mismatchedBlocks
+      ]);
+
+      const svgRepairTasks = auditExamMarkdownSvgs(examMarkdown, blueprint.items || [], flaggedBlocks).slice(0, 6);
       if (svgRepairTasks.length > 0) {
         console.warn(
-          `[Isomorphic Stage 2A-SVG Audit] Repairing ${svgRepairTasks.length} missing/incomplete SVG figure(s):`,
+          `[Isomorphic Stage 2A-SVG Audit] Repairing ${svgRepairTasks.length} missing/incomplete/mismatched figure(s):`,
           svgRepairTasks.map((t) => `${t.questionHeader} (${t.reasons.join("; ")})`).join(" | ")
         );
 
         const svgRepairResults = await Promise.allSettled(
           svgRepairTasks.map(async (task) => {
             const cleanQuestionText = task.questionText
-              .replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/gi, "[VỊ TRÍ CẦN VẼ LẠI HÌNH SVG HOÀN CHỈNH]")
+              .replace(/<svg-wrapper\b[^>]*>[\s\S]*?<\/svg-wrapper>/gi, "[VỊ TRÍ CẦN VẼ LẠI HÌNH HOÀN CHỈNH]")
+              .replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/gi, "[VỊ TRÍ CẦN VẼ LẠI HÌNH HOÀN CHỈNH]")
               .trim()
               .slice(0, 2600);
             const elementsChecklist =
               Array.isArray(task.visualElements) && task.visualElements.length > 0
                 ? `\nDANH SÁCH CHI TIẾT BẮT BUỘC VẼ ĐẦY ĐỦ 100% TRÊN HÌNH:\n- ${task.visualElements.join("\n- ")}`
                 : "";
-            const svgPrompt = `Bạn là Họa sĩ Kỹ thuật Toán học (chuyên vẽ hình đề thi Học sinh giỏi chuẩn GeoGebra / TikZ bằng SVG).
-Nhiệm vụ: Vẽ DUY NHẤT MỘT hình minh họa \`<svg>\` HOÀN CHỈNH 100% CHI TIẾT, chính xác hình học và tuyệt đối KHÔNG thiếu bất kỳ đỉnh, điểm, cạnh, nét đứt, đường tròn, ký hiệu vuông góc, trục hay nhãn nào cho câu hỏi sau đây:
+            const svgPrompt = `Bạn là Chuyên gia Đồ họa Kỹ thuật Toán học chuẩn GeoGebra / TikZ.
+Nhiệm vụ: Tạo DUY NHẤT MỘT hình minh họa CHÍNH XÁC 100% VỀ MẶT TOÁN HỌC, khớp tuyệt đối từng đỉnh, số liệu, đơn vị, góc, hàm số của CÂU HỎI DƯỚI ĐÂY (KHÔNG vẽ tượng trưng, KHÔNG dùng lại số liệu câu khác):
 
 NỘI DUNG CÂU HỎI TRONG ĐỀ MỚI:
 """
 ${cleanQuestionText}
 """
-${task.visualDescription ? `\nMÔ TẢ HÌNH VẼ THAM CHIẾU TỪ ĐỀ GỐC (cập nhật đúng theo tên điểm & số liệu của câu hỏi mới ở trên):\n${task.visualDescription}` : ""}${elementsChecklist}
+${task.visualDescription ? `\nMÔ TẢ HÌNH VẼ THAM CHIẾU TỪ ĐỀ GỐC (BẮT BUỘC cập nhật đúng 100% theo tên điểm & số liệu của câu hỏi mới ở trên):\n${task.visualDescription}` : ""}${elementsChecklist}
 
 LỖI HÌNH CŨ CẦN KHẮC PHỤC TRIỆT ĐỂ:
 - ${task.reasons.join("\n- ")}
 
+ƯU TIÊN CHỌN ĐỊNH DẠNG ĐẦU RA:
+1. NẾU là hình học không gian (chóp, lăng trụ, lập phương, hộp chữ nhật, trụ, nón, cầu, nón cụt...), đồ thị hàm số, hoặc bài toán thực tế (đo đạc góc nâng/hạ, quỹ đạo parabol, hợp lực vector, cây xác suất, biểu đồ thống kê, cổng vòm/cầu parabol, hình phẳng cơ bản/đường tròn):
+   => BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT THẺ \`[REALWORLD_FIG:{...}]\` hợp lệ 100% JSON với đúng số liệu, tên đỉnh, đơn vị của câu hỏi trên!
+2. CHỈ KHI là hình học phẳng phức tạp nhiều đường phụ / bài HSG không thuộc các mẫu trên:
+   => Trả về DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` vẽ ĐỦ 100% mọi điểm, đường, nét đứt, ký hiệu góc vuông và nhãn chữ không chồng lấn.
+
+${EXACT_MATH_VISUAL_DIRECTIVE}
+
 ${COMPLETE_SVG_DRAWING_RULES}
 
-BẮT BUỘC CHỈ TRẢ VỀ DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">...</svg>\` HOÀN CHỈNH (KHÔNG kèm giải thích, KHÔNG kèm markdown code fence).`;
+CHỈ TRẢ VỀ DUY NHẤT THẺ \`[REALWORLD_FIG:{...}]\` HOẶC THẺ \`<svg ...>...</svg>\` (KHÔNG giải thích, KHÔNG markdown code fence).`;
 
             const svgRes = await generateWithFallback(req, {
               preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
@@ -8704,12 +8811,14 @@ BẮT BUỘC CHỈ TRẢ VỀ DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 440 320
               }
             });
 
-            const newSvg = extractCleanSvgBlock(svgRes?.text || "");
-            if (!newSvg) return null;
-            const remainingIssues = inspectSvgCompleteness(newSvg, cleanQuestionText);
-            // Accept if completely clean OR strictly better than before
+            const resolved = extractAndResolveRepairVisual(svgRes?.text || "", cleanQuestionText);
+            if (!resolved) return null;
+            if (isFigureMismatchedWithQuestion(resolved.decodedSvg, cleanQuestionText)) {
+              return null;
+            }
+            const remainingIssues = inspectSvgCompleteness(resolved.decodedSvg, cleanQuestionText);
             if (remainingIssues.length === 0 || remainingIssues.length < task.reasons.length || task.kind === "insert_missing") {
-              return { task, newSvg };
+              return { task, newSvg: resolved.markup };
             }
             return null;
           })
@@ -8723,9 +8832,10 @@ BẮT BUỘC CHỈ TRẢ VỀ DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 440 320
           .map((r) => r.value!);
 
         if (completedRepairs.length > 0) {
-          examMarkdown = compactInlineTableSvgs(
+          const repairedMarkdown = compactInlineTableSvgs(
             applySvgRepairsToExamMarkdown(examMarkdown, completedRepairs)
           );
+          examMarkdown = sanitizeAndDeduplicateExamFigures(repairedMarkdown, blueprint.items || []).markdown;
         }
       }
     } catch (svgAuditErr) {
@@ -8820,6 +8930,10 @@ ${examMarkdown}`;
       } catch (retryGradErr) {
         console.warn("[Isomorphic Stage 2B Retry Notice]:", retryGradErr);
       }
+    }
+
+    if (/\[REALWORLD_FIG:/i.test(gradingGuideMarkdown)) {
+      gradingGuideMarkdown = resolveRealWorldFiguresInText(gradingGuideMarkdown, false);
     }
 
     return res.status(200).json({

@@ -5,6 +5,8 @@
  * 3. Question-level SVG extraction, missing-figure detection, and safe splicing
  */
 
+import { resolveRealWorldFiguresInText } from "../../lib/realWorldMathVisuals";
+
 export type IsomorphicDifficultyMode =
   | "same_as_original"
   | "harder"
@@ -142,34 +144,23 @@ ${commonAntiDowngradeFloor}
 }
 
 /**
- * Comprehensive publication-grade SVG specification injected into Stage 2A & SVG repair calls.
+ * Comprehensive publication-grade SVG & parametric [REALWORLD_FIG] specification injected into Stage 2A & SVG repair calls.
  */
-export const COMPLETE_SVG_DRAWING_RULES = `QUY CHUẨN VẼ HÌNH MINH HỌA <svg> ĐẦY ĐỦ 100% CHI TIẾT (BẮT BUỘC TUÂN THỦ):
-1. KHUNG HÌNH & LỀ AN TOÀN:
-   - Dùng \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">\` (hoặc \`viewBox="0 0 420 280"\` với đồ thị/hình phẳng rộng).
-   - Luôn có nền trắng \`<rect width="100%" height="100%" fill="#ffffff"/>\` ở đầu SVG và giữ lề an toàn ít nhất $28\\text{px}$ ở cả 4 phía để KHÔNG BAO GIỜ bị cắt mất chữ, nhãn đỉnh hay mũi tên trục.
-2. VẼ ĐẦY ĐỦ 100% MỌI ĐỐI TƯỢNG CÓ TRONG ĐỀ BÀI (TUYỆT ĐỐI KHÔNG VẼ THIẾU HAY VẼ SƠ SÀI):
-   - **Hình học phẳng (Tam giác, Tứ giác, Đường tròn, Tiếp tuyến, Đường phụ)**:
-     + Vẽ ĐẦY ĐỦ tất cả đường tròn (\`<circle fill="none" stroke="#0f172a" stroke-width="1.8"/>\`), tất cả cạnh đa giác, đường chéo, đường cao, trung tuyến, phân giác, tiếp tuyến, cát tuyến và giao điểm được nhắc tới trong đề bài mới.
-     + MỌI điểm/đỉnh/tâm đường tròn PHẢI có chấm tròn đặc \`<circle cx="..." cy="..." r="3" fill="#0f172a"/>\` và nhãn chữ \`<text>\` đi kèm.
-     + MỌI chân đường vuông góc (đường cao, bán kính vuông góc tiếp tuyến, góc vuông giả thiết) PHẢI có ký hiệu góc vuông bằng \`<polyline>\` nhỏ ($9\\text{px} \\times 9\\text{px}$).
-   - **Hình học không gian 3D (Chóp, Lăng trụ, Hình hộp, Nón, Trụ, Cầu)**:
-     + Phối cảnh chuẩn sách giáo khoa Toán: MỌI cạnh nhìn thấy vẽ nét liền (\`stroke="#0f172a" stroke-width="1.8"\`), MỌI cạnh khuất, đường chéo đáy khuất và đường cao/trục bên trong vẽ **nét đứt** (\`stroke="#334155" stroke-width="1.4" stroke-dasharray="6,4"\`).
-     + Hình nón/trụ/cầu: đáy tròn/vòng xích đạo PHẢI vẽ đầy đủ nửa trước nét liền + nửa sau nét đứt (bằng 2 thẻ \`<path>\` cung elip), kèm trục tâm nét đứt, bán kính $R$, đường cao $h$ và ký hiệu góc vuông tại tâm đáy.
-     + ĐẦY ĐỦ 100% nhãn tất cả các đỉnh ($S, A, B, C, D, A', B', C', D', O, H, M, N...$) và kích thước nếu đề bài có ghi trên hình.
-   - **Đồ thị hàm số & Hệ trục tọa độ $Oxy$**:
-     + Vẽ đầy đủ 2 trục $Ox$, $Oy$ màu \`#0f172a\` có đầu mũi tên (bằng \`<polygon>\`), gốc $O$, nhãn \`x\`, \`y\`.
-     + Vẽ đầy đủ các đường tiệm cận (đứng/ngang/xiên) bằng **nét đứt**, đường gióng tọa độ nét đứt từ điểm cực trị/giao điểm xuống trục, chấm tròn tại các điểm đặc biệt và đầy đủ số vạch chia tọa độ khớp 100% với hàm số đề mới.
-     + Đường cong đồ thị vẽ mượt bằng \`<path d="M ... C ..." fill="none" stroke="#1d4ed8" stroke-width="2.2"/>\` đi chính xác qua cực trị và giao trục.
-     + **TUYỆT ĐỐI CẤM HỆ TRỤC TỌA ĐỘ TRỐNG**: Mọi hệ trục $Oxy$ BẮT BUỘC phải có đường cong đồ thị/hình phẳng thực sự khớp 100% với hàm số và đáp án của đúng câu hỏi đó.
-   - **Hình mô hình thực tế / Tối ưu hóa / Diện tích miền phẳng**:
-     + Vẽ đầy đủ đường biên, tô màu nhạt bán trong suốt (\`fill="#bfdbfe" fill-opacity="0.45"\`) cho miền cần tính diện tích/thể tích, kèm đường kích thước có mũi tên và ghi đầy đủ số đo mới khớp 100% với đề bài mới.
-3. QUY TẮC NHÃN CHỮ \`<text>\` & ĐẶT ĐÚNG VỊ TRÍ CÂU HỎI:
-   - Dùng \`font-family="Times New Roman, serif" font-size="14" font-weight="bold" fill="#0f172a"\` (in nghiêng \`font-style="italic"\` cho tên điểm/biến).
-   - Đặt tọa độ \`x, y\` của \`<text>\` lệch ra phía ngoài cạnh/đường tròn $10$–$16\\text{px}$ để TUYỆT ĐỐI KHÔNG chồng lên nét vẽ.
-   - TUYỆT ĐỐI KHÔNG dùng dấu \`$\` hay lệnh LaTeX (như \`\\frac\`, \`\\sqrt\`) bên trong thẻ \`<text>\` của SVG — dùng ký tự Unicode chuẩn (\`A'\`, \`O\`, \`x\`, \`y\`, \`α\`, \`π\`, \`√2\`, \`90°\`, \`cm\`, \`m\`).
-   - ĐẶT ĐÚNG VỊ TRÍ: Chèn hình vẽ NGAY TRONG thân của ĐÚNG câu hỏi chứa nó (trước \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`), TUYỆT ĐỐI KHÔNG để nhầm sang câu hỏi khác.
-   - CẤM TUYỆT ĐỐI hình placeholder, hình chỉ có 2-3 đoạn thẳng sơ sài hoặc thiếu tên đỉnh/điểm.`;
+export const COMPLETE_SVG_DRAWING_RULES = `QUY CHUẨN VẼ HÌNH TOÁN HỌC CHÍNH XÁC 100% — ĐÚNG CÂU, KHÔNG LẶP HÌNH, KHÔNG VẼ CHO CÓ (BẮT BUỘC TUÂN THỦ):
+0. KỶ LUẬT CHỌN CÂU & CHỐNG LẶP HÌNH (TUYỆT ĐỐI NGHIÊM CẤM VI PHẠM):
+   - CHỈ chèn hình vẽ vào ĐÚNG câu hỏi thực sự cần hình minh họa (có nhãn \`[BẮT BUỘC CÓ HÌNH...]\` hoặc là bài hình học 3D/2D, đồ thị hàm số, bài toán thực tế có sơ đồ/mô hình/kích thước).
+   - TUYỆT ĐỐI KHÔNG chèn hình vào các câu lý thuyết, đại số, giải phương trình, mũ-logarit thuần túy hoặc câu hỏi không liên quan đến hình vẽ!
+   - TUYỆT ĐỐI KHÔNG sao chép hay lặp lại cùng một hình vẽ cho 2 câu hỏi khác nhau trong cùng một đề thi. Mỗi câu có hình PHẢI là hình vẽ RIÊNG khớp 100% với tên đỉnh, công thức hàm số, số đo, đơn vị và giả thiết của ĐÚNG câu đó.
+   - ĐẶT ĐÚNG VỊ TRÍ: Chèn thẻ hình NGAY TRONG thân của ĐÚNG câu hỏi chứa nó (sau đề dẫn và TRƯỚC \`A./B./C./D.\` hoặc \`a)/b)/c)/d)\`).
+1. ƯU TIÊN TUYỆT ĐỐI ENGINE THAM SỐ \`[REALWORLD_FIG:{...}]\` CHO ĐỘ CHÍNH XÁC TOÁN HỌC 100%:
+   - **Hình học không gian 3D** (Chóp $S.ABCD$, $S.ABC$, tứ diện, chóp cụt, lăng trụ đứng/xiên, hình hộp, lập phương, hình nón, nón cụt, hình trụ, mặt cầu, hộp cắt góc tối ưu): BẮT BUỘC ưu tiên xuất \`[REALWORLD_FIG:{"type":"solid_3d",...}]\` để hệ thống tự tính phép chiếu 3D chuẩn sách giáo khoa, tự vẽ nét đứt khuất, góc vuông chân đường cao $SA \\perp (ABCD)$, mặt phẳng thiết diện, trung điểm $M, N$, trọng tâm $G$, kích thước $r, h, a$ khớp 100% đề bài — KHÔNG tự đoán tọa độ pixel thủ công cho hình 3D!
+   - **Đồ thị hàm số & Diện tích miền phẳng / Parabol / Cổng vòm / Quỹ đạo**: BẮT BUỘC ưu tiên xuất \`[REALWORLD_FIG:{"type":"function_plot",...}]\` với đúng phương trình \`expr\`, \`xMin\`, \`xMax\`, \`asymptotes\`, \`shadedRegion\`, \`points\` khớp 100% hàm số trong đề!
+   - **Bài toán thực tế đo đạc chiều cao/khoảng cách/góc nâng-hạ**: BẮT BUỘC ưu tiên xuất \`[REALWORLD_FIG:{"type":"triangle_survey",...}]\` với đúng độ dài, góc đo và tên điểm thực tế!
+   - **Bài toán lực / vectơ / vận tốc / dòng chảy / sơ đồ hình phẳng tọa độ / biểu đồ thống kê / cây xác suất / dãy số**: Ưu tiên xuất \`[REALWORLD_FIG:{"type":"vector_physics"|"geometry_2d"|"statistics_chart"|"probability_tree"|"sequence_chart",...}]\`.
+2. KHI NÀO DÙNG RAW \`<svg>\` TRỰC TIẾP (CHỈ DÙNG CHO HÌNH PHẲNG TỔNG HỢP PHỨC TẠP CHƯA CÓ TRONG TEMPLATE TRÊN, NHƯ ĐƯỜNG TRÒN TIẾP TUYẾN HSG):
+   - Dùng \`<svg viewBox="0 0 440 320" width="420" height="305" xmlns="http://www.w3.org/2000/svg">\` có nền trắng \`<rect width="100%" height="100%" fill="#ffffff"/>\` và lề an toàn $\\ge 28\\text{px}$.
+   - Phải tính tọa độ hình học chuẩn xác (tổng 3 góc, đường tròn đi đúng qua các đỉnh, tiếp tuyến vuông góc bán kính tại tiếp điểm, ký hiệu góc vuông \`<polyline>\`, chấm tròn đặc tại mọi điểm, nhãn \`<text>\` dùng Unicode thuần không chứa \`$\` hay \`\\frac\`, đặt lệch $10$–$16\\text{px}$ không đè lên nét vẽ).
+   - TUYỆT ĐỐI CẤM hệ trục tọa độ trống không có đồ thị, CẤM hình vẽ sơ sài cho có, CẤM ghi số đo giả khác với số liệu của câu hỏi!`;
 
 export interface SvgAuditIssue {
   svgIndex: number;
@@ -180,18 +171,181 @@ export interface SvgAuditIssue {
   questionContext: string;
 }
 
+// ============================================================================
+// BASE64 / SVG-WRAPPER / FINGERPRINT / MISMATCH & DEDUP UTILITIES
+// ============================================================================
+
+const SVG_WRAPPER_TAG_RE =
+  /<svg-wrapper\b[^>]*\bdata-svg\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/svg-wrapper>/gi;
+
+/**
+ * Decodes base64 UTF-8 (or base64(encodeURIComponent(svg))) string stored in
+ * <svg-wrapper data-svg="..."></svg-wrapper> safely in both Node.js and Browser.
+ */
+export function decodeSvgWrapperDataAttr(b64: string): string {
+  if (!b64) return "";
+  try {
+    let decoded = "";
+    if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+      decoded = Buffer.from(b64, "base64").toString("utf8");
+    } else {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (typeof TextDecoder !== "undefined") {
+        decoded = new TextDecoder("utf-8").decode(bytes);
+      } else {
+        decoded = decodeURIComponent(escape(bin));
+      }
+    }
+    if (decoded.trimStart().startsWith("%3C") || /%3Csvg/i.test(decoded.slice(0, 60))) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        // Keep raw decoded string if malformed URI sequence
+      }
+    }
+    return decoded;
+  } catch {
+    return "";
+  }
+}
+
+export interface ExtractedQuestionFigure {
+  raw: string;
+  svgCode: string;
+  kind: "svg-wrapper" | "raw-svg";
+  figureType: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Extracts all rendered figures (<svg-wrapper data-svg="..."> and raw <svg>...</svg>)
+ * from a single question block, preserving exact positions and decoded SVG markup.
+ */
+export function extractAllQuestionFigures(blockContent: string): ExtractedQuestionFigure[] {
+  const results: ExtractedQuestionFigure[] = [];
+  if (!blockContent) return results;
+
+  const wrapperRanges: Array<{ start: number; end: number }> = [];
+  const wrapperRe = new RegExp(SVG_WRAPPER_TAG_RE.source, "gi");
+  let wm: RegExpExecArray | null;
+  while ((wm = wrapperRe.exec(blockContent)) !== null) {
+    const decoded = decodeSvgWrapperDataAttr(wm[1] || "").trim();
+    const typeMatch = decoded.match(/data-figure-type\s*=\s*["']([^"']+)["']/i);
+    results.push({
+      raw: wm[0],
+      svgCode: decoded,
+      kind: "svg-wrapper",
+      figureType: typeMatch ? typeMatch[1].toLowerCase() : "",
+      start: wm.index,
+      end: wm.index + wm[0].length
+    });
+    wrapperRanges.push({ start: wm.index, end: wm.index + wm[0].length });
+  }
+
+  const rawSvgRe = /<svg\b[\s\S]*?<\/svg>/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = rawSvgRe.exec(blockContent)) !== null) {
+    const start = sm.index;
+    const end = sm.index + sm[0].length;
+    const insideWrapper = wrapperRanges.some((r) => start >= r.start && end <= r.end);
+    if (insideWrapper) continue;
+    const typeMatch = sm[0].match(/data-figure-type\s*=\s*["']([^"']+)["']/i);
+    results.push({
+      raw: sm[0],
+      svgCode: sm[0].trim(),
+      kind: "raw-svg",
+      figureType: typeMatch ? typeMatch[1].toLowerCase() : "",
+      start,
+      end
+    });
+  }
+
+  results.sort((a, b) => a.start - b.start);
+  return results;
+}
+
+/**
+ * Strips all visual tags (<svg-wrapper>, <svg>, [REALWORLD_FIG:...]) from question text
+ * so relevance checks inspect strictly the mathematical stem, never the embedded figure itself.
+ */
+export function stripVisualMarkupFromQuestion(text: string): string {
+  if (!text) return "";
+  let s = text
+    .replace(new RegExp(SVG_WRAPPER_TAG_RE.source, "gi"), " ")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<svg\b[\s\S]*$/gi, " ");
+  const marker = "[REALWORLD_FIG:";
+  let idx = s.indexOf(marker);
+  while (idx !== -1) {
+    const jsonStart = s.indexOf("{", idx + marker.length);
+    if (jsonStart === -1) break;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let endPos = -1;
+    for (let i = jsonStart; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+      } else {
+        if (ch === '"') inStr = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            endPos = i;
+            break;
+          }
+        }
+      }
+    }
+    if (endPos === -1) {
+      s = s.slice(0, idx);
+      break;
+    }
+    const closeBracket = s.indexOf("]", endPos);
+    const cutEnd = closeBracket !== -1 ? closeBracket + 1 : endPos + 1;
+    s = s.slice(0, idx) + " " + s.slice(cutEnd);
+    idx = s.indexOf(marker, idx);
+  }
+  return s;
+}
+
+/**
+ * Produces a deterministic structural fingerprint of an SVG so duplicate/repeated
+ * figures across different questions in the same exam are caught 100% reliably
+ * (even when whitespace or random marker IDs differ).
+ */
+export function computeSvgFingerprint(svgCode: string): string {
+  const raw = String(svgCode || "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(/\bid\s*=\s*["'][^"']*["']/gi, "")
+    .replace(/url\(#[^)]+\)/gi, "url(#id)")
+    .replace(/data-figure-type\s*=\s*["'][^"']*["']/gi, "")
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, "")
+    .replace(/\d+\.\d+/g, (num) => String(Math.round(Number(num))))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * Extracts explicit uppercase geometric point labels mentioned in a Vietnamese math question
  * (e.g. "S.ABCD", "tam giác ABC", "hình lập phương ABCD.A'B'C'D'", "đường tròn (O)", "điểm M, N, H").
  */
 export function extractExpectedGeometricLabels(questionText: string): string[] {
   if (!questionText) return [];
-  const text = questionText
-    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
-    .replace(/\b(?:PHẦN|CÂU|BÀI|THPT|THCS|HSG|OMML|SVG|ABCD\s*PHƯƠNG\s*ÁN)\b/gi, " ");
+  const text = stripVisualMarkupFromQuestion(questionText).replace(
+    /\b(?:PHẦN|CÂU|BÀI|THPT|THCS|HSG|OMML|SVG|ABCD\s*PHƯƠNG\s*ÁN)\b/gi,
+    " "
+  );
   const labels = new Set<string>();
 
-  // 3D pyramid / prism notations: S.ABCD, S.ABC, ABCD.A'B'C'D', ABC.A'B'C'
   const solidMatches = text.matchAll(
     /\b([A-Z])\.([A-Z]{3,5})\b|\b([A-Z]{3,4})\.([A-Z]'[A-Z]'[A-Z]'(?:[A-Z]')?)\b/g
   );
@@ -207,7 +361,6 @@ export function extractExpectedGeometricLabels(questionText: string): string[] {
     }
   }
 
-  // Named polygons: tam giác ABC, tứ giác ABCD, hình vuông ABCD, hình chữ nhật ABCD, hình thoi ABCD, hình bình hành ABCD, hình thang ABCD
   const polyMatches = text.matchAll(
     /(?:tam\s+giác|tứ\s+giác|hình\s+(?:vuông|chữ\s+nhật|thoi|bình\s+hành|thang|chóp|lăng\s+trụ|hộp|lập\s+phương))\s+(?:đều\s+|cân\s+|vuông\s+|đứng\s+|tứ\s+giác\s+đều\s+)?\$?([A-Z]{3,4})(?:\.[A-Z']{3,8})?\$?/gi
   );
@@ -217,13 +370,11 @@ export function extractExpectedGeometricLabels(questionText: string): string[] {
     }
   }
 
-  // Circles (O), (I)
   const circleMatches = text.matchAll(/đường\s+tròn\s+\$?\(([OI])(?:;[^)]+)?\)\$?/gi);
   for (const m of circleMatches) {
     if (m[1]) labels.add(m[1].toUpperCase());
   }
 
-  // Coordinate system Oxy / Oxyz
   if (/\bOxy\b/i.test(text) || /đồ\s+thị\s+hàm\s+số/i.test(text)) {
     labels.add("O");
     labels.add("x");
@@ -233,9 +384,137 @@ export function extractExpectedGeometricLabels(questionText: string): string[] {
   return Array.from(labels).slice(0, 12);
 }
 
+const SOLID_3D_CUE_RE =
+  /(?:hình\s+chóp|khối\s+chóp|tứ\s+diện|lăng\s+trụ|hình\s+hộp|khối\s+hộp|lập\s+phương|hình\s+nón|khối\s+nón|nón\s+cụt|hình\s+trụ|khối\s+trụ|mặt\s+cầu|khối\s+cầu|hình\s+cầu|hình\s+không\s+gian|khối\s+đa\s+diện|chóp\s+cụt|cạnh\s+bên|mặt\s+bên|đáy\s+là|đường\s+sinh|diện\s+tích\s+xung\s+quanh|thể\s+tích|cắt\s+bốn\s+góc|hộp\s+không\s+nắp|thùng\s+hình|bể\s+(?:nước|chứa)|lon\s+|cốc\s+|ly\s+|bồn\s+|mái\s+vòm|lều\s+|tháp\s+|\b[A-Z]\.[A-Z]{3,4}\b|\b[A-Z]{3,4}\.[A-Z]'[A-Z]'[A-Z]')/i;
+
+const GRAPH_2D_CUE_RE =
+  /(?:đồ\s+thị|hệ\s+trục\s+tọa\s+độ|\bOxy\b|parabol|hypebol|elip|tiệm\s+cận|hình\s+thang\s+cong|diện\s+tích\s+hình\s+phẳng|miền\s+phẳng|vòm\s+cổng|cổng\s+chào|cầu\s+vòm|quỹ\s+đạo|đường\s+cong|tiếp\s+tuyến|cực\s+trị|f'\(x\)|f\(x\)|hàm\s+số\s+\$?y\s*=)/i;
+
+const GEOM_2D_CUE_RE =
+  /(?:tam\s+giác|tứ\s+giác|đường\s+tròn|hình\s+vuông|hình\s+chữ\s+nhật|hình\s+thoi|hình\s+bình\s+hành|hình\s+thang|tiếp\s+tuyến|cát\s+tuyến|dây\s+cung|nội\s+tiếp|ngoại\s+tiếp|trực\s+tâm|trọng\s+tâm|mảnh\s+đất|khu\s+vườn|sân\s+vận\s+động|chiều\s+cao|góc\s+nâng|góc\s+hạ|giác\s+kế|ngọn\s+hải\s+đăng|tòa\s+nhà|tháp|cây\s+cột|khoảng\s+cách\s+giữa|vectơ|hợp\s+lực|lực\s+kéo|vận\s+tốc|dòng\s+chảy|mặt\s+phẳng\s+tọa\s+độ)/i;
+
+const PROB_TREE_CUE_RE =
+  /(?:xác\s+suất|biến\s+cố|rút\s+ngẫu\s+nhiên|chọn\s+ngẫu\s+nhiên|gieo\s+|tung\s+|bốc\s+|sơ\s+đồ\s+cây|xác\s+suất\s+có\s+điều\s+kiện|Bayes|toàn\s+phần)/i;
+
+const STATS_CHART_CUE_RE =
+  /(?:biểu\s+đồ|mẫu\s+số\s+liệu|tần\s+số|thống\s+kê|trung\s+bình|trung\s+vị|tứ\s+phân\s+vị|phương\s+sai|độ\s+lệch\s+chuẩn|doanh\s+thu|sản\s+lượng|ghép\s+nhóm)/i;
+
+const SEQUENCE_CUE_RE = /(?:dãy\s+số|cấp\s+số\s+cộng|cấp\s+số\s+nhân|truy\s+hồi|u_n|u_\{n\})/i;
+
+const QUESTION_REFERS_TO_FIGURE_RE =
+  /(?:như\s+hình\s+vẽ|hình\s+vẽ\s+(?:bên|dưới|sau)|hình\s+bên|đồ\s+thị\s+(?:hàm\s+số\s+)?(?:như\s+hình|bên\s+dưới|sau\s+đây)|mô\s+hình\s+như\s+hình|xem\s+hình\s+vẽ|hình\s+minh\s+họa\s+(?:bên|dưới|sau)|sơ\s+đồ\s+(?:bên|dưới|sau|như\s+hình))/i;
+
+/**
+ * Checks whether an embedded SVG figure is semantically/mathematically MISMATCHED
+ * with the specific question it sits inside.
+ */
+export function isFigureMismatchedWithQuestion(
+  svgCode: string,
+  questionText: string
+): string | null {
+  const raw = String(svgCode || "").trim();
+  const cleanQ = stripVisualMarkupFromQuestion(questionText || "");
+  if (!raw || !cleanQ) return null;
+
+  const typeMatch = raw.match(/data-figure-type\s*=\s*["']([^"']+)["']/i);
+  const figType = typeMatch ? typeMatch[1].toLowerCase() : "";
+
+  const textLabels: string[] = [];
+  const textRe = /<text\b[^>]*>([\s\S]*?)<\/text>/gi;
+  let tm: RegExpExecArray | null;
+  while ((tm = textRe.exec(raw)) !== null) {
+    const cleaned = tm[1].replace(/<[^>]+>/g, "").trim();
+    if (cleaned) textLabels.push(cleaned);
+  }
+  const joinedLabels = textLabels.join(" ");
+
+  const has3DCue = SOLID_3D_CUE_RE.test(cleanQ);
+  const hasGraphCue = GRAPH_2D_CUE_RE.test(cleanQ);
+  const hasGeom2DCue = GEOM_2D_CUE_RE.test(cleanQ);
+  const hasProbCue = PROB_TREE_CUE_RE.test(cleanQ);
+  const hasStatsCue = STATS_CHART_CUE_RE.test(cleanQ);
+  const hasSeqCue = SEQUENCE_CUE_RE.test(cleanQ);
+  const refersToFigure = QUESTION_REFERS_TO_FIGURE_RE.test(cleanQ);
+
+  if (
+    !has3DCue &&
+    !hasGraphCue &&
+    !hasGeom2DCue &&
+    !hasProbCue &&
+    !hasStatsCue &&
+    !hasSeqCue &&
+    !refersToFigure
+  ) {
+    return "Hình vẽ đặt nhầm vào câu hỏi đại số/lý thuyết thuần túy không cần hình";
+  }
+
+  const looksLike3DSvg =
+    figType === "solid_3d" ||
+    /(?:Hình\s+chóp|Lăng\s+trụ|Hình\s+lập\s+phương|Hình\s+hộp|Hình\s+nón|Hình\s+trụ|Mặt\s+cầu|Tứ\s+diện|Nón\s+cụt)/i.test(
+      joinedLabels
+    );
+  if (looksLike3DSvg && !has3DCue) {
+    return "Hình khối không gian 3D bị đặt nhầm vào câu hỏi không phải hình học không gian";
+  }
+
+  const looksLikePlotSvg =
+    figType === "function_plot" ||
+    (textLabels.some((t) => t === "O") &&
+      textLabels.some((t) => t === "x") &&
+      textLabels.some((t) => t === "y") &&
+      !hasGeom2DCue &&
+      !has3DCue);
+  if (looksLikePlotSvg && !hasGraphCue && !refersToFigure) {
+    return "Đồ thị hàm số Oxy bị đặt nhầm vào câu hỏi không liên quan đồ thị";
+  }
+  if (figType === "function_plot" && has3DCue && !hasGraphCue) {
+    return "Đồ thị 2D Oxy bị đặt nhầm vào câu hỏi hình học không gian 3D";
+  }
+
+  if (
+    figType === "triangle_survey" &&
+    !hasGeom2DCue &&
+    !/(?:góc|chiều\s+cao|khoảng\s+cách|tam\s+giác|tháp|cột|cây|tòa\s+nhà|tàu|máy\s+bay|đo\s+đạc)/i.test(
+      cleanQ
+    )
+  ) {
+    return "Sơ đồ tam giác đo đạc bị đặt nhầm vào câu hỏi không có bài toán đo đạc/góc";
+  }
+
+  if (figType === "probability_tree" && !hasProbCue) {
+    return "Sơ đồ cây xác suất bị đặt nhầm vào câu hỏi không phải xác suất";
+  }
+
+  if (figType === "statistics_chart" && !hasStatsCue) {
+    return "Biểu đồ thống kê bị đặt nhầm vào câu hỏi không có dữ liệu thống kê";
+  }
+
+  if (figType === "sequence_chart" && !hasSeqCue && !hasGraphCue) {
+    return "Biểu đồ dãy số bị đặt nhầm vào câu hỏi không phải dãy số";
+  }
+
+  if (!figType) {
+    const svgUnits = Array.from(
+      joinedLabels.matchAll(/\b(\d+(?:[.,]\d+)?)\s*(?:cm|mm|dm|m|km|°)\b/gi)
+    ).map((m) => m[1].replace(",", "."));
+    const qUnits = Array.from(
+      cleanQ.matchAll(/\b(\d+(?:[.,]\d+)?)\s*(?:cm|mm|dm|m|km|°|\\circ)\b/gi)
+    ).map((m) => m[1].replace(",", "."));
+    const uniqueSvgNums = Array.from(new Set(svgUnits));
+    const qNumSet = new Set(qUnits);
+    if (uniqueSvgNums.length >= 2 && qNumSet.size >= 1) {
+      const anyMatch = uniqueSvgNums.some((n) => qNumSet.has(n));
+      if (!anyMatch) {
+        return `Số đo trên hình vẽ (${uniqueSvgNums.join(", ")}) không khớp với số liệu trong câu hỏi`;
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Evaluates whether a single <svg>...</svg> block is complete and publication-grade.
- * Returns an array of defect reasons (empty array = valid & complete).
  */
 export function inspectSvgCompleteness(
   svgCode: string,
@@ -249,11 +528,20 @@ export function inspectSvgCompleteness(
     return reasons;
   }
 
+  const mismatch = isFigureMismatchedWithQuestion(raw, questionContext);
+  if (mismatch) {
+    reasons.push(mismatch);
+  }
+
+  const isParametric = /data-figure-type\s*=\s*["'][^"']+["']/i.test(raw);
+  if (isParametric) {
+    return reasons;
+  }
+
   if (!/viewBox\s*=\s*["'][^"']+["']/i.test(raw)) {
     reasons.push("Thiếu thuộc tính viewBox nên hình dễ bị cắt lệch");
   }
 
-  // Strip background white rect before counting actual drawing primitives
   const withoutBgRect = raw.replace(
     /<rect\b[^>]*width\s*=\s*["'](?:100%|\d+(?:\.\d+)?)["'][^>]*fill\s*=\s*["'](?:#fff|#ffffff|white|none)["'][^>]*\/?>/gi,
     ""
@@ -265,7 +553,6 @@ export function inspectSvgCompleteness(
     reasons.push(`Hình vẽ quá sơ sài (chỉ có ${primitives.length} nét/đối tượng hình học, cần >= 5)`);
   }
 
-  // Extract visible text labels inside <text>...</text>
   const textLabels: string[] = [];
   const textRe = /<text\b[^>]*>([\s\S]*?)<\/text>/gi;
   let tm: RegExpExecArray | null;
@@ -289,8 +576,8 @@ export function inspectSvgCompleteness(
     reasons.push("Chứa cú pháp LaTeX ($...$ hoặc \\frac) bên trong thẻ <text> của SVG");
   }
 
-  // Check coverage of expected geometric vertices / axes from the question text
-  const expectedLabels = extractExpectedGeometricLabels(questionContext);
+  const cleanContext = stripVisualMarkupFromQuestion(questionContext);
+  const expectedLabels = extractExpectedGeometricLabels(cleanContext);
   if (expectedLabels.length >= 3) {
     const labelSet = new Set(
       textLabels.flatMap((t) =>
@@ -302,10 +589,8 @@ export function inspectSvgCompleteness(
     );
     const missing = expectedLabels.filter((lbl) => {
       if (labelSet.has(lbl)) return false;
-      // Also allow label appearing as substring in e.g. "S(0;0)" or "(O)"
       return !textLabels.some((t) => t.replace(/[′’`]/g, "'").includes(lbl));
     });
-    // Flag if >= 2 major vertices/labels (or >= 35% of expected vertices) are missing
     if (missing.length >= 2 && missing.length / expectedLabels.length >= 0.34) {
       reasons.push(
         `Thiếu nhãn đỉnh/trục quan trọng so với đề bài: ${missing.join(", ")}`
@@ -313,24 +598,21 @@ export function inspectSvgCompleteness(
     }
   }
 
-  // 3D solid check: if question describes a 3D solid (chóp / lăng trụ / hình hộp / lập phương / nón / trụ),
-  // ensure dashed hidden lines exist (stroke-dasharray)
   if (
     /(?:hình\s+chóp|lăng\s+trụ|hình\s+hộp|hình\s+lập\s+phương|hình\s+nón|hình\s+trụ|mặt\s+cầu|khối\s+chóp|tứ\s+diện)/i.test(
-      questionContext
+      cleanContext
     ) &&
     !/stroke-dasharray/i.test(raw)
   ) {
     reasons.push("Hình không gian 3D thiếu nét đứt (stroke-dasharray) cho các cạnh khuất/đường cao");
   }
 
-  // Coordinate-plane / function-graph check: catch axes-only SVGs or degenerate flat y = 0 curves
   const looksLikeGraphSvg =
     (textLabels.some((t) => t === "O") &&
       textLabels.some((t) => t === "x") &&
       textLabels.some((t) => t === "y")) ||
     /(?:đồ\s+thị\s+hàm\s+số|hình\s+thang\s+cong|tiệm\s+cận|parabol|hệ\s+trục\s+tọa\s+độ\s+Oxy)/i.test(
-      questionContext
+      cleanContext
     );
 
   if (looksLikeGraphSvg) {
@@ -339,7 +621,6 @@ export function inspectSvgCompleteness(
     for (const pm of pathMatches) {
       const tag = pm[0];
       const dAttr = pm[1];
-      // Skip dashed asymptotes / grid lines when checking for the actual function curve
       if (/stroke-dasharray/i.test(tag)) continue;
       const coords = Array.from(dAttr.matchAll(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/g));
       if (coords.length >= 3) {
@@ -355,7 +636,6 @@ export function inspectSvgCompleteness(
         }
       }
     }
-    // Also accept large circle/ellipse/polyline/slanted line if it's a circle/line graph in Oxy
     if (!hasNonFlatCurve) {
       const largeShapes = Array.from(raw.matchAll(/<(?:circle|ellipse)\b[^>]*>/gi)).some((m) => {
         const rM = m[0].match(/\brx?\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
@@ -390,23 +670,57 @@ export function inspectSvgCompleteness(
   return reasons;
 }
 
-/**
- * Splits examMarkdown into question blocks and finds:
- * 1. Existing <svg> blocks that fail completeness audit
- * 2. Questions that explicitly require an SVG (either from blueprint or phrases like "như hình vẽ", "hình bên")
- *    yet have NO <svg> at all.
- */
+function normalizeSectionBucket(rawSection: string): string {
+  const s = String(rawSection || "")
+    .replace(/[*#`_<>\/]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!s) return "";
+  if (/(?:phần\s*iv\b|phần\s*4\b|\btự\s*luận\b)/i.test(s)) return "part4";
+  if (/(?:phần\s*iii\b|phần\s*3\b|trả\s*lời\s*ngắn)/i.test(s)) return "part3";
+  if (/(?:phần\s*ii\b|phần\s*2\b|đúng\s*[-/–]?\s*sai)/i.test(s)) return "part2";
+  if (/(?:phần\s*i\b|phần\s*1\b|nhiều\s*phương\s*án|trắc\s*nghiệm\s*khách\s*quan|trắc\s*nghiệm\s*4)/i.test(s)) {
+    return "part1";
+  }
+  if (/^a\.\s*trắc\s*nghiệm/i.test(s)) return "part1";
+  if (/^b\.\s*tự\s*luận/i.test(s)) return "part4";
+  return s.slice(0, 32);
+}
+
 export interface QuestionBlock {
   index: number;
   header: string;
+  sectionLabel: string;
+  sectionBucket: string;
   qNumber: number | null;
   startIndex: number;
   endIndex: number;
   content: string;
 }
 
+const SECTION_HEADING_SCAN_RE =
+  /(?:^|\n)[ \t]*(?:#{1,4}[ \t]*|\*{0,2}|<strong>)?(?:(PHẦN\s*(?:IV|I{1,3}|[1-4]|TỰ\s*LUẬN|TRẮC\s*NGHIỆM)[^\n]{0,110})|((?:A|B)\.\s*(?:TRẮC\s*NGHIỆM|TỰ\s*LUẬN)[^\n]{0,90}))/gi;
+
 export function splitExamIntoQuestionBlocks(examMarkdown: string): QuestionBlock[] {
   const md = String(examMarkdown || "");
+
+  const sectionPositions: Array<{ idx: number; label: string; bucket: string }> = [];
+  const secRe = new RegExp(SECTION_HEADING_SCAN_RE.source, "gi");
+  let sm: RegExpExecArray | null;
+  while ((sm = secRe.exec(md)) !== null) {
+    const startPos = sm[0].startsWith("\n") ? sm.index + 1 : sm.index;
+    const label = (sm[1] || sm[2] || sm[0])
+      .replace(/[*#`_<>\/]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    sectionPositions.push({
+      idx: startPos,
+      label,
+      bucket: normalizeSectionBucket(label)
+    });
+  }
+
   const headerRe =
     /(?:^|\n)[ \t]*(?:<strong>|\*{1,2})?(?:Câu|Bài)\s+(\d+)\b[^\n]*/gi;
   const starts: Array<{ idx: number; header: string; qNum: number }> = [];
@@ -423,10 +737,32 @@ export function splitExamIntoQuestionBlocks(examMarkdown: string): QuestionBlock
   const blocks: QuestionBlock[] = [];
   for (let i = 0; i < starts.length; i++) {
     const cur = starts[i];
-    const nextIdx = i + 1 < starts.length ? starts[i + 1].idx : md.length;
+    let nextIdx = i + 1 < starts.length ? starts[i + 1].idx : md.length;
+
+    const nextSec = sectionPositions.find((sp) => sp.idx > cur.idx && sp.idx < nextIdx);
+    if (nextSec) {
+      nextIdx = nextSec.idx;
+    }
+    const endMarkerRel = md.slice(cur.idx, nextIdx).search(/\n[ \t]*---\s*HẾT\s*---/i);
+    if (endMarkerRel !== -1) {
+      nextIdx = cur.idx + endMarkerRel;
+    }
+
+    let activeSecLabel = "";
+    let activeSecBucket = "";
+    for (let s = sectionPositions.length - 1; s >= 0; s--) {
+      if (sectionPositions[s].idx <= cur.idx) {
+        activeSecLabel = sectionPositions[s].label;
+        activeSecBucket = sectionPositions[s].bucket;
+        break;
+      }
+    }
+
     blocks.push({
       index: i,
       header: cur.header,
+      sectionLabel: activeSecLabel,
+      sectionBucket: activeSecBucket,
       qNumber: cur.qNum || null,
       startIndex: cur.idx,
       endIndex: nextIdx,
@@ -434,6 +770,178 @@ export function splitExamIntoQuestionBlocks(examMarkdown: string): QuestionBlock
     });
   }
   return blocks;
+}
+
+export interface SanitizeExamFiguresResult {
+  markdown: string;
+  removedCount: number;
+  duplicateBlocks: number[];
+  mismatchedBlocks: number[];
+}
+
+export function sanitizeAndDeduplicateExamFigures(
+  examMarkdown: string,
+  _blueprintItems: Array<any> = []
+): SanitizeExamFiguresResult {
+  if (!examMarkdown) {
+    return { markdown: examMarkdown, removedCount: 0, duplicateBlocks: [], mismatchedBlocks: [] };
+  }
+
+  const blocks = splitExamIntoQuestionBlocks(examMarkdown);
+  if (blocks.length === 0) {
+    return {
+      markdown: resolveRealWorldFiguresInText(examMarkdown, false),
+      removedCount: 0,
+      duplicateBlocks: [],
+      mismatchedBlocks: []
+    };
+  }
+
+  const seenExamFingerprints = new Set<string>();
+  const duplicateBlocks: number[] = [];
+  const mismatchedBlocks: number[] = [];
+  let removedCount = 0;
+  const rewrittenBlocks: Array<{ start: number; end: number; newContent: string }> = [];
+
+  for (const block of blocks) {
+    let blockContent = resolveRealWorldFiguresInText(block.content, false);
+    const figs = extractAllQuestionFigures(blockContent);
+    if (figs.length > 0) {
+      const seenInsideBlock = new Set<string>();
+      const toRemove: Array<{ start: number; end: number }> = [];
+
+      for (const fig of figs) {
+        if (!fig.svgCode || !/^<svg\b/i.test(fig.svgCode)) {
+          toRemove.push({ start: fig.start, end: fig.end });
+          removedCount++;
+          continue;
+        }
+
+        const mismatchReason = isFigureMismatchedWithQuestion(fig.svgCode, blockContent);
+        if (mismatchReason) {
+          toRemove.push({ start: fig.start, end: fig.end });
+          removedCount++;
+          if (!mismatchedBlocks.includes(block.index)) {
+            mismatchedBlocks.push(block.index);
+          }
+          continue;
+        }
+
+        const fp = computeSvgFingerprint(fig.svgCode);
+        if (fp) {
+          if (seenInsideBlock.has(fp)) {
+            toRemove.push({ start: fig.start, end: fig.end });
+            removedCount++;
+            continue;
+          }
+          if (seenExamFingerprints.has(fp)) {
+            toRemove.push({ start: fig.start, end: fig.end });
+            removedCount++;
+            if (!duplicateBlocks.includes(block.index)) {
+              duplicateBlocks.push(block.index);
+            }
+            continue;
+          }
+          seenInsideBlock.add(fp);
+          seenExamFingerprints.add(fp);
+        }
+      }
+
+      if (toRemove.length > 0) {
+        toRemove.sort((a, b) => b.start - a.start);
+        for (const r of toRemove) {
+          blockContent = blockContent.slice(0, r.start) + blockContent.slice(r.end);
+        }
+        blockContent = blockContent.replace(/\n{3,}/g, "\n\n");
+      }
+    }
+
+    if (blockContent !== block.content) {
+      rewrittenBlocks.push({
+        start: block.startIndex,
+        end: block.endIndex,
+        newContent: blockContent
+      });
+    }
+  }
+
+  let out = examMarkdown;
+  for (let i = rewrittenBlocks.length - 1; i >= 0; i--) {
+    const rw = rewrittenBlocks[i];
+    out = out.slice(0, rw.start) + rw.newContent + out.slice(rw.end);
+  }
+
+  return {
+    markdown: out.replace(/\n{3,}/g, "\n\n"),
+    removedCount,
+    duplicateBlocks,
+    mismatchedBlocks
+  };
+}
+
+export function sanitizeSimilarExamQuestionsVisuals<
+  T extends { id?: any; content?: string; solution?: string }
+>(questions: T[]): T[] {
+  if (!Array.isArray(questions) || questions.length === 0) return questions;
+  const seenExamFingerprints = new Set<string>();
+
+  return questions.map((q) => {
+    let content = typeof q.content === "string" ? q.content : "";
+    let solution = typeof q.solution === "string" ? q.solution : "";
+
+    if (content) {
+      content = resolveRealWorldFiguresInText(content, false);
+      const figs = extractAllQuestionFigures(content);
+      if (figs.length > 0) {
+        const seenInQ = new Set<string>();
+        const toRemove: Array<{ start: number; end: number }> = [];
+        for (const fig of figs) {
+          if (!fig.svgCode || !/^<svg\b/i.test(fig.svgCode)) {
+            toRemove.push({ start: fig.start, end: fig.end });
+            continue;
+          }
+          if (isFigureMismatchedWithQuestion(fig.svgCode, content)) {
+            toRemove.push({ start: fig.start, end: fig.end });
+            continue;
+          }
+          const fp = computeSvgFingerprint(fig.svgCode);
+          if (fp) {
+            if (seenInQ.has(fp) || seenExamFingerprints.has(fp)) {
+              toRemove.push({ start: fig.start, end: fig.end });
+              continue;
+            }
+            seenInQ.add(fp);
+            seenExamFingerprints.add(fp);
+          }
+        }
+        if (toRemove.length > 0) {
+          toRemove.sort((a, b) => b.start - a.start);
+          for (const r of toRemove) {
+            content = content.slice(0, r.start) + content.slice(r.end);
+          }
+          content = content.replace(/\n{3,}/g, "\n\n").trim();
+        }
+      }
+    }
+
+    if (solution && /\[REALWORLD_FIG:/i.test(solution)) {
+      const marker = "@@SOL_CTX_SPLIT@@";
+      const resolvedCombo = resolveRealWorldFiguresInText(
+        `${stripVisualMarkupFromQuestion(content)}\n${marker}\n${solution}`,
+        false
+      );
+      const splitIdx = resolvedCombo.indexOf(marker);
+      if (splitIdx !== -1) {
+        solution = resolvedCombo.slice(splitIdx + marker.length).trim();
+      }
+    }
+
+    return {
+      ...q,
+      content,
+      ...(typeof q.solution === "string" ? { solution } : {})
+    };
+  });
 }
 
 export interface SvgRepairTask {
@@ -447,29 +955,63 @@ export interface SvgRepairTask {
   reasons: string[];
 }
 
-const QUESTION_REFERS_TO_FIGURE_RE =
-  /(?:như\s+hình\s+vẽ|hình\s+vẽ\s+(?:bên|dưới|sau)|hình\s+bên|đồ\s+thị\s+(?:hàm\s+số\s+)?(?:như\s+hình|bên\s+dưới|sau\s+đây)|mô\s+hình\s+như\s+hình|xem\s+hình\s+vẽ|hình\s+minh\s+họa\s+(?:bên|dưới|sau))/i;
+function isBlockSemanticallyCompatibleWithVisualBp(
+  blockContent: string,
+  bpItem: { topic?: string; subtopic?: string; visual_description?: string }
+): boolean {
+  const cleanQ = stripVisualMarkupFromQuestion(blockContent);
+  if (QUESTION_REFERS_TO_FIGURE_RE.test(cleanQ)) return true;
 
-/**
- * Audits all SVGs and SVG-requiring questions in examMarkdown and produces targeted repair tasks.
- */
+  const bpMeta = `${bpItem.topic || ""} ${bpItem.subtopic || ""} ${bpItem.visual_description || ""}`;
+  const bpIs3D = SOLID_3D_CUE_RE.test(bpMeta);
+  const bpIsGraph = GRAPH_2D_CUE_RE.test(bpMeta);
+  const bpIsGeom2D = GEOM_2D_CUE_RE.test(bpMeta);
+  const bpIsProb = PROB_TREE_CUE_RE.test(bpMeta);
+  const bpIsStats = STATS_CHART_CUE_RE.test(bpMeta);
+
+  if (bpIs3D) return SOLID_3D_CUE_RE.test(cleanQ);
+  if (bpIsGraph) return GRAPH_2D_CUE_RE.test(cleanQ);
+  if (bpIsGeom2D) return GEOM_2D_CUE_RE.test(cleanQ) || SOLID_3D_CUE_RE.test(cleanQ);
+  if (bpIsProb) return PROB_TREE_CUE_RE.test(cleanQ);
+  if (bpIsStats) return STATS_CHART_CUE_RE.test(cleanQ);
+
+  return (
+    SOLID_3D_CUE_RE.test(cleanQ) ||
+    GRAPH_2D_CUE_RE.test(cleanQ) ||
+    GEOM_2D_CUE_RE.test(cleanQ) ||
+    PROB_TREE_CUE_RE.test(cleanQ) ||
+    STATS_CHART_CUE_RE.test(cleanQ)
+  );
+}
+
 export function auditExamMarkdownSvgs(
   examMarkdown: string,
   blueprintItems: Array<{
     id?: string;
+    section?: string;
     topic?: string;
+    subtopic?: string;
     requires_svg?: boolean;
     visual_description?: string;
     visual_elements?: string[];
-  }> = []
+  }> = [],
+  flaggedBlockIndices?: Set<number>
 ): SvgRepairTask[] {
   const tasks: SvgRepairTask[] = [];
   const blocks = splitExamIntoQuestionBlocks(examMarkdown);
   if (blocks.length === 0) return tasks;
 
-  // Map blueprint items that require SVG by numeric question number or order
-  const svgBlueprintItems = blueprintItems.filter(
-    (it) =>
+  const svgBlueprintItems = blueprintItems
+    .map((it, idx) => ({
+      item: it,
+      bpIndex: idx,
+      sectionBucket: normalizeSectionBucket(`${it?.section || ""} ${it?.id || ""}`),
+      qNum: (() => {
+        const m = String(it?.id || "").match(/(?:Câu|Bài)\s*(\d+)\b/i);
+        return m ? Number(m[1]) : null;
+      })()
+    }))
+    .filter(({ item: it }) =>
       Boolean(it?.requires_svg) ||
       Boolean(
         it?.visual_description &&
@@ -480,30 +1022,50 @@ export function auditExamMarkdownSvgs(
             it.visual_description
           )
       )
-  );
+    );
 
+  const usedBlueprintIndices = new Set<number>();
   const findMatchingBlueprintItem = (block: QuestionBlock) => {
-    if (svgBlueprintItems.length === 0) return undefined;
-    const qNum = block.qNumber;
-    // Match by question number inside blueprint item id (e.g., "Câu 5", "Bài 4", "Phần I - Câu 8")
-    if (qNum !== null) {
-      const byNum = svgBlueprintItems.find((it) => {
-        const idNumMatch = String(it.id || "").match(/(?:Câu|Bài)\s*(\d+)\b/i);
-        return idNumMatch && Number(idNumMatch[1]) === qNum;
-      });
-      if (byNum) return byNum;
+    if (svgBlueprintItems.length === 0 || block.qNumber === null) return undefined;
+
+    const exactMatch = svgBlueprintItems.find(
+      (entry) =>
+        !usedBlueprintIndices.has(entry.bpIndex) &&
+        entry.qNum === block.qNumber &&
+        Boolean(block.sectionBucket) &&
+        Boolean(entry.sectionBucket) &&
+        entry.sectionBucket === block.sectionBucket &&
+        isBlockSemanticallyCompatibleWithVisualBp(block.content, entry.item)
+    );
+    if (exactMatch) {
+      usedBlueprintIndices.add(exactMatch.bpIndex);
+      return exactMatch.item;
     }
+
+    const fallbackMatch = svgBlueprintItems.find(
+      (entry) =>
+        !usedBlueprintIndices.has(entry.bpIndex) &&
+        entry.qNum === block.qNumber &&
+        (!block.sectionBucket || !entry.sectionBucket) &&
+        isBlockSemanticallyCompatibleWithVisualBp(block.content, entry.item)
+    );
+    if (fallbackMatch) {
+      usedBlueprintIndices.add(fallbackMatch.bpIndex);
+      return fallbackMatch.item;
+    }
+
     return undefined;
   };
 
   for (const block of blocks) {
-    const svgMatches = block.content.match(/<svg\b[\s\S]*?<\/svg>/gi) || [];
+    const figs = extractAllQuestionFigures(block.content);
     const matchedBp = findMatchingBlueprintItem(block);
-    const refersToFigure = QUESTION_REFERS_TO_FIGURE_RE.test(block.content);
+    const cleanText = stripVisualMarkupFromQuestion(block.content);
+    const refersToFigure = QUESTION_REFERS_TO_FIGURE_RE.test(cleanText);
+    const wasFlagged = Boolean(flaggedBlockIndices?.has(block.index));
 
-    // Check unclosed <svg> tag inside this block
     const hasOpenSvg = /<svg\b/i.test(block.content);
-    if (hasOpenSvg && svgMatches.length === 0) {
+    if (hasOpenSvg && figs.length === 0) {
       tasks.push({
         kind: "replace_existing",
         blockIndex: block.index,
@@ -517,16 +1079,16 @@ export function auditExamMarkdownSvgs(
       continue;
     }
 
-    if (svgMatches.length > 0) {
-      for (const svgCode of svgMatches) {
-        const reasons = inspectSvgCompleteness(svgCode, block.content);
+    if (figs.length > 0) {
+      for (const fig of figs) {
+        const reasons = inspectSvgCompleteness(fig.svgCode, block.content);
         if (reasons.length > 0) {
           tasks.push({
             kind: "replace_existing",
             blockIndex: block.index,
             questionHeader: block.header,
             questionText: block.content,
-            existingSvg: svgCode,
+            existingSvg: fig.raw,
             visualDescription: matchedBp?.visual_description,
             visualElements: matchedBp?.visual_elements,
             reasons
@@ -534,6 +1096,18 @@ export function auditExamMarkdownSvgs(
         }
       }
     } else if (refersToFigure || matchedBp?.requires_svg) {
+      const reasons: string[] = [];
+      if (wasFlagged) {
+        reasons.push(
+          "Hình cũ bị trùng lặp hoặc không khớp câu hỏi nên đã bị gỡ — BẮT BUỘC dựng hình RIÊNG khớp 100% giả thiết & số liệu câu này"
+        );
+      } else if (matchedBp?.requires_svg) {
+        reasons.push(
+          `Blueprint yêu cầu hình vẽ (${matchedBp.id || block.header}) nhưng câu hỏi chưa có hình minh họa`
+        );
+      } else {
+        reasons.push("Câu hỏi có nhắc tới hình vẽ/đồ thị nhưng chưa chèn hình minh họa");
+      }
       tasks.push({
         kind: "insert_missing",
         blockIndex: block.index,
@@ -541,11 +1115,7 @@ export function auditExamMarkdownSvgs(
         questionText: block.content,
         visualDescription: matchedBp?.visual_description,
         visualElements: matchedBp?.visual_elements,
-        reasons: [
-          matchedBp?.requires_svg
-            ? `Blueprint yêu cầu hình vẽ (${matchedBp.id || block.header}) nhưng đề mới chưa có thẻ <svg>`
-            : "Câu hỏi có nhắc tới hình vẽ/đồ thị nhưng chưa chèn thẻ <svg>"
-        ]
+        reasons
       });
     }
   }
@@ -553,9 +1123,6 @@ export function auditExamMarkdownSvgs(
   return tasks;
 }
 
-/**
- * Extracts and cleans a single <svg>...</svg> from an AI SVG-synthesis response.
- */
 export function extractCleanSvgBlock(rawAiResponse: string): string | null {
   if (!rawAiResponse) return null;
   let s = String(rawAiResponse)
@@ -571,7 +1138,6 @@ export function extractCleanSvgBlock(rawAiResponse: string): string | null {
   if (!/viewBox\s*=/i.test(svg)) {
     svg = svg.replace(/^<svg\b/i, '<svg viewBox="0 0 440 320"');
   }
-  // Remove stray $ delimiters and raw LaTeX commands inside <text>...</text> if any slipped through
   svg = svg.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi, (_full, attrs, inner) => {
     let cleaned = String(inner).replace(/\$/g, "");
     cleaned = cleaned
@@ -596,10 +1162,44 @@ export function extractCleanSvgBlock(rawAiResponse: string): string | null {
   return svg;
 }
 
-/**
- * Compacts any <svg>...</svg> occurring inside a Markdown table line onto one line
- * so Markdown table rows are never broken.
- */
+export function extractAndResolveRepairVisual(
+  rawAiResponse: string,
+  questionContext: string
+): { markup: string; decodedSvg: string; isParametric: boolean } | null {
+  if (!rawAiResponse) return null;
+  const cleanedResp = String(rawAiResponse)
+    .replace(/```(?:json|svg|xml|html|text)?\s*/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  if (/\[REALWORLD_FIG:/i.test(cleanedResp)) {
+    const marker = "@@REPAIR_FIG_CTX@@";
+    const combo = `${stripVisualMarkupFromQuestion(questionContext)}\n${marker}\n${cleanedResp}`;
+    const resolved = resolveRealWorldFiguresInText(combo, false);
+    const splitIdx = resolved.indexOf(marker);
+    const tail = splitIdx !== -1 ? resolved.slice(splitIdx + marker.length) : resolved;
+    const figs = extractAllQuestionFigures(tail);
+    if (figs.length > 0 && figs[0].svgCode && /^<svg\b/i.test(figs[0].svgCode)) {
+      return {
+        markup: figs[0].raw,
+        decodedSvg: figs[0].svgCode,
+        isParametric: true
+      };
+    }
+  }
+
+  const rawSvg = extractCleanSvgBlock(cleanedResp);
+  if (rawSvg) {
+    return {
+      markup: rawSvg,
+      decodedSvg: rawSvg,
+      isParametric: false
+    };
+  }
+
+  return null;
+}
+
 export function compactInlineTableSvgs(markdown: string): string {
   if (!markdown || !/<svg\b/i.test(markdown)) return markdown;
   return markdown.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svg, offset) => {
@@ -612,9 +1212,6 @@ export function compactInlineTableSvgs(markdown: string): string {
   });
 }
 
-/**
- * Applies repaired/synthesized SVG blocks back into examMarkdown safely.
- */
 export function applySvgRepairsToExamMarkdown(
   examMarkdown: string,
   repairs: Array<{ task: SvgRepairTask; newSvg: string }>
@@ -623,7 +1220,6 @@ export function applySvgRepairsToExamMarkdown(
   const blocks = splitExamIntoQuestionBlocks(examMarkdown);
   if (blocks.length === 0) return examMarkdown;
 
-  // Apply replacements from last block to first so earlier string indices stay valid
   const sorted = [...repairs].sort((a, b) => b.task.blockIndex - a.task.blockIndex);
   let updated = examMarkdown;
 
@@ -635,11 +1231,15 @@ export function applySvgRepairsToExamMarkdown(
     if (task.kind === "replace_existing" && task.existingSvg) {
       if (newBlockContent.includes(task.existingSvg)) {
         newBlockContent = newBlockContent.replace(task.existingSvg, `\n\n${newSvg}\n\n`);
+      } else if (/<svg-wrapper\b/i.test(newBlockContent)) {
+        newBlockContent = newBlockContent.replace(
+          new RegExp(SVG_WRAPPER_TAG_RE.source, "i"),
+          `\n\n${newSvg}\n\n`
+        );
       } else {
         newBlockContent = newBlockContent.replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/i, `\n\n${newSvg}\n\n`);
       }
     } else {
-      // Insert cleanly right before multiple-choice A. or true/false a) if present, else at end of question stem
       const optionSplitMatch = newBlockContent.match(
         /\n[ \t]*(?:(?:\*{0,2}|<strong>)A\.|(?:\*{0,2}|<strong>)a\)|a\))/
       );
