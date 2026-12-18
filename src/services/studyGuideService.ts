@@ -1,6 +1,16 @@
 import mammoth from 'mammoth';
 import { apiFetch } from '../lib/apiFetch';
 import type { ProvincialExamTemplate, MatrixCellSpec } from '../data/provincialExamTemplates2026';
+import {
+  unflattenMarkdownTables,
+  embedBbtSvgsInText,
+  autoEnrichTextWithVisuals,
+  generateFunctionGraphSvg,
+  generateBbtSvg,
+  analyzeFunctionToBbt,
+  syntheticBbtFromQuestion,
+  generateSyntheticGraphSvg,
+} from '../lib/bbtRenderer';
 
 export type StudyGuideQuestionFormat =
   | 'TN nhiều lựa chọn'
@@ -1219,6 +1229,273 @@ function hydrateBriefTableIntoSolutionMap(
   }
 }
 
+const MENTIONS_GIVEN_BBT_RE =
+  /(?:(?:có|cho|với|theo|từ|nhìn\s*vào|dựa\s*vào|quan\s*sát)\s+(?:bảng\s*(?:biến\s*thiên|xét\s*dấu)|\bBBT\b)|(?:bảng\s*(?:biến\s*thiên|xét\s*dấu)|\bBBT\b)\s*(?:(?:như\s*)?(?:sau|sau\s*đây|dưới\s*đây|bên\s*dưới|ở\s*dưới|hình\s*(?:bên|vẽ)|trên)|:|của\s*hàm\s*số[^.?\n]*:))/i;
+
+const ASKS_TO_DRAW_BBT_ONLY_RE =
+  /(?:lập\s*bảng\s*biến\s*thiên|vẽ\s*bảng\s*biến\s*thiên|khảo\s*sát\s*sự\s*biến\s*thiên)/i;
+
+const MENTIONS_GIVEN_GRAPH_RE =
+  /(?:đồ\s*thị\s*(?:của\s*hàm\s*số\s*[^.?\n]{0,36}\s*)?(?:như\s*hình|ở\s*hình|trong\s*hình|hình\s*(?:bên|vẽ)|sau\s*đây|dưới\s*đây|bên\s*dưới|sau\s*:)|đường\s*cong\s*(?:ở\s*hình|trong\s*hình|hình\s*(?:bên|vẽ)|bên\s*dưới|dưới\s*đây|sau)|(?:cho|có|dựa\s*vào|từ|quan\s*sát)\s+đồ\s*thị\s*(?:hàm\s*số\s*)?(?:như\s*hình|ở\s*hình|hình\s*(?:bên|vẽ)|sau|dưới\s*đây|bên\s*dưới|\$?y\s*=\s*f\s*\(\s*x\s*\)\$?)|hình\s*vẽ\s*(?:bên|dưới\s*đây|sau)|hình\s*bên\s*(?:là|biểu\s*diễn|cho|mô\s*tả)|là\s*đồ\s*thị\s*của\s*hàm\s*số)/i;
+
+const NON_FUNCTION_GRAPH_TOPIC_RE =
+  /(?:hình\s*chóp|lăng\s*trụ|tứ\s*diện|tam\s*giác|hình\s*vuông|hình\s*chữ\s*nhật|hình\s*thang\s*cong|hình\s*thang|đường\s*tròn|mặt\s*cầu|hình\s*nón|hình\s*trụ|con\s*lắc|vận\s*động\s*viên|mẫu\s*số\s*liệu|bảng\s*tần\s*số|phân\s*bố\s*xác\s*suất|biến\s*ngẫu\s*nhiên|biểu\s*đồ\s*(?:cột|tròn|tần\s*số|hình\s*quạt))/i;
+
+const PLACEHOLDER_VISUAL_TAG_RE =
+  /!\[([^\]]*)\]\([^)]*\)|<img[^>]*src=["'](?!data:|http|\/)[^"']*["'][^>]*>|\[(?:HINH_ANH|BBT|Hình\s*vẽ|Bảng\s*biến\s*thiên|Đồ\s*thị(?:\s*hàm\s*số)?)(?:\[[^\]]*\]|[^\]])*\]/gi;
+
+function encodeSvgToDataAttr(svg: string): string {
+  if (!svg) return '';
+  return typeof btoa !== 'undefined'
+    ? btoa(encodeURIComponent(svg))
+    : Buffer.from(encodeURIComponent(svg), 'utf8').toString('base64');
+}
+
+function hasEmbeddedVisual(text: string): boolean {
+  return (
+    text.includes('svg-wrapper') ||
+    text.includes('<img') ||
+    text.includes('data:image/') ||
+    text.includes('<svg') ||
+    text.includes('\\begin{tikzpicture}')
+  );
+}
+
+function cleanFormulaCandidate(raw: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^\$+|\$+$/g, '')
+    .replace(/^(?:y|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\))\s*=\s*/i, '')
+    .replace(/[.;,]+$/, '')
+    .trim();
+}
+
+function insertSvgTagIntoQuestion(block: string, svgTag: string, anchorPattern?: RegExp): string {
+  const placeholderRe = new RegExp(PLACEHOLDER_VISUAL_TAG_RE.source, 'gi');
+  if (placeholderRe.test(block)) {
+    return block.replace(placeholderRe, `\n\n${svgTag}\n\n`);
+  }
+  const optionStartRe = /(\n\s*(?:\*{0,2}|[-*•]\s*)?(?:A[.)]|a\))\*{0,2}\s+)/;
+  if (optionStartRe.test(block)) {
+    return block.replace(optionStartRe, `\n\n${svgTag}\n\n$1`);
+  }
+  if (anchorPattern && anchorPattern.test(block)) {
+    return block.replace(anchorPattern, `$1\n\n${svgTag}\n\n`);
+  }
+  return `${block.trim()}\n\n${svgTag}`;
+}
+
+function extractMcOptionsFromBlock(block: string): string[] {
+  const lines = (block || '').replace(/\r\n/g, '\n').split('\n');
+  const opts: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:[-*•]\s*)?\*{0,2}[A-D][.)]\*{0,2}\s+/.test(trimmed)) {
+      opts.push(trimmed.replace(/^(?:[-*•]\s*)?\*{0,2}([A-D][.)])\*{0,2}\s+/, '$1 '));
+    }
+  }
+  return opts;
+}
+
+function extractPlottableExpressionFromOption(opt: string): string | null {
+  const stripped = (opt || '')
+    .replace(/^(?:[-*•]\s*)?\*{0,2}[A-Da-d][.)]\*{0,2}\s*/, '')
+    .trim();
+  const explicitMatch =
+    stripped.match(/(?:y|f\s*\(\s*x\s*\))\s*=\s*([^,;.\n$]+)/i) ||
+    stripped.match(/\$([^$]+)\$/);
+  const candidate = cleanFormulaCandidate(explicitMatch ? explicitMatch[1] : stripped);
+  if (!candidate || !/[xX]/.test(candidate)) return null;
+  if (/(?:nào|đồng\s*biến|nghịch\s*biến|cực\s*đại|cực\s*tiểu|tiệm\s*cận)/i.test(candidate)) {
+    return null;
+  }
+  return candidate;
+}
+
+/**
+ * Ensures every Study Guide question that includes a Markdown BBT table, explicit
+ * `[GRAPH_FUNC: ...]` / `[BBT_FUNC: ...]` tag, or references a BBT / function graph
+ * renders a valid, decodable `<svg-wrapper data-svg="...">` in preview AND Word export.
+ */
+export function enrichStudyGuideQuestionVisuals(
+  questionBody: string,
+  _format: StudyGuideQuestionFormat,
+  matchedSolution?: string
+): string {
+  if (!questionBody || !questionBody.trim()) return questionBody;
+
+  // 1. Convert any Markdown BBT tables (even flattened onto 1 line) to vector SVG wrappers
+  let processed = embedBbtSvgsInText(unflattenMarkdownTables(questionBody));
+
+  // 2. Resolve explicit [GRAPH_FUNC: ...] tags emitted by AI
+  processed = processed.replace(/\[GRAPH_FUNC\s*:\s*([^\]]+)\]/gi, (_full, rawExpr: string) => {
+    const expr = cleanFormulaCandidate(rawExpr);
+    if (!expr) return '';
+    try {
+      const svg = generateFunctionGraphSvg(expr, processed);
+      if (svg) {
+        const b64 = encodeSvgToDataAttr(svg);
+        if (b64) return `\n\n<svg-wrapper data-svg="${b64}"></svg-wrapper>\n\n`;
+      }
+    } catch {
+      // fall through to strip broken tag
+    }
+    return '';
+  });
+
+  // 3. Resolve explicit [BBT_FUNC: ...] tags emitted by AI
+  processed = processed.replace(/\[BBT_FUNC\s*:\s*([^\]]+)\]/gi, (_full, rawExpr: string) => {
+    const expr = cleanFormulaCandidate(rawExpr);
+    if (!expr) return '';
+    try {
+      const bbt = analyzeFunctionToBbt(expr);
+      if (bbt) {
+        const svg = generateBbtSvg(bbt);
+        if (svg) {
+          const b64 = encodeSvgToDataAttr(svg);
+          if (b64) return `\n\n<svg-wrapper data-svg="${b64}"></svg-wrapper>\n\n`;
+        }
+      }
+    } catch {
+      // fall through to strip broken tag
+    }
+    return '';
+  });
+
+  if (hasEmbeddedVisual(processed)) {
+    return processed.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const isNonGraphTopic = NON_FUNCTION_GRAPH_TOPIC_RE.test(processed);
+  const needsBbt =
+    !isNonGraphTopic &&
+    MENTIONS_GIVEN_BBT_RE.test(processed) &&
+    !ASKS_TO_DRAW_BBT_ONLY_RE.test(processed);
+  const needsGraph = !isNonGraphTopic && MENTIONS_GIVEN_GRAPH_RE.test(processed);
+
+  if (!needsBbt && !needsGraph) {
+    return processed.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const extractedOptions = extractMcOptionsFromBlock(processed);
+
+  // 4. Delegate to shared autoEnrichTextWithVisuals (uses stem formula, matched solution, or synthetic BBT/graph)
+  try {
+    processed = autoEnrichTextWithVisuals(
+      processed,
+      false,
+      extractedOptions.length > 0 ? extractedOptions : undefined,
+      undefined,
+      matchedSolution
+    );
+  } catch {
+    // keep going to deterministic safety net below
+  }
+
+  // 5. Final Dangling-Visual Safety Net: never leave "có bảng biến thiên như sau" or "như hình vẽ bên" without a visual
+  if (!hasEmbeddedVisual(processed) && needsBbt) {
+    try {
+      const bbt = syntheticBbtFromQuestion(
+        processed,
+        extractedOptions.length > 0 ? extractedOptions : undefined
+      );
+      const svg = bbt ? generateBbtSvg(bbt) : '';
+      const b64 = encodeSvgToDataAttr(svg);
+      if (b64) {
+        processed = insertSvgTagIntoQuestion(
+          processed,
+          `<svg-wrapper data-svg="${b64}"></svg-wrapper>`,
+          /((?:bảng\s*(?:biến\s*thiên|xét\s*dấu)|\bBBT\b)[^:\n]*[:.)])/i
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!hasEmbeddedVisual(processed) && needsGraph) {
+    let graphSvg: string | null = null;
+    try {
+      graphSvg = generateSyntheticGraphSvg(
+        processed,
+        extractedOptions.length > 0 ? extractedOptions : undefined,
+        undefined,
+        matchedSolution
+      );
+    } catch {
+      graphSvg = null;
+    }
+
+    // If no solution was generated (e.g., default student-only mode), plot a valid option function if available
+    if (!graphSvg && extractedOptions.length > 0) {
+      for (const opt of extractedOptions) {
+        const expr = extractPlottableExpressionFromOption(opt);
+        if (!expr) continue;
+        try {
+          const svg = generateFunctionGraphSvg(expr, processed);
+          if (svg) {
+            graphSvg = svg;
+            break;
+          }
+        } catch {
+          // try next option
+        }
+      }
+    }
+
+    // Fallback representative curve for abstract y = f(x) graph-reading questions
+    if (!graphSvg) {
+      const lower = processed.toLowerCase();
+      const fallbackExpr =
+        lower.includes('tiệm cận') || lower.includes('phân thức') || lower.includes('ax+b')
+          ? '(2x-1)/(x-1)'
+          : lower.includes('trùng phương') || lower.includes('bậc 4') || lower.includes('bậc bốn')
+          ? 'x^4 - 2x^2'
+          : lower.includes('parabol') || lower.includes('bậc 2') || lower.includes('bậc hai')
+          ? 'x^2 - 2x - 1'
+          : 'x^3 - 3x + 1';
+      try {
+        graphSvg = generateFunctionGraphSvg(fallbackExpr, processed);
+      } catch {
+        graphSvg = null;
+      }
+    }
+
+    if (graphSvg) {
+      const b64 = encodeSvgToDataAttr(graphSvg);
+      if (b64) {
+        processed = insertSvgTagIntoQuestion(
+          processed,
+          `<svg-wrapper data-svg="${b64}"></svg-wrapper>`,
+          /((?:đồ\s*thị|đường\s*cong|hình\s*(?:bên|vẽ))[^:\n]*[:.)])/i
+        );
+      }
+    }
+  }
+
+  return processed.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function enrichStudyGuideSolutionVisuals(solutionBody: string): string {
+  if (!solutionBody || !solutionBody.trim()) return solutionBody;
+  let processed = embedBbtSvgsInText(unflattenMarkdownTables(solutionBody));
+  processed = processed.replace(/\[GRAPH_FUNC\s*:\s*([^\]]+)\]/gi, (_full, rawExpr: string) => {
+    const expr = cleanFormulaCandidate(rawExpr);
+    if (!expr) return '';
+    try {
+      const svg = generateFunctionGraphSvg(expr, processed);
+      if (svg) {
+        const b64 = encodeSvgToDataAttr(svg);
+        if (b64) return `\n\n<svg-wrapper data-svg="${b64}"></svg-wrapper>\n\n`;
+      }
+    } catch {
+      // strip broken tag
+    }
+    return '';
+  });
+  return processed.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export interface StudyGuideSectionProgress {
   generatedQuestions: number;
   targetQuestions: number;
@@ -1278,7 +1555,7 @@ export async function generateStudyGuideSection(params: {
   const batchSize = getOptimalBatchSize(item.dang_thuc, item.muc_do, effectiveSolutionMode);
 
   const formatGuideMap: Record<StudyGuideQuestionFormat, string> = {
-    'TN nhiều lựa chọn': `Mỗi câu hỏi trắc nghiệm nhiều lựa chọn trình bày phần dẫn trên 1 đoạn riêng, sau đó xuống dòng ghi ĐÚNG 4 phương án trên 4 dòng riêng biệt bắt đầu bằng **A.** , **B.** , **C.** , **D.** (chỉ có duy nhất 1 phương án đúng, các phương án nhiễu hợp lý; không nhắc "như hình vẽ bên" nếu không có bảng biến thiên/hình vẽ đi kèm).`,
+    'TN nhiều lựa chọn': `Mỗi câu hỏi trắc nghiệm nhiều lựa chọn trình bày phần dẫn trên 1 đoạn riêng, sau đó xuống dòng ghi ĐÚNG 4 phương án trên 4 dòng riêng biệt bắt đầu bằng **A.** , **B.** , **C.** , **D.** (chỉ có duy nhất 1 phương án đúng, các phương án nhiễu hợp lý; nếu câu hỏi dùng bảng biến thiên hoặc đồ thị thì BẮT BUỘC vẽ bảng biến thiên Markdown hoặc ghi thẻ [GRAPH_FUNC: ...] ngay trong phần dẫn, tuyệt đối không đặt 4 hình/BBT vào các phương án A, B, C, D).`,
     'Đúng-Sai': `Mỗi câu hỏi Đúng - Sai trình bày phần dẫn đề chung trên 1 đoạn riêng, sau đó xuống dòng ghi ĐÚNG 4 mệnh đề nhỏ trên 4 dòng riêng biệt bắt đầu bằng **a)** , **b)** , **c)** , **d)** (có cả mệnh đề Đúng và mệnh đề Sai phân hóa hợp lý theo mức độ ${item.muc_do}).`,
     'Trả lời ngắn': `Mỗi câu hỏi Trả lời ngắn trình bày rõ ràng trên từng đoạn riêng, yêu cầu học sinh tính ra kết quả số gọn đẹp (số nguyên hoặc số thập phân làm tròn rõ quy ước, tối đa 4 ký tự).`,
     'Tự luận': `Mỗi bài Tự luận trình bày đề bài chặt chẽ, rõ ràng yêu cầu cần chứng minh/tính toán, xuống dòng tách rõ các ý a), b) nếu có, phù hợp mức độ ${item.muc_do}.`,
@@ -1290,16 +1567,25 @@ export async function generateStudyGuideSection(params: {
   if (wantsSolutions) activeMarkers.push('===DAP_AN_VA_LOI_GIAI===');
 
   const systemInstruction = `Bạn là Giáo viên Giỏi & Chuyên gia Biên soạn Đề cương ôn tập chuẩn Chương trình GDPT 2018.
-QUY TẮC TOÁN HỌC, SỐ LƯỢNG & TRÌNH BÀY BẮT BUỘC:
+QUY TẮC TOÁN HỌC, HÌNH VẼ BBT/ĐỒ THỊ, SỐ LƯỢNG & TRÌNH BÀY BẮT BUỘC:
 1. Tất cả công thức, ký hiệu toán học, biến số đơn lẻ ($x$, $y$, $m$, $a$, $n$...) BẮT BUỘC đặt trong cặp dấu đô-la: $công_thức$ (nội dòng) hoặc $$công_thức$$ (khối riêng).
 2. Dùng cú pháp LaTeX chuẩn: \\sin, \\cos, \\tan, \\cot, \\frac{a}{b} (tuyệt đối KHÔNG dùng \\dfrac), \\sqrt{...}, \\pi, \\Leftrightarrow, \\Rightarrow, \\ge, \\le, \\in, \\infty.
 3. TUYỆT ĐỐI KHÔNG đặt chữ tiếng Việt có dấu bên trong cặp $...$ hoặc trong \\text{...} (ví dụ viết: "$u_n = u_1 + (n-1)d$ (với $n \\ge 2$)", không viết tiếng Việt trong dấu $).
 4. Giữ nguyên tiếng Việt UTF-8 chuẩn, tính toán chính xác 100% về mặt Toán học / chuyên môn và tự kiểm tra lại kỹ đáp số trước khi xuất.
-5. CHỐNG TÓM TẮT & ĐỦ 100% SỐ CÂU: BẮT BUỘC viết ĐẦY ĐỦ từng câu từ câu bắt đầu đến câu kết thúc được yêu cầu. TUYỆT ĐỐI CẤM dừng sớm, bỏ bớt câu, viết "..." hay ghi "(tương tự các câu trên)".
-6. Trình bày bằng Markdown thuần (KHÔNG bọc JSON, KHÔNG bọc khối \`\`\`markdown, KHÔNG dùng thẻ HTML inline) và PHÂN TÁCH CHÍNH XÁC bằng đúng ${activeMarkers.length === 1 ? 'dòng đánh dấu sau' : `${activeMarkers.length} dòng đánh dấu sau`}:
+5. QUY TẮC BẢNG BIẾN THIÊN (BBT) & ĐỒ THỊ HÀM SỐ (CỰC KỲ QUAN TRỌNG):
+   - Khi câu hỏi có đề cập đến bảng biến thiên / bảng xét dấu (ví dụ "Cho hàm số $y = f(x)$ có bảng biến thiên như sau:"), BẮT BUỘC phải vẽ đầy đủ bảng Markdown 3 dòng chuẩn ngay dưới phần dẫn (trước các phương án A, B, C, D hoặc a, b, c, d), ví dụ:
+| $x$ | $-\infty$ | | $-1$ | | $1$ | | $+\infty$ |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| $y'$ | | $+$ | $0$ | $-$ | $0$ | $+$ | |
+| $y$ | $-\infty$ | $\nearrow$ | $2$ | $\searrow$ | $-2$ | $\nearrow$ | $+\infty$ |
+   - Khi câu hỏi có đề cập đến đồ thị hàm số ("có đồ thị như hình vẽ bên", "đường cong ở hình bên là đồ thị của hàm số nào..."), BẮT BUỘC chèn đúng 1 dòng thẻ [GRAPH_FUNC: <biểu thức đại số theo x>] ngay dưới phần dẫn (ví dụ: [GRAPH_FUNC: x^3 - 3x + 1] hoặc [GRAPH_FUNC: (2x-1)/(x-1)]), biểu thức này phải KHỚP 100% với đề bài và đáp án đúng để hệ thống tự động vẽ hình vector SVG chính xác.
+   - TUYỆT ĐỐI KHÔNG viết "có bảng biến thiên như sau:" hoặc "như hình vẽ bên" mà bỏ trống không vẽ bảng Markdown BBT hay không chèn thẻ [GRAPH_FUNC: ...].
+6. CHỐNG TÓM TẮT & ĐỦ 100% SỐ CÂU: BẮT BUỘC viết ĐẦY ĐỦ từng câu từ câu bắt đầu đến câu kết thúc được yêu cầu. TUYỆT ĐỐI CẤM dừng sớm, bỏ bớt câu, viết "..." hay ghi "(tương tự các câu trên)".
+7. Trình bày bằng Markdown thuần (KHÔNG bọc JSON, KHÔNG bọc khối \`\`\`markdown, KHÔNG dùng thẻ HTML inline) và PHÂN TÁCH CHÍNH XÁC bằng đúng ${activeMarkers.length === 1 ? 'dòng đánh dấu sau' : `${activeMarkers.length} dòng đánh dấu sau`}:
 ${activeMarkers.join('\n')}`;
 
   let theorySummary = includeTheorySummary ? (existingSection?.tom_tat_ly_thuyet || '').trim() : '';
+  const rawExerciseMap = new Map<number, string>();
   const exerciseMap = new Map<number, string>();
   const solutionMap = new Map<number, string>();
 
@@ -1308,7 +1594,9 @@ ${activeMarkers.join('\n')}`;
     const existingEx = splitMarkdownQuestionBlocks(existingSection.noi_dung_bai_tap);
     existingEx.forEach((blk, i) => {
       if (i + 1 <= targetCount && isQuestionBlockComplete(blk.body, item.dang_thuc, false)) {
-        exerciseMap.set(i + 1, renumberQuestionBlock(blk.body, i + 1, false));
+        const renumbered = renumberQuestionBlock(blk.body, i + 1, false);
+        rawExerciseMap.set(i + 1, renumbered);
+        exerciseMap.set(i + 1, renumbered);
       }
     });
   }
@@ -1317,11 +1605,24 @@ ${activeMarkers.join('\n')}`;
     existingSol.forEach((blk, i) => {
       const targetNum = blk.originalNumber >= 1 && blk.originalNumber <= targetCount ? blk.originalNumber : i + 1;
       if (targetNum <= exerciseMap.size && !solutionMap.has(targetNum)) {
-        solutionMap.set(targetNum, renumberQuestionBlock(blk.body, targetNum, true));
+        const renumberedSol = renumberQuestionBlock(blk.body, targetNum, true);
+        solutionMap.set(
+          targetNum,
+          isBriefSolutions ? renumberedSol : enrichStudyGuideSolutionVisuals(renumberedSol)
+        );
       }
     });
     if (isBriefSolutions && solutionMap.size === 0) {
       hydrateBriefTableIntoSolutionMap(existingSection.dap_an_va_loi_giai, exerciseMap.size, solutionMap);
+    }
+  }
+  // Ensure any hydrated exercise missing a BBT/graph visual gets enriched immediately
+  for (const [num, rawBody] of rawExerciseMap.entries()) {
+    if (!hasEmbeddedVisual(rawBody)) {
+      exerciseMap.set(
+        num,
+        enrichStudyGuideQuestionVisuals(rawBody, item.dang_thuc, solutionMap.get(num))
+      );
     }
   }
 
@@ -1454,34 +1755,53 @@ ${sectionBlocks.join('\n\n')}`;
       if (addedInThisBatch >= currentBatchCount) break;
 
       const assignedNum = exerciseMap.size + 1;
-      exerciseMap.set(assignedNum, renumberQuestionBlock(blk.body, assignedNum, false));
-      addedInThisBatch += 1;
+      let matchedSolForEnrich: string | undefined;
 
       if (wantsSolutions) {
         const matchedSol =
           solByOrigNum.get(blk.originalNumber) ||
           (incomingSolBlocks[i] ? incomingSolBlocks[i].body : undefined);
         if (matchedSol && !solutionMap.has(assignedNum)) {
-          solutionMap.set(assignedNum, renumberQuestionBlock(matchedSol, assignedNum, true));
+          const renumberedSol = renumberQuestionBlock(matchedSol, assignedNum, true);
+          matchedSolForEnrich = renumberedSol;
+          solutionMap.set(
+            assignedNum,
+            isBriefSolutions ? renumberedSol : enrichStudyGuideSolutionVisuals(renumberedSol)
+          );
         }
       }
+
+      const renumberedEx = renumberQuestionBlock(blk.body, assignedNum, false);
+      rawExerciseMap.set(assignedNum, renumberedEx);
+      exerciseMap.set(
+        assignedNum,
+        enrichStudyGuideQuestionVisuals(renumberedEx, item.dang_thuc, matchedSolForEnrich)
+      );
+      addedInThisBatch += 1;
     }
 
     // Edge case: AI generated a single-question response without explicit "Câu k." header (only for 1-question batch)
     if (addedInThisBatch === 0 && currentBatchCount === 1 && parsed.noi_dung_bai_tap.trim().length > 20) {
       const wrappedBody = `**Câu ${startNum}.** ${parsed.noi_dung_bai_tap.trim()}`;
       if (isQuestionBlockComplete(wrappedBody, item.dang_thuc, false)) {
-        exerciseMap.set(startNum, wrappedBody);
-        addedInThisBatch = 1;
+        let matchedSolForEnrich: string | undefined;
         if (wantsSolutions && parsed.dap_an_va_loi_giai.trim()) {
           const solText = parsed.dap_an_va_loi_giai.trim();
+          const renumberedSol = /^\*{0,2}Câu\s+\d+/i.test(solText)
+            ? renumberQuestionBlock(solText, startNum, true)
+            : `**Câu ${startNum}:** ${solText}`;
+          matchedSolForEnrich = renumberedSol;
           solutionMap.set(
             startNum,
-            /^\*{0,2}Câu\s+\d+/i.test(solText)
-              ? renumberQuestionBlock(solText, startNum, true)
-              : `**Câu ${startNum}:** ${solText}`
+            isBriefSolutions ? renumberedSol : enrichStudyGuideSolutionVisuals(renumberedSol)
           );
         }
+        rawExerciseMap.set(startNum, wrappedBody);
+        exerciseMap.set(
+          startNum,
+          enrichStudyGuideQuestionVisuals(wrappedBody, item.dang_thuc, matchedSolForEnrich)
+        );
+        addedInThisBatch = 1;
       }
     }
 
@@ -1573,7 +1893,19 @@ YÊU CẦU BẮT BUỘC:
         chunkNums.forEach((num, idx) => {
           const found = solByNum.get(num) || solBlocks[idx]?.body;
           if (found) {
-            solutionMap.set(num, renumberQuestionBlock(found, num, true));
+            const renumberedSol = renumberQuestionBlock(found, num, true);
+            solutionMap.set(
+              num,
+              isBriefSolutions ? renumberedSol : enrichStudyGuideSolutionVisuals(renumberedSol)
+            );
+            // Re-enrich raw question with the newly obtained exact solution if it relied on synthetic visual matching
+            const rawEx = rawExerciseMap.get(num);
+            if (rawEx && !/\[(?:GRAPH_FUNC|BBT_FUNC)\s*:/i.test(rawEx) && !hasEmbeddedVisual(rawEx)) {
+              exerciseMap.set(
+                num,
+                enrichStudyGuideQuestionVisuals(rawEx, item.dang_thuc, renumberedSol)
+              );
+            }
           }
         });
       } catch (solErr: any) {

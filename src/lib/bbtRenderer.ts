@@ -3660,7 +3660,9 @@ export function autoEnrichTextWithVisuals(
     if (isProbOrStatQuestion && b.includes('<svg-wrapper')) {
       b = b.replace(/<svg-wrapper\s+data-svg=["']([^"']+)["']\s*><\/svg-wrapper>/gi, (fullTag, b64) => {
         try {
-          const decoded = typeof atob !== 'undefined' ? decodeURIComponent(atob(b64)) : Buffer.from(b64, 'base64').toString('utf8');
+          const decoded = typeof atob !== 'undefined'
+            ? decodeURIComponent(atob(b64))
+            : decodeURIComponent(Buffer.from(b64, 'base64').toString('utf8'));
           if (decoded.includes('Bảng biến thiên') || decoded.includes('f(x)')) {
             return '';
           }
@@ -3705,8 +3707,8 @@ export function autoEnrichTextWithVisuals(
         const svg = generateBbtSvg(bbt);
         if (svg) {
           const b64 = typeof btoa !== 'undefined'
-            ? btoa(unescape(encodeURIComponent(svg)))
-            : Buffer.from(svg, 'utf8').toString('base64');
+            ? btoa(encodeURIComponent(svg))
+            : Buffer.from(encodeURIComponent(svg), 'utf8').toString('base64');
           if (b64) {
             const svgTag = `<svg-wrapper data-svg="${b64}"></svg-wrapper>`;
             const placeholderRegex = /!\[([^\]]*)\]\([^)]*\)|<img[^>]*src=["'](?!data:|http|\/)[^"']*["'][^>]*>|\[(?:HINH_ANH|BBT|Hình\s*vẽ|Bảng\s*biến\s*thiên|Đồ\s*thị(?:\s*hàm\s*số)?)(?:\[[^\]]*\]|[^\]])*\]/gi;
@@ -3738,10 +3740,10 @@ export function autoEnrichTextWithVisuals(
 
       // Quét TẤT CẢ các khớp y = ... / f(x) = ... trong thân câu hỏi (hỗ trợ vẽ đủ 2 đường cho bài toán hình phẳng!)
       const formulaCandidates: string[] = [];
-      for (const m of b.matchAll(/(?:y|f\(x\)|g\(x\))\s*=\s*([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
+      for (const m of b.matchAll(/(?:y|f\(x\)|g\(x\))\s*=\s*([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là|như|hình|ở|trong|được)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
         if (m[1]) formulaCandidates.push(m[1].trim());
       }
-      for (const m of b.matchAll(/hàm\s*số\s*(?:\$)?(?:y\s*=\s*)?([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
+      for (const m of b.matchAll(/hàm\s*số\s*(?:\$)?(?:y\s*=\s*)?([^,;.\n$]+?)(?=\s+(?:và|với|trục|trên|tại|bằng|có|là|như|hình|ở|trong|được)(?:\s|[,;.\n$]|$)|[,;.\n$]|$)/gi)) {
         if (m[1]) formulaCandidates.push(m[1].trim());
       }
       const validFormulas: string[] = [];
@@ -3783,8 +3785,8 @@ export function autoEnrichTextWithVisuals(
 
       if (graphSvg && !isEmptyCoordinateAxesSvg(graphSvg)) {
         const b64 = typeof btoa !== 'undefined'
-          ? btoa(unescape(encodeURIComponent(graphSvg)))
-          : Buffer.from(graphSvg, 'utf8').toString('base64');
+          ? btoa(encodeURIComponent(graphSvg))
+          : Buffer.from(encodeURIComponent(graphSvg), 'utf8').toString('base64');
         if (b64) {
           const svgTag = `<svg-wrapper data-svg="${b64}"></svg-wrapper>`;
           const placeholderRegex = /!\[([^\]]*)\]\([^)]*\)|<img[^>]*src=["'](?!data:|http|\/)[^"']*["'][^>]*>|\[(?:HINH_ANH|BBT|Hình\s*vẽ|Bảng\s*biến\s*thiên|Đồ\s*thị(?:\s*hàm\s*số)?)(?:\[[^\]]*\]|[^\]])*\]/gi;
