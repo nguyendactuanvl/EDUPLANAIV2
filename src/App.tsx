@@ -6,12 +6,8 @@ import { Menu, Sparkles, Key, AlertCircle, HelpCircle, Sun, Moon, Maximize2, Min
 import React, { useState, Suspense, useEffect } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { SettingsModal } from "./components/SettingsModal";
-import { UserGuideModal } from "./components/UserGuideModal";
 import { getInitialTheme, applyTheme, ThemeMode } from "./lib/theme";
-import { generateContent, getApiKey, getActiveApiKeyPool, hasActiveApiKey } from "./services/geminiService";
-import { Worksheets } from "./pages/Worksheets";
-import { EduAiAssistantWorkspace } from "./pages/EduAiAssistantWorkspace";
+import { getActiveApiKeyPool, hasActiveApiKey } from "./services/geminiService";
 
 function safeLazy<T extends React.ComponentType<any>>(
   factory: () => Promise<any>,
@@ -36,22 +32,9 @@ function safeLazy<T extends React.ComponentType<any>>(
           })
           .catch((error) => {
             if (left > 0) {
-              setTimeout(() => attempt(left - 1), 400 * (4 - left));
+              const delayMs = 900 * (retries - left + 1);
+              setTimeout(() => attempt(left - 1), delayMs);
             } else {
-              const isChunkLoadFailed = error?.message && (
-                error.message.includes('Failed to fetch') ||
-                error.message.includes('dynamically imported module') ||
-                error.message.includes('Importing a module script failed') ||
-                error.message.includes('Unexpected token')
-              );
-              if (isChunkLoadFailed && typeof window !== 'undefined') {
-                const lastReload = Number(sessionStorage.getItem('eduplan_last_auto_reload') || '0');
-                if (Date.now() - lastReload > 8000) {
-                  sessionStorage.setItem('eduplan_last_auto_reload', String(Date.now()));
-                  window.location.reload();
-                  return;
-                }
-              }
               reject(error);
             }
           });
@@ -61,22 +44,20 @@ function safeLazy<T extends React.ComponentType<any>>(
   });
 }
 
+const Worksheets = safeLazy(() => import("./pages/Worksheets.tsx"), "Worksheets");
+const EduAiAssistantWorkspace = safeLazy(() => import("./pages/EduAiAssistantWorkspace.tsx"), "EduAiAssistantWorkspace");
+
 const EducationalPlan = safeLazy(() => import("./pages/EducationalPlan.tsx"), "EducationalPlan");
 const LessonPlan = safeLazy(() => import("./pages/LessonPlan.tsx"), "LessonPlan");
-const Circulars = safeLazy(() => import("./pages/Circulars.tsx"), "Circulars");
 const HistoryPage = safeLazy(() => import("./pages/HistoryPage.tsx"), "HistoryPage");
 const ExerciseSolver = safeLazy(() => import('./pages/ExerciseSolver.tsx'), "ExerciseSolver");
 const PdfToWord = safeLazy(() => import('./pages/PdfToWord.tsx'), "PdfToWord");
 const ExamGenerator = safeLazy(() => import('./pages/ExamGenerator.tsx'), "ExamGenerator");
 const StudentExamView = safeLazy(() => import('./pages/StudentExamView.tsx'), "StudentExamView");
-const ClassMap = safeLazy(() => import('./pages/ClassMap.tsx'), "ClassMap");
-const HomeroomManagement = safeLazy(() => import('./pages/HomeroomManagement.tsx'), "HomeroomManagement");
 const WeeklyTimetable = safeLazy(() => import('./pages/WeeklyTimetable.tsx'), "WeeklyTimetable");
 const Gamification = safeLazy(() => import('./pages/Gamification.tsx'), "Gamification");
 const MathTools = safeLazy(() => import('./pages/MathTools.tsx'), "MathTools");
 const DeOnlinePdf = safeLazy(() => import('./pages/DeOnlinePdf.tsx'), "DeOnlinePdf");
-const ExamStatsDashboard = safeLazy(() => import('./pages/ExamStatsDashboard.tsx'), "ExamStatsDashboard");
-const OverallAnalyticsDashboard = safeLazy(() => import('./pages/OverallAnalyticsDashboard.tsx'), "OverallAnalyticsDashboard");
 const ExamShufflerView = safeLazy(() => import('./components/ExamShuffler/ExamShufflerView.tsx'), "ExamShufflerView");
 const BiologyWorkspace = safeLazy(() => import('./features/biology/BiologyWorkspace.tsx'), "BiologyWorkspace");
 const PhysicsWorkspace = safeLazy(() => import('./features/physics/PhysicsWorkspace.tsx'), "PhysicsWorkspace");
@@ -85,6 +66,8 @@ const GraduationReviewPlanner = safeLazy(() => import('./features/graduationRevi
 const IsomorphicExamGenerator = safeLazy(() => import('./features/isomorphicExam/IsomorphicExamGenerator.tsx'), "IsomorphicExamGenerator");
 const StudyGuideMatrixPage = safeLazy(() => import('./pages/StudyGuideMatrixPage.tsx'), "StudyGuideMatrixPage");
 const OnThiTNTHPTModule = safeLazy(() => import('./components/OnThiTNTHPTModule.tsx'), "OnThiTNTHPTModule");
+const SettingsModal = safeLazy(() => import("./components/SettingsModal.tsx"), "SettingsModal");
+const UserGuideModal = safeLazy(() => import("./components/UserGuideModal.tsx"), "UserGuideModal");
 
 import { parseExamIdFromLocation, registerExamUrlMapping } from "./lib/smartRouter";
 
@@ -92,23 +75,30 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const tabParam = urlParams.get('tab') || urlParams.get('view');
-    if (tabParam === 'exam_stats' || tabParam === 'stats') return 'exam_stats';
     if (tabParam === 'biology' || tabParam === 'bio') return 'biology';
     if (tabParam === 'physics' || tabParam === 'phy') return 'physics';
     if (tabParam === 'chemistry' || tabParam === 'chem' || tabParam === 'hoa') return 'chemistry';
     if (tabParam === 'english' || tabParam === 'eng' || tabParam === 'anh') return 'english';
     if (tabParam === 'subjects_hub' || tabParam === 'hub') return 'subjects_hub';
-    const removedTabs = new Set(['spatial_geometry', 'hsa_tsa', 'ai_studio', 'math_ocr', 'ink']);
+    const removedTabs = new Set([
+      'spatial_geometry',
+      'hsa_tsa',
+      'ai_studio',
+      'math_ocr',
+      'ink',
+      'circulars',
+      'classmap',
+      'homeroom',
+      'exam_stats',
+      'stats',
+      'overall_dashboard',
+    ]);
     if (tabParam && !removedTabs.has(tabParam)) return tabParam;
     try {
       const saved = localStorage.getItem('eduplan_last_active_tab');
       if (saved && !removedTabs.has(saved)) return saved;
     } catch (_) {}
     return "worksheets";
-  });
-  const [statsExamId, setStatsExamId] = useState<string | undefined>(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    return urlParams.get('examId') || urlParams.get('pin') || urlParams.get('code') || undefined;
   });
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -184,16 +174,22 @@ export default function App() {
       }
     };
 
-    const handleOpenStats = (e: any) => {
-      if (e?.detail?.examId) {
-        setStatsExamId(e.detail.examId);
-      }
-      setActiveTab("exam_stats");
+    // Defer pre-December exam cleanup so it never blocks initial page load or pulls localforage/lz-string into entry chunk
+    const purgeTimer = window.setTimeout(() => {
+      import('./lib/cloudExamStore')
+        .then((m) => m.purgePreDecemberExamResults())
+        .catch(() => {});
+    }, 2500);
+
+    const handleOpenStats = () => {
+      setActiveTab("exam_results");
+      try { localStorage.setItem('eduplan_last_active_tab', 'exam_results'); } catch (_) {}
     };
 
     const handleSwitchTab = (e: any) => {
       const target = typeof e?.detail === 'string' ? e.detail : e?.detail?.tab;
-      if (target) {
+      const blocked = new Set(['circulars', 'classmap', 'homeroom', 'exam_stats', 'stats', 'overall_dashboard']);
+      if (target && !blocked.has(target)) {
         setActiveTab(target);
         try { localStorage.setItem('eduplan_last_active_tab', target); } catch (_) {}
       }
@@ -222,6 +218,7 @@ export default function App() {
     }
 
     return () => {
+      window.clearTimeout(purgeTimer);
       window.removeEventListener('show-api-key-modal', handleShowModal);
       window.removeEventListener('show-user-guide-modal', handleShowGuide);
       window.removeEventListener('api-retry-status', handleRetryStatus);
@@ -413,29 +410,33 @@ export default function App() {
               {(activeTab === "english" || activeTab === "english_toolkit") && <SubjectHubWorkspace initialSubject="english" />}
               {activeTab === "subjects_hub" && <SubjectHubWorkspace initialSubject="physics" />}
               {activeTab === "gamification" && <Gamification />}
-              {activeTab === "classmap" && <ClassMap />}
-              {activeTab === "homeroom" && <HomeroomManagement />}
               {activeTab === "timetable" && <WeeklyTimetable />}
               {activeTab === "exam_shuffler" && <ExamShufflerView />}
-              {activeTab === "exam" && <ExamGenerator />}
+              {activeTab === "exam" && <ExamGenerator key="exam-generator-page" />}
+              {activeTab === "exam_results" && <ExamGenerator key="exam-results-page" initialTab="results" resultsOnly />}
               {activeTab === "isomorphic_exam" && <IsomorphicExamGenerator />}
               {activeTab === "study_guide_matrix" && <StudyGuideMatrixPage />}
-              {activeTab === "exam_stats" && <ExamStatsDashboard initialExamId={statsExamId} onBackToExam={() => setActiveTab("exam")} />}
-              {activeTab === "overall_dashboard" && <OverallAnalyticsDashboard />}
               {activeTab === "pdf2word" && <PdfToWord />}
               {activeTab === "de_online_pdf" && <DeOnlinePdf />}
-              {activeTab === "circulars" && <Circulars />}
               {activeTab === "history" && <HistoryPage />}
             </Suspense>
           </ErrorBoundary>
         </div>
       </main>
-      <SettingsModal 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)} 
-        defaultTab={settingsDefaultTab}
-      />
-      <UserGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} initialSectionId={guideSectionId} />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal 
+            isOpen={isSettingsOpen} 
+            onClose={() => setIsSettingsOpen(false)} 
+            defaultTab={settingsDefaultTab}
+          />
+        </Suspense>
+      )}
+      {isGuideOpen && (
+        <Suspense fallback={null}>
+          <UserGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} initialSectionId={guideSectionId} />
+        </Suspense>
+      )}
     </div>
   );
 }

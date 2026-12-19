@@ -27,6 +27,7 @@ import {
   Table,
   TableRow,
   TableCell,
+  TableLayoutType,
   WidthType,
   BorderStyle,
   AlignmentType,
@@ -3113,35 +3114,116 @@ async function parseDomToDocxChildren(
       interface GridCell {
         cellEl: HTMLElement;
         isOrigin: boolean;
+        originR: number;
+        originC: number;
         rowSpan: number;
         colSpan: number;
         isContinue: boolean;
       }
       const grid: (GridCell | null)[][] = Array.from({ length: numRows }, () => []);
 
+      const getRowDirectCells = (tr: HTMLElement): HTMLElement[] => {
+        const directCells = Array.from(tr.children).filter(
+          (ch) => ch.tagName.toUpperCase() === 'TH' || ch.tagName.toUpperCase() === 'TD'
+        ) as HTMLElement[];
+        return directCells.length > 0 ? directCells : (Array.from(tr.querySelectorAll('th, td')) as HTMLElement[]);
+      };
+
+      const getRowOwnColSpan = (cells: HTMLElement[]): number =>
+        cells.reduce((sum, cell) => {
+          const raw = parseInt(cell.getAttribute('colspan') || '1', 10);
+          return sum + (Number.isFinite(raw) && raw >= 1 ? Math.min(50, raw) : 1);
+        }, 0);
+
+      // Determine authoritative expected column count from <colgroup> / <thead> / row-0 <th> or max row own colspan
+      const cgCols = Array.from(el.querySelectorAll(':scope > colgroup > col, :scope > col')).reduce((sum, colEl) => {
+        const rawSpan = parseInt(colEl.getAttribute('span') || '1', 10);
+        return sum + (Number.isFinite(rawSpan) && rawSpan >= 1 ? rawSpan : 1);
+      }, 0);
+      const firstRowCells = getRowDirectCells(trElements[0]);
+      const firstRowIsHeader =
+        trElements[0].parentElement?.tagName.toUpperCase() === 'THEAD' ||
+        (firstRowCells.length > 0 && firstRowCells.every((c) => c.tagName.toUpperCase() === 'TH'));
+      const headerRowCols = firstRowIsHeader ? getRowOwnColSpan(firstRowCells) : 0;
+      const maxOwnRowCols = trElements.reduce((m, tr) => Math.max(m, getRowOwnColSpan(getRowDirectCells(tr))), 0);
+      const expectedCols = Math.max(
+        1,
+        headerRowCols >= 2 ? headerRowCols : cgCols >= 2 ? cgCols : maxOwnRowCols
+      );
+
       let maxCols = 0;
       for (let r = 0; r < numRows; r++) {
         const tr = trElements[r];
-        const directCells = Array.from(tr.children).filter(
-          (ch) => ch.tagName.toUpperCase() === 'TH' || ch.tagName.toUpperCase() === 'TD'
-        );
-        const cells = directCells.length > 0 ? directCells : Array.from(tr.querySelectorAll('th, td'));
+        const cells = getRowDirectCells(tr);
+        const rowOwnCols = getRowOwnColSpan(cells);
+
+        // Collect active vertical spans occupying row r from earlier rows
+        const activeSpansAtR = new Map<string, { originR: number; originC: number; colSpan: number }>();
+        for (let cc = 0; cc < (grid[r]?.length || 0); cc++) {
+          const existing = grid[r][cc];
+          if (existing && existing.isContinue) {
+            const key = `${existing.originR}:${existing.originC}`;
+            if (!activeSpansAtR.has(key)) {
+              activeSpansAtR.set(key, {
+                originR: existing.originR,
+                originC: existing.originC,
+                colSpan: existing.colSpan,
+              });
+            }
+          }
+        }
+
+        let occupiedCount = Array.from(activeSpansAtR.values()).reduce((acc, s) => acc + s.colSpan, 0);
+
+        // Guard against over-counted rowspan spilling into full/overflowing rows
+        if (activeSpansAtR.size > 0 && (rowOwnCols >= expectedCols || occupiedCount + rowOwnCols > expectedCols)) {
+          const firstCellText = (cells[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+          const startsNewColZero =
+            cells.length > 0 &&
+            (cells[0].tagName.toUpperCase() === 'TH' ||
+              /^(?:câu|bài|phần|chương|mục|tt|stt|hoạt\s*động|bước|tiết)\s*(?:\d+|[IVXLCDM]+)\b/i.test(firstCellText));
+
+          const spansToCheck = Array.from(activeSpansAtR.values()).sort((a, b) =>
+            rowOwnCols >= expectedCols || startsNewColZero ? a.originC - b.originC : b.originC - a.originC
+          );
+
+          for (const span of spansToCheck) {
+            if (rowOwnCols < expectedCols && occupiedCount + rowOwnCols <= expectedCols) break;
+            const newRowSpan = Math.max(1, r - span.originR);
+            for (let rr = span.originR; rr < r; rr++) {
+              for (let cc = span.originC; cc < span.originC + span.colSpan; cc++) {
+                if (grid[rr][cc]) grid[rr][cc]!.rowSpan = newRowSpan;
+              }
+            }
+            for (let rr = r; rr < numRows; rr++) {
+              for (let cc = span.originC; cc < span.originC + span.colSpan; cc++) {
+                const cellAt = grid[rr][cc];
+                if (cellAt && cellAt.originR === span.originR && cellAt.originC === span.originC) {
+                  grid[rr][cc] = null;
+                }
+              }
+            }
+            occupiedCount -= span.colSpan;
+          }
+        }
+
         let c = 0;
-        for (const cell of cells) {
+        for (const cellEl of cells) {
           while (grid[r][c]) {
             c++;
           }
-          const cellEl = cell as HTMLElement;
           const rawColSpan = parseInt(cellEl.getAttribute('colspan') || '1', 10);
           const rawRowSpan = parseInt(cellEl.getAttribute('rowspan') || '1', 10);
-          const colSpan = Number.isFinite(rawColSpan) && rawColSpan >= 1 ? Math.min(50, rawColSpan) : 1;
-          const rowSpan = Number.isFinite(rawRowSpan) && rawRowSpan >= 1 ? Math.min(50, rawRowSpan) : 1;
+          const colSpan = Number.isFinite(rawColSpan) && rawColSpan >= 1 ? Math.min(expectedCols, rawColSpan) : 1;
+          const rowSpan = Number.isFinite(rawRowSpan) && rawRowSpan >= 1 ? Math.min(numRows - r, rawRowSpan) : 1;
 
           for (let rr = r; rr < r + rowSpan && rr < numRows; rr++) {
             for (let cc = c; cc < c + colSpan; cc++) {
               grid[rr][cc] = {
                 cellEl,
                 isOrigin: rr === r && cc === c,
+                originR: r,
+                originC: c,
                 rowSpan,
                 colSpan,
                 isContinue: rr > r,
@@ -3154,35 +3236,231 @@ async function parseDomToDocxChildren(
       }
       maxCols = Math.max(1, maxCols);
 
+      const parseCssColorToHex = (rawColor?: string | null): string | undefined => {
+        if (!rawColor) return undefined;
+        const c = rawColor.trim().toLowerCase();
+        if (!c || c === 'transparent' || c === 'none' || c === 'inherit' || c === 'initial' || c === 'white' || c === '#fff' || c === '#ffffff') {
+          return undefined;
+        }
+        const hex6 = c.match(/^#([0-9a-f]{6})$/i);
+        if (hex6) return hex6[1].toUpperCase();
+        const hex3 = c.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+        if (hex3) return `${hex3[1]}${hex3[1]}${hex3[2]}${hex3[2]}${hex3[3]}${hex3[3]}`.toUpperCase();
+        const rgb = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+        if (rgb) {
+          const alpha = rgb[4] !== undefined ? parseFloat(rgb[4]) : 1;
+          if (alpha <= 0.05) return undefined;
+          const rVal = Math.min(255, Math.max(0, parseInt(rgb[1], 10)));
+          const gVal = Math.min(255, Math.max(0, parseInt(rgb[2], 10)));
+          const bVal = Math.min(255, Math.max(0, parseInt(rgb[3], 10)));
+          if (rVal >= 252 && gVal >= 252 && bVal >= 252) return undefined;
+          return [rVal, gVal, bVal].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+        }
+        return undefined;
+      };
+
+      const resolveCellBorders = (cellStyleStr: string, cellCls: string) => {
+        if (isBorderless || cellCls.includes('borderless') || /(?:^|;)\s*border\s*:\s*(?:none|0)\b/i.test(cellStyleStr)) {
+          return INVISIBLE_BORDER;
+        }
+        const noneSide = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+        const solidSide = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+        return {
+          top: /border-top\s*:\s*(?:none|0)\b/i.test(cellStyleStr) ? noneSide : solidSide,
+          bottom: /border-bottom\s*:\s*(?:none|0)\b/i.test(cellStyleStr) ? noneSide : solidSide,
+          left: /border-left\s*:\s*(?:none|0)\b/i.test(cellStyleStr) ? noneSide : solidSide,
+          right: /border-right\s*:\s*(?:none|0)\b/i.test(cellStyleStr) ? noneSide : solidSide,
+        };
+      };
+
+      const resolveCellAlignment = (cellEl: HTMLElement, isDense: boolean, textLen: number) => {
+        const cellStyle = cellEl.getAttribute('style') || '';
+        const alignAttr = (cellEl.getAttribute('align') || '').trim().toLowerCase();
+        const cellClass = cellEl.className || '';
+        if (/text-align\s*:\s*center/i.test(cellStyle) || alignAttr === 'center' || cellClass.includes('text-center')) {
+          return AlignmentType.CENTER;
+        }
+        if (/text-align\s*:\s*right/i.test(cellStyle) || alignAttr === 'right' || cellClass.includes('text-right')) {
+          return AlignmentType.RIGHT;
+        }
+        if (/text-align\s*:\s*justify/i.test(cellStyle) || alignAttr === 'justify' || cellClass.includes('text-justify')) {
+          return AlignmentType.JUSTIFIED;
+        }
+        if (/text-align\s*:\s*left/i.test(cellStyle) || alignAttr === 'left' || cellClass.includes('text-left')) {
+          return AlignmentType.LEFT;
+        }
+        if (cellEl.tagName.toUpperCase() === 'TH' || (isDense && textLen <= 15)) {
+          return AlignmentType.CENTER;
+        }
+        return AlignmentType.LEFT;
+      };
+
+      const resolveCellVerticalAlign = (cellEl: HTMLElement, rowSpan: number, hasMultiLine: boolean) => {
+        const cellStyle = cellEl.getAttribute('style') || '';
+        const valignAttr = (cellEl.getAttribute('valign') || '').trim().toLowerCase();
+        const cellClass = cellEl.className || '';
+        if (/vertical-align\s*:\s*top/i.test(cellStyle) || valignAttr === 'top' || cellClass.includes('align-top')) {
+          return VerticalAlign.TOP;
+        }
+        if (/vertical-align\s*:\s*bottom/i.test(cellStyle) || valignAttr === 'bottom' || cellClass.includes('align-bottom')) {
+          return VerticalAlign.BOTTOM;
+        }
+        if (/vertical-align\s*:\s*middle/i.test(cellStyle) || valignAttr === 'middle' || cellClass.includes('align-middle')) {
+          return VerticalAlign.CENTER;
+        }
+        if (cellEl.tagName.toUpperCase() === 'TH' || rowSpan > 1 || !hasMultiLine) {
+          return VerticalAlign.CENTER;
+        }
+        return VerticalAlign.TOP;
+      };
+
       const rows: TableRow[] = [];
       const isDenseTable = maxCols >= 8;
+      // Exact usable page width in DXA (A4 Portrait 210mm - 25mm left - 20mm right = 165mm ≈ 9354 DXA; 2-col ≈ 5150 DXA)
+      const tableTotalWidthDxa = options.isTwoColumn && !isStructurallyBorderless ? 5150 : 9354;
 
-      // Compute smart column widths for 2-column / 3-column CV 5512 knowledge & solution tables (skip for borderless exam headers)
-      let twoColWeights: [number, number] | null = null;
-      if (maxCols === 2 && !isStructurallyBorderless) {
-        let col0Max = 0;
-        let col1Max = 0;
-        for (let rr = 0; rr < numRows; rr++) {
-          const c0 = grid[rr][0]?.cellEl;
-          const c1 = grid[rr][1]?.cellEl;
-          if (c0) col0Max = Math.max(col0Max, (c0.textContent || '').trim().length);
-          if (c1) col1Max = Math.max(col1Max, (c1.textContent || '').trim().length);
-        }
-        if (col1Max > 55 && col0Max <= 45) {
-          twoColWeights = col0Max <= 16 ? [18, 82] : [28, 72];
+      // Build exact per-column weight array (Priority: <colgroup>/<col> -> explicit cell widths -> specialized/content-proportional weights)
+      const colWeightsRaw: Array<number | null> = new Array(maxCols).fill(null);
+
+      // 1. Read explicit <colgroup><col style="width: ...%" /></colgroup>
+      const directColEls: HTMLElement[] = [];
+      for (const child of Array.from(el.children)) {
+        const ct = child.tagName.toUpperCase();
+        if (ct === 'COLGROUP') {
+          for (const colChild of Array.from(child.children)) {
+            if (colChild.tagName.toUpperCase() === 'COL') directColEls.push(colChild as HTMLElement);
+          }
+        } else if (ct === 'COL') {
+          directColEls.push(child as HTMLElement);
         }
       }
+      if (directColEls.length > 0) {
+        let colIdx = 0;
+        for (const colEl of directColEls) {
+          const spanAttr = parseInt(colEl.getAttribute('span') || '1', 10);
+          const span = Number.isFinite(spanAttr) && spanAttr >= 1 ? spanAttr : 1;
+          const colStyle = colEl.getAttribute('style') || '';
+          const colWAttr = colEl.getAttribute('width') || '';
+          const pctM = colStyle.match(/(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)%/i) || colWAttr.match(/^(\d+(?:\.\d+)?)%$/);
+          const wVal = pctM ? parseFloat(pctM[1]) : null;
+          for (let s = 0; s < span && colIdx < maxCols; s++, colIdx++) {
+            if (wVal && wVal > 0) colWeightsRaw[colIdx] = wVal;
+          }
+        }
+      }
+
+      // 2. Fill missing explicit widths from colSpan === 1 cell style/width attributes
+      for (let r = 0; r < numRows; r++) {
+        for (let c = 0; c < maxCols; c++) {
+          if (colWeightsRaw[c] !== null) continue;
+          const cellInfo = grid[r][c];
+          if (!cellInfo || !cellInfo.isOrigin || cellInfo.colSpan !== 1) continue;
+          const st = cellInfo.cellEl.getAttribute('style') || '';
+          const wAttr = cellInfo.cellEl.getAttribute('width') || '';
+          const pctM = st.match(/(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)%/i) || wAttr.match(/^(\d+(?:\.\d+)?)%$/);
+          if (pctM) {
+            const val = parseFloat(pctM[1]);
+            if (val > 0 && val <= 100) colWeightsRaw[c] = val;
+          }
+        }
+      }
+
+      // 3. Compute final normalized column weights summing to 100
+      let finalColWeights: number[] = [];
+      const explicitCount = colWeightsRaw.filter((v) => v !== null && v > 0).length;
+      if (explicitCount > 0) {
+        const knownSum = colWeightsRaw.reduce<number>((acc, v) => acc + (v && v > 0 ? v : 0), 0);
+        const missingCount = maxCols - explicitCount;
+        const fallbackEach = missingCount > 0 ? Math.max(4, (100 - knownSum) / missingCount) : 0;
+        const rawFilled = colWeightsRaw.map((v) => (v && v > 0 ? v : fallbackEach));
+        const totalSum = rawFilled.reduce((a, b) => a + b, 0) || 100;
+        finalColWeights = rawFilled.map((v) => (v / totalSum) * 100);
+      } else if (maxCols >= 18) {
+        const vWeights = [4, 16, 16, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 4.6, 4.6, 4.6, 7];
+        const filled = Array.from({ length: maxCols }, (_, idx) => vWeights[idx] ?? 4);
+        const s = filled.reduce((a, b) => a + b, 0);
+        finalColWeights = filled.map((v) => (v / s) * 100);
+      } else if (maxCols >= 9 && maxCols <= 15) {
+        const col0MaxLen = Array.from({ length: numRows }, (_, r) => ((grid[r][0]?.cellEl?.textContent || '').trim().length)).reduce((a, b) => Math.max(a, b), 0);
+        if (col0MaxLen <= 14) {
+          const rest = 88 / (maxCols - 1);
+          finalColWeights = Array.from({ length: maxCols }, (_, idx) => (idx === 0 ? 12 : rest));
+        } else {
+          finalColWeights = new Array(maxCols).fill(100 / maxCols);
+        }
+      } else if (isStructurallyBorderless && maxCols === 2) {
+        finalColWeights = [45, 55];
+      } else {
+        // Content-proportional column sizing: narrow columns (STT, Điểm, Câu) stay crisp while content columns get generous room
+        const colScores = new Array(maxCols).fill(4);
+        for (let r = 0; r < numRows; r++) {
+          for (let c = 0; c < maxCols; c++) {
+            const ci = grid[r][c];
+            if (!ci || !ci.isOrigin || ci.colSpan !== 1) continue;
+            const txt = (ci.cellEl.textContent || '').replace(/\s+/g, ' ').trim();
+            const hasListOrBreak = Boolean(ci.cellEl.querySelector('br, ul, ol, p, img'));
+            const score = Math.min(180, txt.length + (hasListOrBreak ? 24 : 0));
+            if (score > colScores[c]) colScores[c] = score;
+          }
+        }
+        // Soft square-root compression prevents a single huge cell from starving numeric columns
+        const weighted = colScores.map((sc) => Math.max(2.6, Math.sqrt(Math.max(4, sc))));
+        const wSum = weighted.reduce((a, b) => a + b, 0) || maxCols;
+        const minPct = Math.min(8, Math.floor(60 / maxCols));
+        const clamped = weighted.map((w) => Math.max(minPct, (w / wSum) * 100));
+        const cSum = clamped.reduce((a, b) => a + b, 0) || 100;
+        finalColWeights = clamped.map((w) => (w / cSum) * 100);
+      }
+
+      // Convert finalColWeights into exact integer DXA widths summing to tableTotalWidthDxa
+      const colWidthsDxa = finalColWeights.map((pct) => Math.max(240, Math.round((pct / 100) * tableTotalWidthDxa)));
+      const dxaDiff = tableTotalWidthDxa - colWidthsDxa.reduce((a, b) => a + b, 0);
+      if (dxaDiff !== 0 && colWidthsDxa.length > 0) {
+        let widestIdx = 0;
+        for (let i = 1; i < colWidthsDxa.length; i++) {
+          if (colWidthsDxa[i] > colWidthsDxa[widestIdx]) widestIdx = i;
+        }
+        colWidthsDxa[widestIdx] = Math.max(240, colWidthsDxa[widestIdx] + dxaDiff);
+      }
+
+      const getSpannedWidthDxa = (startCol: number, span: number): number => {
+        let sum = 0;
+        for (let k = startCol; k < startCol + span && k < colWidthsDxa.length; k++) {
+          sum += colWidthsDxa[k];
+        }
+        return Math.max(240, sum || Math.round((span / maxCols) * tableTotalWidthDxa));
+      };
 
       for (let r = 0; r < numRows; r++) {
         if (r > 0 && r % 4 === 0) await yieldToMain();
         const rowCells: TableCell[] = [];
         const tr = trElements[r];
-        const isHeader = !isStructurallyBorderless && (r < 3 || tr.closest('thead') !== null);
+        const trStyle = tr.getAttribute('style') || '';
+        const trBgHex = parseCssColorToHex(
+          trStyle.match(/background(?:-color)?\s*:\s*([^;]+)/i)?.[1] || tr.getAttribute('bgcolor')
+        );
+        const directRowOrigins: HTMLElement[] = [];
+        for (let cc = 0; cc < maxCols; cc++) {
+          if (grid[r][cc]?.isOrigin) directRowOrigins.push(grid[r][cc]!.cellEl);
+        }
+        const isHeader =
+          !isStructurallyBorderless &&
+          (tr.closest('thead') !== null ||
+            (directRowOrigins.length > 0 && directRowOrigins.every((cellNode) => cellNode.tagName.toUpperCase() === 'TH')));
 
+        let rowMaxTextLen = 0;
         let c = 0;
         while (c < maxCols) {
           const cellInfo = grid[r][c];
           if (!cellInfo) {
+            // Pad missing trailing grid slot so every Word row has aligned right border
+            rowCells.push(
+              new TableCell({
+                width: { size: getSpannedWidthDxa(c, 1), type: WidthType.DXA },
+                borders: borderConfig,
+                children: [new Paragraph({})],
+              })
+            );
             c++;
             continue;
           }
@@ -3199,59 +3477,35 @@ async function parseDomToDocxChildren(
           }
 
           const { cellEl, rowSpan, colSpan, isContinue } = cellInfo;
-
-          // Calculate percentage width for this cell (sum of widths of spanned columns)
-          let cellWidthPct = 0;
-          const cellStyleAttr = cellEl.getAttribute('style') || '';
-          const explicitWidthMatch = cellStyleAttr.match(/(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)%/i);
-          if (explicitWidthMatch && colSpan === 1) {
-            cellWidthPct = Math.round(parseFloat(explicitWidthMatch[1]));
-          } else if (maxCols >= 18) {
-            // Proportional distribution for 19-column Vinh Loc Matrix:
-            // TT (4%), Chu de (16%), Noi dung (16%), 12 question levels (3.6% each = 43.2%), 3 Totals (4.6% each = 13.8%), Tile (7%)
-            const colWeights = [4, 16, 16, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 4.6, 4.6, 4.6, 7];
-            for (let k = c; k < c + colSpan && k < colWeights.length; k++) {
-              cellWidthPct += colWeights[k];
-            }
-            cellWidthPct = Math.round(cellWidthPct);
-          } else if (maxCols >= 9 && maxCols <= 15) {
-            // Quick Answer Table (e.g. 13 cols: Col 0 = "Câu", Cols 1..12 = 1..12)
-            if (c === 0) {
-              cellWidthPct = colSpan === 1 ? 12 : Math.round((colSpan / maxCols) * 100);
-            } else {
-              const remaining = 88 / (maxCols - 1);
-              cellWidthPct = Math.round(remaining * colSpan);
-            }
-          } else if (twoColWeights && colSpan === 1) {
-            cellWidthPct = twoColWeights[c] || 50;
-          } else {
-            cellWidthPct = Math.round((colSpan / maxCols) * 100);
-          }
-          if (!Number.isFinite(cellWidthPct) || cellWidthPct <= 0) {
-            cellWidthPct = Math.round((colSpan / maxCols) * 100);
-          }
-          cellWidthPct = Math.max(1, Math.min(100, Math.round(cellWidthPct)));
+          const cellWidthDxa = getSpannedWidthDxa(c, colSpan);
+          const cellStyle = cellEl.getAttribute('style') || '';
+          const cellClass = cellEl.className || '';
+          const cellBorders = resolveCellBorders(cellStyle, cellClass);
+          const isHeaderCell = cellEl.tagName.toUpperCase() === 'TH';
+          const explicitCellBgHex =
+            parseCssColorToHex(
+              cellStyle.match(/background(?:-color)?\s*:\s*([^;]+)/i)?.[1] || cellEl.getAttribute('bgcolor')
+            ) || trBgHex;
+          const cellShading =
+            !isBorderless && (explicitCellBgHex || isHeaderCell)
+              ? { fill: explicitCellBgHex || 'EFF6FF', type: ShadingType.CLEAR }
+              : undefined;
 
           if (isContinue) {
             rowCells.push(
               new TableCell({
                 verticalMerge: VerticalMergeType.CONTINUE,
                 columnSpan: colSpan > 1 ? colSpan : undefined,
-                width: { size: cellWidthPct, type: WidthType.PERCENTAGE },
-                borders: borderConfig,
+                width: { size: cellWidthDxa, type: WidthType.DXA },
+                borders: cellBorders,
+                shading: cellShading,
                 children: [new Paragraph({})],
               })
             );
           } else {
-            const cellStyle = cellEl.getAttribute('style') || '';
-            const cellClass = cellEl.className || '';
             const textContent = (cellEl.textContent || '').trim();
-            const isCenter =
-              /text-align\s*:\s*center/i.test(cellStyle) ||
-              cellClass.includes('text-center') ||
-              cellEl.tagName === 'TH' ||
-              (isDenseTable && textContent.length <= 15);
-            const isHeaderCell = cellEl.tagName === 'TH';
+            if (textContent.length > rowMaxTextLen) rowMaxTextLen = textContent.length;
+            const cellAlignment = resolveCellAlignment(cellEl, isDenseTable, textContent.length);
 
             const formatCellRuns = (elTarget: Element) => {
               const runs = parseInlineContent(elTarget, isHeaderCell ? { bold: true } : {}, options);
@@ -3270,6 +3524,7 @@ async function parseDomToDocxChildren(
             const cellParagraphs: Paragraph[] = [];
             const cellHasImg = !!cellEl.querySelector('img');
             const cellChildren = Array.from(cellEl.children);
+            const hasBlockChildren = cellChildren.some((ch) => /^(DIV|P|H[1-6]|BR|UL|OL)$/i.test(ch.tagName));
 
             const applyDenseStyle = (runs: ParagraphChild[]) => {
               if (isDenseTable) {
@@ -3284,9 +3539,8 @@ async function parseDomToDocxChildren(
               }
             };
 
-            if (cellHasImg || (cellChildren.length > 0 && cellChildren.some((ch) => /^(DIV|P|H[1-6]|BR)$/i.test(ch.tagName)))) {
-              // Duyệt đầy đủ childNodes để không bao giờ rơi text node xen kẽ với <div><img></div> hoặc <br/>
-              // Đồng thời tách mọi <img> sang Paragraph căn giữa độc lập (an toàn 100% khi chạy MathType Toggle TeX)
+            if (cellHasImg || hasBlockChildren) {
+              // Duyệt đầy đủ childNodes (bao gồm <br/>, <p>, <div>, <ul>/<ol>/<li>, <img>) để giữ nguyên 100% bố cục trong ô bảng
               let inlineBuf: Node[] = [];
               const flushInlineBuf = () => {
                 if (inlineBuf.length === 0) return;
@@ -3297,7 +3551,7 @@ async function parseDomToDocxChildren(
                   cellParagraphs.push(
                     new Paragraph({
                       spacing: { line: isDenseTable ? 220 : 276, after: isDenseTable ? 10 : 40 },
-                      alignment: isCenter ? AlignmentType.CENTER : AlignmentType.LEFT,
+                      alignment: cellAlignment,
                       children: runs,
                     })
                   );
@@ -3326,6 +3580,30 @@ async function parseDomToDocxChildren(
                     }
                     return;
                   }
+                  if (cnTag === 'UL' || cnTag === 'OL') {
+                    flushInlineBuf();
+                    const listItems = Array.from(cnEl.children).filter((li) => li.tagName.toUpperCase() === 'LI');
+                    listItems.forEach((li, liIdx) => {
+                      const prefixTxt = cnTag === 'OL' ? `${liIdx + 1}. ` : '• ';
+                      const liRuns = parseInlineContent(li, isHeaderCell ? { bold: true } : {}, options);
+                      applyDenseStyle(liRuns);
+                      const bulletRun = new TextRun({
+                        text: prefixTxt,
+                        font: 'Times New Roman',
+                        size: isDenseTable ? (maxCols >= 15 ? 17 : 20) : activeDefaultFontSize,
+                        bold: isHeaderCell,
+                      });
+                      cellParagraphs.push(
+                        new Paragraph({
+                          spacing: { line: isDenseTable ? 220 : 276, after: isDenseTable ? 10 : 35 },
+                          indent: { left: 220, hanging: 160 },
+                          alignment: cellAlignment === AlignmentType.CENTER ? AlignmentType.LEFT : cellAlignment,
+                          children: [bulletRun, ...liRuns],
+                        })
+                      );
+                    });
+                    return;
+                  }
                   if (/^(DIV|P|H[1-6])$/.test(cnTag)) {
                     flushInlineBuf();
                     const nestedImgs = Array.from(cnEl.querySelectorAll('img'));
@@ -3338,7 +3616,7 @@ async function parseDomToDocxChildren(
                         cellParagraphs.push(
                           new Paragraph({
                             spacing: { line: isDenseTable ? 220 : 276, after: isDenseTable ? 10 : 40 },
-                            alignment: isCenter ? AlignmentType.CENTER : AlignmentType.LEFT,
+                            alignment: cellAlignment,
                             children: txtRuns,
                           })
                         );
@@ -3361,7 +3639,7 @@ async function parseDomToDocxChildren(
                         cellParagraphs.push(
                           new Paragraph({
                             spacing: { line: isDenseTable ? 220 : 288, after: isDenseTable ? 10 : 40 },
-                            alignment: isCenter ? AlignmentType.CENTER : AlignmentType.LEFT,
+                            alignment: cellAlignment,
                             children: runs,
                           })
                         );
@@ -3382,21 +3660,24 @@ async function parseDomToDocxChildren(
               cellParagraphs.push(
                 new Paragraph({
                   spacing: { line: isDenseTable ? 220 : 288, after: isDenseTable ? 10 : 40 },
-                  alignment: isCenter ? AlignmentType.CENTER : AlignmentType.LEFT,
+                  alignment: cellAlignment,
                   children: runs,
                 })
               );
             }
 
+            const cellVerticalAlign = resolveCellVerticalAlign(cellEl, rowSpan, cellParagraphs.length > 1 || hasBlockChildren);
+
             rowCells.push(
               new TableCell({
                 verticalMerge: rowSpan > 1 ? VerticalMergeType.RESTART : undefined,
                 columnSpan: colSpan > 1 ? colSpan : undefined,
-                width: { size: cellWidthPct, type: WidthType.PERCENTAGE },
-                borders: borderConfig,
-                shading: isHeaderCell && !isBorderless ? { fill: 'EFF6FF', type: ShadingType.CLEAR } : undefined,
+                verticalAlign: cellVerticalAlign,
+                width: { size: cellWidthDxa, type: WidthType.DXA },
+                borders: cellBorders,
+                shading: cellShading,
                 margins: isDenseTable
-                  ? { top: 30, bottom: 30, left: (c === 0 ? 20 : 30), right: (c === 0 ? 20 : 30) }
+                  ? { top: 35, bottom: 35, left: (c === 0 ? 30 : 40), right: (c === 0 ? 30 : 40) }
                   : isBorderless
                   ? { top: 40, bottom: 40, left: 60, right: 60 }
                   : { top: 80, bottom: 80, left: 100, right: 100 },
@@ -3412,7 +3693,7 @@ async function parseDomToDocxChildren(
           rows.push(
             new TableRow({
               tableHeader: isHeader,
-              cantSplit: true,
+              cantSplit: rowMaxTextLen < 420,
               children: rowCells,
             })
           );
@@ -3422,7 +3703,9 @@ async function parseDomToDocxChildren(
       if (rows.length > 0) {
         result.push(
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            width: { size: tableTotalWidthDxa, type: WidthType.DXA },
+            columnWidths: colWidthsDxa,
+            layout: TableLayoutType.FIXED,
             borders: isBorderless
               ? {
                   top: { style: BorderStyle.NONE, size: 0, color: 'auto' },

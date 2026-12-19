@@ -88,7 +88,9 @@ import {
 import {
   compareSubmissionsByLatest,
   filterCurrentMonthAndSortLatest,
-  formatCurrentMonthLabel
+  filterDecemberResultsAndSortLatest,
+  formatCurrentMonthLabel,
+  isSubmissionFromDecemberOnward
 } from '../lib/resultDateUtils';
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import * as XLSX from 'xlsx';
@@ -99,6 +101,7 @@ import {
   PROVINCIAL_EXAM_TEMPLATES_2026,
   PROVINCIAL_EXAM_GROUPS_2026,
   PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026,
+  PROVINCIAL_HSG_TEMPLATES_2026,
 } from "../data/provincialExamTemplates2026";
 import { ProvincialExamTemplatePanel } from "../components/ProvincialExamTemplatePanel";
 
@@ -188,12 +191,19 @@ const MultiPointInput = ({ count, value, onChange, disabled }: { count: number, 
   );
 };
 
-export function ExamGenerator() {
+interface ExamGeneratorProps {
+  initialTab?: "matrix" | "exam" | "shuffle" | "banks" | "results";
+  resultsOnly?: boolean;
+}
+
+export function ExamGenerator({ initialTab = "matrix", resultsOnly = false }: ExamGeneratorProps = {}) {
   const [showCalculator, setShowCalculator] = useState(false);
   const [geoGebraTarget, setGeoGebraTarget] = useState<{ qIndex: number; target: "content" | "solution" } | null>(null);
   const [aiSimTarget, setAiSimTarget] = useState<{ qIndex: number; prompt: string; target: "content" | "solution" } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"matrix" | "exam" | "shuffle" | "banks" | "results">("matrix");
+  const [activeTab, setActiveTab] = useState<"matrix" | "exam" | "shuffle" | "banks" | "results">(
+    resultsOnly ? "results" : initialTab
+  );
   const [cacheInfo, setCacheInfo] = useState<{ isFromCache: boolean; cachedAt?: number; hits?: number } | null>(null);
   const [examResults, setExamResults] = useState<any[]>([]);
   const [resultsLoading, setResultsLoading] = useState(false);
@@ -667,8 +677,9 @@ export function ExamGenerator() {
     try {
       const rawLocal = JSON.parse(localStorage.getItem('eduplan_exam_results') || '[]');
       if (Array.isArray(rawLocal) && rawLocal.length > 0) {
-        local = rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item));
-        local.sort(compareSubmissionsByLatest);
+        local = filterDecemberResultsAndSortLatest(
+          rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item))
+        );
         setExamResults(local);
       }
     } catch (e) {
@@ -696,7 +707,7 @@ export function ExamGenerator() {
         if (Array.isArray(cloudData) && cloudData.length > 0) {
           for (let i = 0; i < cloudData.length; i++) {
             const cloudItem = cloudData[i];
-            if (!cloudItem || typeof cloudItem !== 'object' || isSystemExamStorageRow(cloudItem)) continue;
+            if (!cloudItem || typeof cloudItem !== 'object' || isSystemExamStorageRow(cloudItem) || !isSubmissionFromDecemberOnward(cloudItem)) continue;
             const cName = String(cloudItem.studentName ?? '').trim().toLowerCase();
             const cExamId = String(cloudItem.examId ?? '').trim().toUpperCase();
             const cId = cloudItem.id ? String(cloudItem.id) : '';
@@ -758,10 +769,10 @@ export function ExamGenerator() {
       console.warn("Lỗi đọc local examCache results:", e);
     }
 
-    merged.sort(compareSubmissionsByLatest);
-    setExamResults(merged);
+    const decemberOnly = filterDecemberResultsAndSortLatest(merged);
+    setExamResults(decemberOnly);
     try {
-      localStorage.setItem('eduplan_exam_results', JSON.stringify(merged));
+      localStorage.setItem('eduplan_exam_results', JSON.stringify(decemberOnly));
     } catch (e) {}
     setResultsLoading(false);
   };
@@ -771,9 +782,13 @@ export function ExamGenerator() {
     try {
       const rawLocal = JSON.parse(localStorage.getItem('eduplan_exam_results') || '[]');
       if (Array.isArray(rawLocal) && rawLocal.length > 0) {
-        const cleanLocal = rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item));
-        cleanLocal.sort(compareSubmissionsByLatest);
+        const cleanLocal = filterDecemberResultsAndSortLatest(
+          rawLocal.filter((item: any) => item && typeof item === 'object' && !isSystemExamStorageRow(item))
+        );
         setExamResults(cleanLocal);
+        if (cleanLocal.length !== rawLocal.length) {
+          localStorage.setItem('eduplan_exam_results', JSON.stringify(cleanLocal));
+        }
       }
     } catch (e) {}
   }, []);
@@ -2401,13 +2416,28 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 lg:p-8">
           <div className="flex items-center gap-3 mb-6">
-            <FileCheck className="w-8 h-8 text-emerald-600" />
-            <div>
-              <h2 className="text-2xl font-bold text-slate-800">Tạo & Trộn Đề Kiểm Tra</h2>
-              <p className="text-slate-500 text-sm mt-1">Tạo ma trận, sinh câu hỏi tự động và đảo mã đề lên đến 24 đề</p>
-            </div>
+            {resultsOnly ? (
+              <>
+                <Award className="w-8 h-8 text-emerald-600" />
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-800">Kết Quả Thi Học Sinh</h2>
+                  <p className="text-slate-500 text-sm mt-1">
+                    Theo dõi bài nộp, phổ điểm, phân tích chi tiết từng câu hỏi và chấm điểm tự luận (Tháng {currentMonthLabel})
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <FileCheck className="w-8 h-8 text-emerald-600" />
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-800">Tạo & Trộn Đề Kiểm Tra</h2>
+                  <p className="text-slate-500 text-sm mt-1">Tạo ma trận, sinh câu hỏi tự động và đảo mã đề lên đến 24 đề</p>
+                </div>
+              </>
+            )}
           </div>
 
+          {!resultsOnly && (
           <div className="flex border-b border-slate-200 mb-6 overflow-x-auto">
             <button 
               onClick={() => setActiveTab("matrix")}
@@ -2459,6 +2489,7 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
               <Sparkles className="w-4 h-4 text-purple-600" /> Tạo 4 Đề Tương Tự (.docx)
             </button>
           </div>
+          )}
 
                     {activeTab === "matrix" && (
             selectedProvincialTemplateId.startsWith("prov_") ? (
@@ -2506,6 +2537,66 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       </optgroup>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              {/* PHÂN HỆ MỚI: THI HỌC SINH GIỎI THPT CẤP TỈNH/THÀNH PHỐ – MÔN TOÁN (THANG ĐIỂM 20,0) */}
+              <div className="bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border border-amber-300/90 rounded-2xl p-4 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                        <Award className="w-3 h-3" /> HSG THPT • Thang 20,0đ
+                      </span>
+                      <span className="text-sm font-black text-slate-900">
+                        Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán ({PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu chuẩn)
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Hỗ trợ đầy đủ thang điểm 20,0, thời lượng 150 / 180 phút, thang Đúng – Sai đặc thù (1,0đ hoặc 2,0đ/câu) và 05 phương án ma trận Lâm Đồng.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+                  {PROVINCIAL_HSG_TEMPLATES_2026.map((tpl) => {
+                    const shortName =
+                      tpl.id === "prov_ld_2026_toan12_hsg"
+                        ? "Lâm Đồng (CV 1499)"
+                        : tpl.id === "prov_ht_2026_toan12_hsg"
+                        ? "Hà Tĩnh (2026–2027)"
+                        : tpl.id === "prov_hue_2026_toan12_hsg"
+                        ? "TP. Huế (2026–2027)"
+                        : "Bảng B / THPT Đồng Xoài";
+                    const tag =
+                      tpl.id === "prov_ld_2026_toan12_hsg"
+                        ? "05 PA • 0/40/60"
+                        : tpl.id === "prov_ht_2026_toan12_hsg"
+                        ? "100% TL • 10×2,0đ"
+                        : tpl.id === "prov_hue_2026_toan12_hsg"
+                        ? "TN 10đ + TL 10đ"
+                        : "Đ/S 2,0đ/câu • 6 TL";
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => setSelectedProvincialTemplateId(tpl.id)}
+                        className="text-left p-3 rounded-xl bg-white hover:bg-amber-50/70 border border-amber-200 hover:border-amber-400 shadow-2xs transition-all cursor-pointer flex flex-col gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-slate-900">{shortName}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold shrink-0">
+                            {tpl.durationMinutes}p
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-bold text-amber-700">
+                          {tag} • Thang 20,0đ
+                        </div>
+                        <div className="text-[11px] text-slate-500 line-clamp-2">
+                          {tpl.totalQuestionsText}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

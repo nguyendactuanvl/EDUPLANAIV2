@@ -1,16 +1,13 @@
 import { apiFetch, getApiHeaders } from '../lib/apiFetch';
 import { useSubjects } from '../lib/subjects';
 import LZString from 'lz-string';
-import { exportHtmlToWord, exportElementToImage } from "../lib/exportUtils";
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import { BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart, Pie, Cell } from 'recharts';
 import { 
   BookOpen, Download, AlertCircle, Edit3, Eye, Printer, Share2, Copy, CheckCircle2, 
   ExternalLink, Upload, FileText, Palette, LayoutTemplate, GitFork, Sparkles, Zap, Image as ImageIcon, Sliders, Check,
   TrendingUp, BarChart2, Plus, Box, BarChart3, School, User, Wand2, Users, BarChart, Loader2, FileSpreadsheet, Trash2, RefreshCw, X, ShieldCheck, Key, Columns2
 } from "lucide-react";
-import { StudentExamView } from "./StudentExamView";
-import * as XLSX from "xlsx";
 import { 
   googleSignIn, 
   googleSignOut, 
@@ -22,12 +19,26 @@ import {
 import { MathView } from "../components/MathView";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { UploadTeacherExamModal } from "../components/UploadTeacherExamModal";
-import { QuestionEditModal } from "../components/QuestionEditModal";
-import { HeaderConfigModal } from "../components/HeaderConfigModal";
 import { HeaderConfig, getHeaderConfig, saveHeaderConfig } from "../lib/headerConfig";
-import { QuestionVisualizerPanel } from "../components/math-tools/QuestionVisualizerPanel";
-import { WorksheetAiInspectorModal } from "../components/WorksheetAiInspectorModal";
+
+const StudentExamView = React.lazy(() =>
+  import("./StudentExamView").then((m) => ({ default: m.StudentExamView }))
+);
+const UploadTeacherExamModal = React.lazy(() =>
+  import("../components/UploadTeacherExamModal").then((m) => ({ default: m.UploadTeacherExamModal }))
+);
+const QuestionEditModal = React.lazy(() =>
+  import("../components/QuestionEditModal").then((m) => ({ default: m.QuestionEditModal }))
+);
+const HeaderConfigModal = React.lazy(() =>
+  import("../components/HeaderConfigModal").then((m) => ({ default: m.HeaderConfigModal }))
+);
+const QuestionVisualizerPanel = React.lazy(() =>
+  import("../components/math-tools/QuestionVisualizerPanel").then((m) => ({ default: m.QuestionVisualizerPanel }))
+);
+const WorksheetAiInspectorModal = React.lazy(() =>
+  import("../components/WorksheetAiInspectorModal").then((m) => ({ default: m.WorksheetAiInspectorModal }))
+);
 import { fetchExamFromCloud, saveExamToCloud, saveExamToWebhook, deleteExamFromLocalStore, fetchSubmissionsFromGoogleSheets, safeLocalStorageSetItem } from "../lib/cloudExamStore";
 import { analyzeFunctionToBbt, generateBbtSvg, convertBbtTableToSvg, autoEnrichTextWithVisuals } from "../lib/bbtRenderer";
 import { renderRealWorldMathFigureSvg, resolveRealWorldFiguresInText } from "../lib/realWorldMathVisuals";
@@ -1176,8 +1187,9 @@ export function Worksheets() {
     }
   };
 
-  const handleExportResultsToExcel = () => {
+  const handleExportResultsToExcel = async () => {
     if (!selectedRoomResultsData || !selectedRoomResultsData.submissions) return;
+    const XLSX = await import('xlsx');
     const excelRows = selectedRoomResultsData.submissions.map((sub: any, idx: number) => ({
       "STT": idx + 1,
       "Họ và tên": sub.studentName,
@@ -1951,6 +1963,7 @@ export function Worksheets() {
     setIsExportingImage(true);
     try {
       await runAfterPreviewReady(async (el) => {
+        const { exportElementToImage } = await import("../lib/exportUtils");
         const cleanTitle = sanitizeExportName(customLessonName);
         await exportElementToImage(el, `Poster_${cleanTitle}_${layoutStyle}.png`);
         showToast("🖼️ Đã tải ảnh Poster (PNG) thành công!");
@@ -1972,6 +1985,7 @@ export function Worksheets() {
 
   const handleExportWord = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(el, `PhieuHocTap_${cleanTitle}.docx`, 'omml');
       if (blob) {
@@ -1984,6 +1998,7 @@ export function Worksheets() {
 
   const handleExportWordLatex = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(el, `PhieuHocTap_${cleanTitle}_MathType.docx`, 'mathtype');
       if (blob) {
@@ -1996,6 +2011,7 @@ export function Worksheets() {
 
   const handleExportWordImage = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(el, `PhieuHocTap_${cleanTitle}_Anh.docx`, 'image');
       if (blob) {
@@ -2008,6 +2024,7 @@ export function Worksheets() {
 
   const handleExportWordTwoColumn = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(
         el,
@@ -2026,6 +2043,7 @@ export function Worksheets() {
 
   const handleExportWordBorderless = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(
         el,
@@ -2044,6 +2062,7 @@ export function Worksheets() {
 
   const handleExportWordNoTable = async () => {
     await runAfterPreviewReady(async (el) => {
+      const { exportHtmlToWord } = await import("../lib/exportUtils");
       const cleanTitle = sanitizeExportName(customLessonName);
       const blob = await exportHtmlToWord(
         el,
@@ -4016,15 +4035,17 @@ export function Worksheets() {
                       Đóng
                     </button>
                   </div>
-                  <QuestionVisualizerPanel
-                    questionNumber={1}
-                    questionContent={customLessonName || "Hàm số"}
-                    solutionContent=""
-                    defaultTab={docVisualizerTab}
-                    defaultTarget="content"
-                    onInsertSnippet={handleInsertDocVisualizerSnippet}
-                    onClose={() => setIsDocVisualizerOpen(false)}
-                  />
+                  <Suspense fallback={<div className="p-4 text-xs text-slate-500">Đang tải công cụ vẽ hình...</div>}>
+                    <QuestionVisualizerPanel
+                      questionNumber={1}
+                      questionContent={customLessonName || "Hàm số"}
+                      solutionContent=""
+                      defaultTab={docVisualizerTab}
+                      defaultTarget="content"
+                      onInsertSnippet={handleInsertDocVisualizerSnippet}
+                      onClose={() => setIsDocVisualizerOpen(false)}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -4564,15 +4585,17 @@ export function Worksheets() {
                             {/* Integrated BBT & Graph Visualizer Panel directly inside the Question & Solution block */}
                             {activeVisualizer?.qIndex === idx && (
                               <div className="mt-3 no-print">
-                                <QuestionVisualizerPanel
-                                  questionNumber={idx + 1}
-                                  questionContent={q.content || (q as any).question}
-                                  solutionContent={q.solution || q.explanation}
-                                  defaultTab={activeVisualizer.tab}
-                                  defaultTarget={activeVisualizer.target}
-                                  onInsertSnippet={(target, snippet) => handleInsertVisualizerSnippet(idx, target, snippet)}
-                                  onClose={() => setActiveVisualizer(null)}
-                                />
+                                <Suspense fallback={<div className="p-3 text-xs text-slate-500">Đang tải công cụ vẽ hình...</div>}>
+                                  <QuestionVisualizerPanel
+                                    questionNumber={idx + 1}
+                                    questionContent={q.content || (q as any).question}
+                                    solutionContent={q.solution || q.explanation}
+                                    defaultTab={activeVisualizer.tab}
+                                    defaultTarget={activeVisualizer.target}
+                                    onInsertSnippet={(target, snippet) => handleInsertVisualizerSnippet(idx, target, snippet)}
+                                    onClose={() => setActiveVisualizer(null)}
+                                  />
+                                </Suspense>
                               </div>
                             )}
 
@@ -4918,41 +4941,51 @@ export function Worksheets() {
       </div>
 
       {/* Teacher Exam Upload & Edit Modal */}
-      <UploadTeacherExamModal
-        isOpen={isUploadExamModalOpen}
-        onClose={() => setIsUploadExamModalOpen(false)}
-        defaultSubject={subject}
-        defaultGrade={selectedGrade}
-      />
+      {isUploadExamModalOpen && (
+        <Suspense fallback={null}>
+          <UploadTeacherExamModal
+            isOpen={isUploadExamModalOpen}
+            onClose={() => setIsUploadExamModalOpen(false)}
+            defaultSubject={subject}
+            defaultGrade={selectedGrade}
+          />
+        </Suspense>
+      )}
 
       {/* Header Config Modal (Trường, GV, Năm học 2026-2027) */}
-      <HeaderConfigModal
-        isOpen={isHeaderModalOpen}
-        onClose={() => setIsHeaderModalOpen(false)}
-        config={headerConfig}
-        onSave={handleSaveHeaderConfig}
-        title="Tùy chỉnh thông tin tiêu đề phiếu học tập (Trường, GV, Năm học 2026 - 2027...)"
-      />
+      {isHeaderModalOpen && (
+        <Suspense fallback={null}>
+          <HeaderConfigModal
+            isOpen={isHeaderModalOpen}
+            onClose={() => setIsHeaderModalOpen(false)}
+            config={headerConfig}
+            onSave={handleSaveHeaderConfig}
+            title="Tùy chỉnh thông tin tiêu đề phiếu học tập (Trường, GV, Năm học 2026 - 2027...)"
+          />
+        </Suspense>
+      )}
 
       {/* Question Edit Modal with integrated BBT & Graph visualizer */}
       {editingQuestion && (
-        <QuestionEditModal
-          isOpen={true}
-          question={editingQuestion.question}
-          questionNumber={editingQuestion.index + 1}
-          subject={subject}
-          grade={String(selectedGrade)}
-          onClose={() => setEditingQuestion(null)}
-          onSave={(updated) => {
-            setWorksheetQuestions(prev => {
-              const next = [...prev];
-              next[editingQuestion.index] = { ...next[editingQuestion.index], ...updated };
-              return next;
-            });
-            setEditingQuestion(null);
-            showToast("Đã lưu cập nhật câu hỏi!");
-          }}
-        />
+        <Suspense fallback={null}>
+          <QuestionEditModal
+            isOpen={true}
+            question={editingQuestion.question}
+            questionNumber={editingQuestion.index + 1}
+            subject={subject}
+            grade={String(selectedGrade)}
+            onClose={() => setEditingQuestion(null)}
+            onSave={(updated) => {
+              setWorksheetQuestions(prev => {
+                const next = [...prev];
+                next[editingQuestion.index] = { ...next[editingQuestion.index], ...updated };
+                return next;
+              });
+              setEditingQuestion(null);
+              showToast("Đã lưu cập nhật câu hỏi!");
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Student Exam View Modal Preview */}
@@ -4985,38 +5018,44 @@ export function Worksheets() {
               </div>
             </div>
             <div className="flex-1 overflow-y-auto bg-slate-100 p-2 sm:p-4">
-              <StudentExamView examId={previewRoomCode} />
+              <Suspense fallback={<div className="p-8 text-center text-slate-500">Đang tải giao diện học sinh...</div>}>
+                <StudentExamView examId={previewRoomCode} />
+              </Suspense>
             </div>
           </div>
         </div>
       )}
 
       {/* Worksheet AI Inspector Modal */}
-      <WorksheetAiInspectorModal
-        isOpen={showInspectorModal}
-        onClose={() => setShowInspectorModal(false)}
-        worksheetText={suggestion}
-        selectedGrade={selectedGrade}
-        selectedSubject={subject}
-        selectedSemester={selectedSemester}
-        selectedChapterName={getKnttCurriculum(subject, selectedGrade, selectedSemester)?.chapters.find(c => c.id === selectedChapterId)?.name || ""}
-        selectedLessonName={customLessonName}
-        configCounts={{
-          numPartI,
-          numPartII,
-          numPartIII,
-          numPartIV
-        }}
-        onApplyAutoFix={(fixedText: string) => {
-          setSuggestion(fixedText);
-          showToast("Đã tự động sửa lỗi và hoàn thiện phiếu học tập!");
-          setTimeout(() => triggerGlobalMathRender(), 100);
-        }}
-        onRegenerateWorksheet={() => {
-          setShowInspectorModal(false);
-          handleGenerate();
-        }}
-      />
+      {showInspectorModal && (
+        <Suspense fallback={null}>
+          <WorksheetAiInspectorModal
+            isOpen={showInspectorModal}
+            onClose={() => setShowInspectorModal(false)}
+            worksheetText={suggestion}
+            selectedGrade={selectedGrade}
+            selectedSubject={subject}
+            selectedSemester={selectedSemester}
+            selectedChapterName={getKnttCurriculum(subject, selectedGrade, selectedSemester)?.chapters.find(c => c.id === selectedChapterId)?.name || ""}
+            selectedLessonName={customLessonName}
+            configCounts={{
+              numPartI,
+              numPartII,
+              numPartIII,
+              numPartIV
+            }}
+            onApplyAutoFix={(fixedText: string) => {
+              setSuggestion(fixedText);
+              showToast("Đã tự động sửa lỗi và hoàn thiện phiếu học tập!");
+              setTimeout(() => triggerGlobalMathRender(), 100);
+            }}
+            onRegenerateWorksheet={() => {
+              setShowInspectorModal(false);
+              handleGenerate();
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Toast Notification */}
       {toastMessage && (

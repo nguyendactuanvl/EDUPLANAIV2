@@ -1,5 +1,9 @@
 import LZString from 'lz-string';
 import localforage from 'localforage';
+import {
+  isSubmissionFromDecemberOnward,
+  filterDecemberResultsAndSortLatest,
+} from './resultDateUtils';
 
 export const SYSTEM_EXAM_WEBHOOK = "https://script.google.com/macros/s/AKfycbwYHVplKQAUoUVBo6QbjSBnO_TB71eUXeeP2MmQ42nQIVJiUjvmLrrJwvCC-lsCXc7k/exec";
 
@@ -753,7 +757,13 @@ export async function fetchSubmissionsFromGoogleSheets(
     const text = await res.text();
     const json = safeJsonParse(text);
     if (!Array.isArray(json)) return [];
-    return json.filter(row => row && typeof row === 'object' && !isSystemExamStorageRow(row));
+    return json.filter(
+      row =>
+        row &&
+        typeof row === 'object' &&
+        !isSystemExamStorageRow(row) &&
+        isSubmissionFromDecemberOnward(row)
+    );
   } catch (err) {
     console.warn('Lỗi tải danh sách bài nộp từ Google Sheets:', err);
     return [];
@@ -1046,14 +1056,16 @@ export async function fetchExamFromCloud(
     }
   }
 
-  // 5. Merge any matching submissions stored in localStorage `eduplan_exam_results`
+  // 5. Merge any matching December submissions stored in localStorage `eduplan_exam_results`
   if (found && typeof localStorage !== 'undefined') {
     try {
       const localResults = safeJsonParse(localStorage.getItem("eduplan_exam_results"));
+      const subs = Array.isArray(found.submissions)
+        ? found.submissions.filter((s: any) => s && !isSystemExamStorageRow(s) && isSubmissionFromDecemberOnward(s))
+        : [];
       if (Array.isArray(localResults) && localResults.length > 0) {
-        const subs = Array.isArray(found.submissions) ? [...found.submissions] : [];
         localResults.forEach((s: any) => {
-          if (!s || isSystemExamStorageRow(s)) return;
+          if (!s || isSystemExamStorageRow(s) || !isSubmissionFromDecemberOnward(s)) return;
           if (String(s.examId || s.code || "").trim().toUpperCase() !== cleanId) return;
           const isDup = subs.some((m: any) =>
             m.studentName === s.studentName &&
@@ -1062,8 +1074,8 @@ export async function fetchExamFromCloud(
           );
           if (!isDup) subs.push(s);
         });
-        found = { ...found, submissions: subs };
       }
+      found = { ...found, submissions: filterDecemberResultsAndSortLatest(subs) };
     } catch (e) {}
   }
 
@@ -1150,9 +1162,109 @@ export function deleteExamFromLocalStore(examId: string): void {
   }
 }
 
+/**
+ * Permanently purges all exam result submissions dated prior to December (keeping ONLY December results)
+ * from localStorage (`eduplan_exam_results`, `examCache_*`, exam history lists) and IndexedDB.
+ */
+export async function purgePreDecemberExamResults(): Promise<{ removedCount: number }> {
+  let removedCount = 0;
+  if (typeof localStorage === 'undefined') return { removedCount };
+
+  // 1. Clean `eduplan_exam_results`
+  try {
+    const raw = localStorage.getItem('eduplan_exam_results');
+    if (raw) {
+      const parsed = safeJsonParse(raw);
+      if (Array.isArray(parsed)) {
+        const kept = filterDecemberResultsAndSortLatest(
+          parsed.filter((s: any) => s && typeof s === 'object' && !isSystemExamStorageRow(s))
+        );
+        if (kept.length !== parsed.length) {
+          removedCount += parsed.length - kept.length;
+          safeLocalStorageSetItem('eduplan_exam_results', JSON.stringify(kept));
+        }
+      }
+    }
+  } catch {}
+
+  // 2. Clean embedded `submissions` inside room histories
+  const historyKeys = [
+    'eduplan_teacher_exams_history',
+    'eduplan_worksheet_exams_history',
+    'eduplan_shuffled_exams_history',
+  ];
+  for (const key of historyKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = safeJsonParse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const updated = parsed.map((room: any) => {
+        if (!room || !Array.isArray(room.submissions)) return room;
+        const kept = filterDecemberResultsAndSortLatest(room.submissions);
+        if (kept.length !== room.submissions.length) {
+          removedCount += room.submissions.length - kept.length;
+          changed = true;
+          return { ...room, submissions: kept, submissionsCount: kept.length };
+        }
+        return room;
+      });
+      if (changed) {
+        safeLocalStorageSetItem(key, JSON.stringify(updated));
+      }
+    } catch {}
+  }
+
+  // 3. Clean `submissions` inside `examCache_*` keys in localStorage
+  try {
+    const cacheKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('examCache_')) cacheKeys.push(k);
+    }
+    for (const k of cacheKeys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = safeJsonParse(raw);
+        if (parsed && Array.isArray(parsed.submissions)) {
+          const kept = filterDecemberResultsAndSortLatest(parsed.submissions);
+          if (kept.length !== parsed.submissions.length) {
+            removedCount += parsed.submissions.length - kept.length;
+            safeLocalStorageSetItem(k, JSON.stringify({ ...parsed, submissions: kept }));
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+
+  // 4. Clean `submissions` inside IndexedDB `examIdbStore`
+  if (examIdbStore) {
+    try {
+      const keys = await examIdbStore.keys();
+      for (const k of keys) {
+        try {
+          const entry: any = await examIdbStore.getItem(k);
+          if (entry && Array.isArray(entry.submissions)) {
+            const kept = filterDecemberResultsAndSortLatest(entry.submissions);
+            if (kept.length !== entry.submissions.length) {
+              removedCount += entry.submissions.length - kept.length;
+              await examIdbStore.setItem(k, { ...entry, submissions: kept });
+            }
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+
+  return { removedCount };
+}
+
 if (typeof window !== 'undefined') {
   (window as any).fetchExamFromCloud = fetchExamFromCloud;
   (window as any).saveExamToCloud = saveExamToCloud;
   (window as any).fetchExamFromGoogleSheets = fetchExamFromGoogleSheets;
   (window as any).saveExamToGoogleSheets = saveExamToGoogleSheets;
+  (window as any).purgePreDecemberExamResults = purgePreDecemberExamResults;
 }

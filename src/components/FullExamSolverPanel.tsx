@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Upload, FileText, Image as ImageIcon, Sparkles, Loader2, X, Trash2,
   CheckCircle2, Download, Copy, Check, Presentation, Wand2, Save,
@@ -14,6 +14,7 @@ import { saveToHistory } from '../lib/history';
 import { parseApiResponse } from '../lib/utils';
 import { openPdfDocument, renderLoadedPdfPageWithFigures, PdfDetectedFigure } from '../lib/pdfUtils';
 import { enrichExerciseSolutionWithOriginalFigures } from '../lib/figureExtraction';
+import { extractSmartSolutionFilename } from '../lib/documentFilename';
 import { MathView } from './MathView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ApiErrorBanner } from './ApiErrorBanner';
@@ -520,18 +521,20 @@ const optimizeImageFileToBase64 = (file: File): Promise<{ base64: string; dataUr
     reader.onerror = reject;
     reader.onload = (e) => {
       const rawDataUrl = (e.target?.result as string) || '';
-      if (!file.type.startsWith('image/') || file.size <= 700 * 1024) {
+      const rawMime = file.type || 'image/jpeg';
+      const needsCompression = rawMime.startsWith('image/') && (file.size > 220 * 1024 || rawMime === 'image/png' || rawMime === 'image/bmp');
+      if (!needsCompression) {
         resolve({
           base64: cleanBase64(rawDataUrl),
           dataUrl: rawDataUrl,
-          mime: file.type || 'image/jpeg',
+          mime: rawMime,
         });
         return;
       }
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 1800;
+          const maxDim = 1600;
           let width = img.width;
           let height = img.height;
           if (width > maxDim || height > maxDim) {
@@ -548,11 +551,14 @@ const optimizeImageFileToBase64 = (file: File): Promise<{ base64: string; dataUr
           canvas.height = height;
           const ctx = canvas.getContext('2d');
           if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
             ctx.drawImage(img, 0, 0, width, height);
-            const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-            const dataUrl = canvas.toDataURL(mime, 0.9);
-            resolve({ base64: cleanBase64(dataUrl), dataUrl, mime });
-            return;
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+            if (dataUrl.length < rawDataUrl.length || width < img.width || height < img.height) {
+              resolve({ base64: cleanBase64(dataUrl), dataUrl, mime: 'image/jpeg' });
+              return;
+            }
           }
         } catch {
           // fallback to raw
@@ -560,14 +566,14 @@ const optimizeImageFileToBase64 = (file: File): Promise<{ base64: string; dataUr
         resolve({
           base64: cleanBase64(rawDataUrl),
           dataUrl: rawDataUrl,
-          mime: file.type || 'image/jpeg',
+          mime: rawMime,
         });
       };
       img.onerror = () => {
         resolve({
           base64: cleanBase64(rawDataUrl),
           dataUrl: rawDataUrl,
-          mime: file.type || 'image/jpeg',
+          mime: rawMime,
         });
       };
       img.src = rawDataUrl;
@@ -681,6 +687,26 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [fullSolution, setFullSolution] = useState<string>('');
   const [examTitle, setExamTitle] = useState<string>('Lời giải toàn bộ đề thi');
+  const [exportFileName, setExportFileName] = useState<string>('');
+  const isCustomFileNameRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!fullSolution.trim()) {
+      isCustomFileNameRef.current = false;
+      setExportFileName('');
+      return;
+    }
+    if (!isCustomFileNameRef.current) {
+      const origName = uploadedItems.length > 0 ? uploadedItems[0].name : null;
+      setExportFileName(
+        extractSmartSolutionFilename(fullSolution, {
+          originalFileName: origName,
+          sourceText: pastedExamText || null,
+          language,
+        })
+      );
+    }
+  }, [fullSolution, pastedExamText, uploadedItems, language]);
 
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
   const [verifyProgressText, setVerifyProgressText] = useState<string>('');
@@ -1019,7 +1045,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
             if (cancelRequestedRef.current) break;
             setProgressText(`Đang trích xuất trang ${p}/${totalPages} của "${item.name}"...`);
             setProgressPercent(Math.min(25, Math.round((p / Math.max(1, totalPages)) * 20) + 5));
-            const rendered = await renderLoadedPdfPageWithFigures(docHandle.pdf, p, 1.75, 'jpeg');
+            const rendered = await renderLoadedPdfPageWithFigures(docHandle.pdf, p, 1.6, 'jpeg');
             const actualMime = rendered.mimeType || 'image/jpeg';
             const ext = actualMime === 'image/png' ? 'png' : 'jpg';
             globalPageCounter += 1;
@@ -1135,53 +1161,96 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
       setCompletedBatchesCount(0);
       setExpectedQuestionsCount(totalExpectedQuestions);
 
-      // 5. Execute batches sequentially and stream/update UI progressively!
-      for (let i = 0; i < jobs.length; i++) {
-        if (cancelRequestedRef.current) break;
-        const job = jobs[i];
-        const pctBase = 25 + Math.round((i / jobs.length) * 70);
-        setProgressPercent(pctBase);
-        setProgressText(
-          jobs.length > 1
-            ? `Đang giải phần ${i + 1}/${jobs.length} (${job.label}) — vui lòng chờ...`
-            : `Đang giải toàn bộ đề thi (${job.label})...`
-        );
+      // 5. Execute batches with bounded parallelism (up to 3 concurrent batches) while preserving exact question order!
+      const SOLVE_CONCURRENCY = Math.min(3, jobs.length);
+      const slotResults: (string | null)[] = new Array(jobs.length).fill(null);
+      const incompleteFlags: boolean[] = new Array(jobs.length).fill(false);
+      let nextJobIdx = 0;
+      let finishedCount = 0;
+      let firstBatchError: any = null;
 
-        const batchRes = await callSolveBatch({
-          files: job.files,
-          examText: job.examText,
-          batchIndex: i + 1,
-          totalBatches: jobs.length,
-          pageRangeLabel: job.label,
-          pageNumbers: job.pageNumbers,
-        });
+      setProgressPercent(25);
+      setProgressText(
+        jobs.length > 1
+          ? `Đang giải song song ${SOLVE_CONCURRENCY} phần cùng lúc (0/${jobs.length} phần xong)...`
+          : `Đang giải toàn bộ đề thi (${jobs[0].label})...`
+      );
 
-        const enrichedBatch = await enrichBatchMarkdown(
-          batchRes.text,
-          job,
-          pageImagesMap,
-          pageDetectedFiguresMap,
-          mergedDocxImageMap
-        );
+      const runSolveWorker = async () => {
+        while (true) {
+          if (cancelRequestedRef.current || firstBatchError) break;
+          const i = nextJobIdx++;
+          if (i >= jobs.length) break;
+          const job = jobs[i];
 
-        if (enrichedBatch) {
-          combinedSections.push(enrichedBatch);
-          setFullSolution(combinedSections.join('\n\n---\n\n'));
-        }
+          try {
+            const batchRes = await callSolveBatch({
+              files: job.files,
+              examText: job.examText,
+              batchIndex: i + 1,
+              totalBatches: jobs.length,
+              pageRangeLabel: job.label,
+              pageNumbers: job.pageNumbers,
+            });
 
-        examSessionRef.current.completedBatchCount = i + 1;
-        setCompletedBatchesCount(i + 1);
+            const enrichedBatch = await enrichBatchMarkdown(
+              batchRes.text,
+              job,
+              pageImagesMap,
+              pageDetectedFiguresMap,
+              mergedDocxImageMap
+            );
 
-        const batchSolvedCount = countSolvedQuestionsInMarkdown(enrichedBatch);
-        const batchMissedQuestions =
-          (job.expectedQuestions || 0) >= 3 &&
-          batchSolvedCount > 0 &&
-          batchSolvedCount < (job.expectedQuestions || 0) - 1;
-        if (looksAbruptlyTruncated(batchRes.text, batchRes.hadCompleteMarker) || batchMissedQuestions) {
-          if (!examSessionRef.current.incompleteBatchIndices.includes(i)) {
-            examSessionRef.current.incompleteBatchIndices.push(i);
+            slotResults[i] = enrichedBatch || '';
+            finishedCount += 1;
+
+            const batchSolvedCount = countSolvedQuestionsInMarkdown(enrichedBatch);
+            const batchMissedQuestions =
+              (job.expectedQuestions || 0) >= 3 &&
+              batchSolvedCount > 0 &&
+              batchSolvedCount < (job.expectedQuestions || 0) - 1;
+            if (looksAbruptlyTruncated(batchRes.text, batchRes.hadCompleteMarker) || batchMissedQuestions) {
+              incompleteFlags[i] = true;
+            }
+
+            // Rebuild ordered sections progressively so teacher sees solved parts in exact order right away
+            const orderedSections = slotResults.filter((s): s is string => Boolean(s && s.trim()));
+            combinedSections.length = 0;
+            combinedSections.push(...orderedSections);
+            if (orderedSections.length > 0) {
+              setFullSolution(orderedSections.join('\n\n---\n\n'));
+            }
+
+            let contiguousDone = 0;
+            while (contiguousDone < jobs.length && slotResults[contiguousDone] !== null) {
+              contiguousDone += 1;
+            }
+            examSessionRef.current.completedBatchCount = contiguousDone;
+            examSessionRef.current.incompleteBatchIndices = incompleteFlags
+              .map((flag, idx) => (flag ? idx : -1))
+              .filter(idx => idx >= 0);
+
+            setCompletedBatchesCount(finishedCount);
+            const pctDone = 25 + Math.round((finishedCount / jobs.length) * 70);
+            setProgressPercent(Math.min(95, pctDone));
+            if (finishedCount < jobs.length) {
+              setProgressText(
+                jobs.length > 1
+                  ? `Đang giải song song: đã xong ${finishedCount}/${jobs.length} phần...`
+                  : `Đang hoàn thiện lời giải (${job.label})...`
+              );
+            }
+          } catch (batchErr: any) {
+            if (!firstBatchError) firstBatchError = batchErr;
+            break;
           }
         }
+      };
+
+      await Promise.all(Array.from({ length: SOLVE_CONCURRENCY }, () => runSolveWorker()));
+
+      if (firstBatchError) {
+        throw firstBatchError;
       }
 
       setProgressPercent(100);
@@ -1386,70 +1455,104 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     const updatedSections = [...sections];
 
     try {
-      for (let i = 0; i < updatedSections.length; i++) {
-        const batchMd = updatedSections[i];
-        if (!batchMd || !batchMd.trim()) continue;
+      const VERIFY_CONCURRENCY = Math.min(2, updatedSections.length);
+      const findingsByBatch: ExamAuditFinding[][] = new Array(updatedSections.length).fill(null).map(() => []);
+      let nextVerifyIdx = 0;
+      let verifiedDone = 0;
+      let firstVerifyErr: any = null;
 
-        const job = jobs[i];
-        const batchLabel = job?.label || (updatedSections.length > 1 ? `Phần ${i + 1}/${updatedSections.length}` : 'Toàn bộ đề');
-        setVerifyProgressText(
-          updatedSections.length > 1
-            ? `AI đang tự động kiểm tra độc lập phần ${i + 1}/${updatedSections.length} (${batchLabel})...`
-            : 'AI đang tự động kiểm tra độc lập từng câu hỏi trong lời giải...'
-        );
+      setVerifyProgressText(
+        updatedSections.length > 1
+          ? `AI đang kiểm tra độc lập song song (0/${updatedSections.length} phần)...`
+          : 'AI đang tự động kiểm tra độc lập từng câu hỏi trong lời giải...'
+      );
 
-        const { tokenized, imgs } = tokenizeOriginalImages(batchMd);
-        const res = await apiFetch('/api/verify-full-exam-solution', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            batchMarkdown: tokenized,
-            files: job?.files || [],
-            examText: job?.examText || '',
-            batchLabel,
-            language,
-          }),
-        });
+      const runVerifyWorker = async () => {
+        while (true) {
+          if (firstVerifyErr) break;
+          const i = nextVerifyIdx++;
+          if (i >= updatedSections.length) break;
+          const batchMd = updatedSections[i];
+          if (!batchMd || !batchMd.trim()) {
+            verifiedDone += 1;
+            continue;
+          }
 
-        const rawText = await res.text();
-        if (!rawText || !rawText.trim()) {
-          throw new Error(`Không nhận được phản hồi kiểm tra cho ${batchLabel}. Vui lòng bấm kiểm tra lại.`);
+          const job = jobs[i];
+          const batchLabel = job?.label || (updatedSections.length > 1 ? `Phần ${i + 1}/${updatedSections.length}` : 'Toàn bộ đề');
+          try {
+            const { tokenized, imgs } = tokenizeOriginalImages(batchMd);
+            const res = await apiFetch('/api/verify-full-exam-solution', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                batchMarkdown: tokenized,
+                files: job?.files || [],
+                examText: job?.examText || '',
+                batchLabel,
+                language,
+              }),
+            });
+
+            const rawText = await res.text();
+            if (!rawText || !rawText.trim()) {
+              throw new Error(`Không nhận được phản hồi kiểm tra cho ${batchLabel}. Vui lòng bấm kiểm tra lại.`);
+            }
+            const data = parseApiResponse<any>(rawText);
+            if (data?.customKeyFailed) {
+              localStorage.removeItem(API_KEY_STORAGE);
+            }
+            if (!res.ok) {
+              throw new Error(data?.error || `Lỗi kiểm tra ${batchLabel}`);
+            }
+
+            const auditRes = data?.result;
+            if (auditRes && typeof auditRes === 'object') {
+              const batchFindings: ExamAuditFinding[] = Array.isArray(auditRes.findings)
+                ? auditRes.findings.map((f: any) => ({ ...f, batchLabel }))
+                : [];
+              const checkedInBatch =
+                typeof auditRes.totalChecked === 'number' && auditRes.totalChecked > 0
+                  ? auditRes.totalChecked
+                  : Math.max(batchFindings.length, countSolvedQuestionsInMarkdown(batchMd));
+              totalChecked += checkedInBatch;
+
+              const { updatedMd, appliedCount, updatedFindings } = patchExamBatchWithFindings(
+                batchMd,
+                batchFindings,
+                imgs,
+                language === 'en'
+              );
+
+              if (appliedCount > 0) {
+                updatedSections[i] = updatedMd;
+                totalFixed += appliedCount;
+                session.combinedSections = [...updatedSections];
+                setFullSolution(updatedSections.join('\n\n---\n\n'));
+              }
+
+              findingsByBatch[i] = updatedFindings;
+            }
+
+            verifiedDone += 1;
+            if (updatedSections.length > 1 && verifiedDone < updatedSections.length) {
+              setVerifyProgressText(`AI đang kiểm tra độc lập song song (${verifiedDone}/${updatedSections.length} phần)...`);
+            }
+          } catch (vErr: any) {
+            if (!firstVerifyErr) firstVerifyErr = vErr;
+            break;
+          }
         }
-        const data = parseApiResponse<any>(rawText);
-        if (data?.customKeyFailed) {
-          localStorage.removeItem(API_KEY_STORAGE);
-        }
-        if (!res.ok) {
-          throw new Error(data?.error || `Lỗi kiểm tra ${batchLabel}`);
-        }
+      };
 
-        const auditRes = data?.result;
-        if (!auditRes || typeof auditRes !== 'object') continue;
+      await Promise.all(Array.from({ length: VERIFY_CONCURRENCY }, () => runVerifyWorker()));
 
-        const batchFindings: ExamAuditFinding[] = Array.isArray(auditRes.findings)
-          ? auditRes.findings.map((f: any) => ({ ...f, batchLabel }))
-          : [];
-        const checkedInBatch =
-          typeof auditRes.totalChecked === 'number' && auditRes.totalChecked > 0
-            ? auditRes.totalChecked
-            : Math.max(batchFindings.length, countSolvedQuestionsInMarkdown(batchMd));
-        totalChecked += checkedInBatch;
+      if (firstVerifyErr) {
+        throw firstVerifyErr;
+      }
 
-        const { updatedMd, appliedCount, updatedFindings } = patchExamBatchWithFindings(
-          batchMd,
-          batchFindings,
-          imgs,
-          language === 'en'
-        );
-
-        if (appliedCount > 0) {
-          updatedSections[i] = updatedMd;
-          totalFixed += appliedCount;
-          session.combinedSections = [...updatedSections];
-          setFullSolution(updatedSections.join('\n\n---\n\n'));
-        }
-
-        allFindings.push(...updatedFindings);
+      for (const list of findingsByBatch) {
+        allFindings.push(...list);
       }
 
       // Cross-batch Quick Answer Key synchronization: if Batch 1 holds a combined answer table for questions in later batches, keep it 100% in sync!
@@ -1548,18 +1651,32 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
 
   const { isExportingMathType } = useMathTypeExport();
 
+  const getResolvedExportBaseName = (): string => {
+    const custom = exportFileName
+      .replace(/[:\\/*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (custom) return custom;
+    const origName = uploadedItems.length > 0 ? uploadedItems[0].name : null;
+    return extractSmartSolutionFilename(fullSolution, {
+      originalFileName: origName,
+      sourceText: pastedExamText || null,
+      language,
+    });
+  };
+
   const handleExportWord = async (
     hideTableBorders: boolean = false,
     extraLayout?: 'no-tables' | 'two-column',
     mathMode: 'omml' | 'mathtype' = 'omml'
   ) => {
     if (!exportContainerRef.current) return;
-    const safeFileName = examTitle.replace(/[^a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF_-]+/g, '_').slice(0, 60);
+    const baseName = getResolvedExportBaseName();
     const suffix = extraLayout === 'no-tables'
-      ? '_KhongDangBang'
+      ? ' (Không dạng bảng)'
       : extraLayout === 'two-column'
-      ? '_2Cot_TietKiemGiay'
-      : `${mathMode === 'mathtype' ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+      ? ' (2 cột)'
+      : `${mathMode === 'mathtype' ? ' (MathType)' : ''}${hideTableBorders ? ' (Không kẻ bảng)' : ''}`;
     const layoutOpts = extraLayout === 'no-tables'
       ? { noTables: true }
       : extraLayout === 'two-column'
@@ -1569,7 +1686,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
       : undefined;
     await exportHtmlToWord(
       exportContainerRef.current,
-      `${safeFileName || 'Giai_Ca_De'}${suffix}.docx`,
+      `${baseName}${suffix}.docx`,
       mathMode,
       false,
       layoutOpts
@@ -1928,6 +2045,26 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
                         ? `Đã trích xuất & giải ${parsedViewData.questions.length} câu hỏi`
                         : 'Đã hoàn tất lời giải đề thi')}
                 </p>
+                <div className="mt-1.5 flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1 focus-within:border-blue-400 transition-colors max-w-md">
+                  <label
+                    htmlFor="fullexam-export-filename"
+                    className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+                  >
+                    Tên file:
+                  </label>
+                  <input
+                    id="fullexam-export-filename"
+                    type="text"
+                    value={exportFileName}
+                    onChange={(e) => {
+                      isCustomFileNameRef.current = true;
+                      setExportFileName(e.target.value);
+                    }}
+                    placeholder="Ví dụ: Lời giải Đề HK1 Toán lớp 12 năm học 2026-2027 Hà Nội"
+                    className="bg-transparent text-xs font-medium text-slate-800 outline-none flex-1 min-w-0"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-400 select-none">.docx</span>
+                </div>
               </div>
             </div>
 
@@ -2034,7 +2171,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => exportContainerRef.current && printElement(exportContainerRef.current, examTitle)}
+                onClick={() => exportContainerRef.current && printElement(exportContainerRef.current, getResolvedExportBaseName())}
                 className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" /> In

@@ -32,6 +32,8 @@ import { QuestionVisualizerPanel } from '../components/math-tools/QuestionVisual
 import mammoth from 'mammoth';
 import { FeatureQuickGuideBanner } from '../components/FeatureQuickGuideBanner';
 import { ApiErrorBanner } from '../components/ApiErrorBanner';
+import { repairHtmlTableGrid, mergeContinuedHtmlTables } from '../lib/htmlTableRepair';
+import { extractSmartDocumentFilename } from '../lib/documentFilename';
 
 const fileToBase64 = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -168,19 +170,67 @@ const downscaleDataUrlForAi = async (
 };
 
 const sanitizeHtmlTableInlineMarkdown = (tableHtml: string): string => {
+  // 1. Auto-close any accidentally truncated table tags so CommonMark/DOMParser always builds a valid <table>
+  let raw = tableHtml.trim();
+  if (!/<\/table>\s*$/i.test(raw)) {
+    const openTr = (raw.match(/<tr\b/gi) || []).length;
+    const closeTr = (raw.match(/<\/tr>/gi) || []).length;
+    const openTd = (raw.match(/<td\b/gi) || []).length;
+    const closeTd = (raw.match(/<\/td>/gi) || []).length;
+    const openTh = (raw.match(/<th\b/gi) || []).length;
+    const closeTh = (raw.match(/<\/th>/gi) || []).length;
+    if (openTd > closeTd) raw += '</td>';
+    if (openTh > closeTh) raw += '</th>';
+    if (openTr > closeTr) raw += '</tr>';
+    if (/<tbody\b/i.test(raw) && !/<\/tbody>/i.test(raw)) raw += '</tbody>';
+    raw += '</table>';
+  }
+
+  // 2. Collapse any blank lines inside <table>...</table> because CommonMark terminates HTML blocks at empty lines!
+  // Also strip inter-tag whitespace inside <colgroup>...</colgroup> so React never sees whitespace text nodes under <colgroup>.
+  raw = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\n[ \t]*\n+/g, '\n')
+    .replace(/<colgroup\b[^>]*>[\s\S]*?<\/colgroup>/gi, (cg) => cg.replace(/>\s+</g, '><'));
+
+  // 3. Protect inline/display math inside table cells while cleaning inline Markdown & normalizing LaTeX commands
   const mathParts: string[] = [];
-  let s = tableHtml.replace(/(\$\$[\s\S]*?\$\$|\$[^\$\n]*?\$)/g, (m) => {
+  let s = raw.replace(/(\$\$[\s\S]*?\$\$|\$[^\$\n]*?\$)/g, (m) => {
     const idx = mathParts.length;
-    mathParts.push(m);
-    return `\uE000TBL_M_${idx}\uE001`;
+    let cleanedMath = m
+      .replace(/\\dfrac\b/g, '\\frac')
+      .replace(/\\geq(?![a-zA-Z])/g, '\\ge ')
+      .replace(/\\leq(?![a-zA-Z])/g, '\\le ')
+      .replace(/\\{2,}(frac|sqrt|sin|cos|tan|cot|lim|ln|log|ge|le|neq|in|notin|cdot|times|pi|infty|Leftrightarrow|Rightarrow|Leftarrow|vec|overrightarrow|mathbb)\b/gi, '\\$1');
+
+    // Unwrap trapped Vietnamese lead-in phrase accidentally placed inside inline $...$ (e.g. "$Ta có 3x + 2 \ge 5x - 3$" -> "Ta có $3x + 2 \ge 5x - 3$")
+    let leadingVnPrefix = '';
+    if (!cleanedMath.startsWith('$$') && cleanedMath.startsWith('$') && cleanedMath.endsWith('$')) {
+      const inner = cleanedMath.slice(1, -1);
+      const vnLeadMatch = inner.match(
+        /^\s*(Ta\s+có|Suy\s+ra|Do\s+đó|Khi\s+đó|Vì|Với|Vậy|Nên|Hay|Hoặc|Xét|Gọi|Thay)\s+([\s\S]+)$/i
+      );
+      if (vnLeadMatch && vnLeadMatch[2].trim().length > 0 && !/^\s*\\(?:text|mathrm)\b/.test(inner)) {
+        leadingVnPrefix = `${vnLeadMatch[1].trim()} `;
+        cleanedMath = `$${vnLeadMatch[2].trim()}$`;
+      }
+    }
+
+    mathParts.push(cleanedMath);
+    return `${leadingVnPrefix}\uE000TBL_M_${idx}\uE001`;
   });
+
   s = s
+    .replace(/(\uE001)([A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ])/g, '$1 $2')
     .replace(/\*\*([^\*\n]+?)\*\*\*([^\*\n]+?)\*/g, '<strong>$1</strong><br/><em>$2</em>')
     .replace(/\*\*([^\*\n<>]+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[>\s])\*([^\*\n<>]+?)\*(?=$|[<\s.,;:])/g, '$1<em>$2</em>')
     .replace(/(<\/table>)[ \t]*(?!\n\n)/i, '$1\n\n');
-  return s.replace(/\uE000TBL_M_(\d+)\uE001/g, (_m, idx) => mathParts[Number(idx)] || '');
+  const restored = s.replace(/\uE000TBL_M_(\d+)\uE001/g, (_m, idx) => mathParts[Number(idx)] || '');
+  return repairHtmlTableGrid(restored);
 };
+
+const tryMergeContinuedHtmlTables = mergeContinuedHtmlTables;
 
 const encodePuaNum = (n: number): string =>
   String(n)
@@ -221,9 +271,9 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
     return `\uE022${encodePuaNum(idx)}\uE023`;
   });
 
-  // Protect HTML <table> blocks (e.g. 2-column borderless exam headers) from math/OCR line-splitting regexes
+  // Protect HTML <table> blocks (including truncated tail tables) from math/OCR line-splitting regexes
   const htmlTableTokens: string[] = [];
-  text = text.replace(/<table\b[\s\S]*?<\/table>/gi, (m) => {
+  text = text.replace(/<table\b[\s\S]*?(?:<\/table>|$)/gi, (m) => {
     const idx = htmlTableTokens.length;
     htmlTableTokens.push(sanitizeHtmlTableInlineMarkdown(m));
     return `\n\n\uE024${encodePuaNum(idx)}\uE025\n\n`;
@@ -320,6 +370,7 @@ export function PdfToWord() {
   const [elapsedSec, setElapsedSec] = useState<number>(0);
 
   const [resultText, setResultText] = useState<string>('');
+  const [exportFileName, setExportFileName] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   // PDF Page image cache for cropping
@@ -343,6 +394,7 @@ export function PdfToWord() {
   const isUploadingRef = useRef<boolean>(false);
   const cancelRunIdRef = useRef<number>(0);
   const createdUrlsRef = useRef<Set<string>>(new Set());
+  const isCustomFileNameRef = useRef<boolean>(false);
 
   useEffect(() => {
     pdfPageImagesRef.current = pdfPageImages;
@@ -350,7 +402,16 @@ export function PdfToWord() {
 
   useEffect(() => {
     resultTextRef.current = resultText;
-  }, [resultText]);
+    if (!resultText.trim()) {
+      isCustomFileNameRef.current = false;
+      setExportFileName('');
+      return;
+    }
+    if (!isCustomFileNameRef.current) {
+      const origName = selectedFile?.name || (imageFiles.length === 1 ? imageFiles[0].name : null);
+      setExportFileName(extractSmartDocumentFilename(resultText, origName));
+    }
+  }, [resultText, selectedFile, imageFiles]);
 
   useEffect(() => {
     fromPageRef.current = fromPage;
@@ -931,15 +992,22 @@ export function PdfToWord() {
             completedParts.push({ pageNum: firstPageNum + idx, text: val });
           }
         }
-        return completedParts
-          .map((item, idx) => {
-            const sep =
-              idx < completedParts.length - 1
-                ? `\n\n--- [Hết Trang ${item.pageNum} / Sang Trang ${completedParts[idx + 1].pageNum}] ---\n\n`
-                : '';
-            return item.text + sep;
-          })
-          .join('');
+        let combined = '';
+        for (let idx = 0; idx < completedParts.length; idx++) {
+          const item = completedParts[idx];
+          if (idx === 0) {
+            combined = item.text;
+            continue;
+          }
+          const mergedTableResult = tryMergeContinuedHtmlTables(combined, item.text);
+          if (mergedTableResult !== null) {
+            combined = mergedTableResult;
+          } else {
+            const prevPage = completedParts[idx - 1].pageNum;
+            combined += `\n\n--- [Hết Trang ${prevPage} / Sang Trang ${item.pageNum}] ---\n\n${item.text}`;
+          }
+        }
+        return combined;
       };
 
       // Continuous adaptive concurrency: 3 workers when >=2 active keys, 2 workers for 1 key,
@@ -1431,20 +1499,32 @@ export function PdfToWord() {
     setTargetReplacePlaceholder(null);
   };
 
+  const getResolvedExportBaseName = (): string => {
+    const custom = exportFileName
+      .replace(/[:\\/*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (custom) return custom;
+    const origName = selectedFile?.name || (imageFiles.length === 1 ? imageFiles[0].name : null);
+    return extractSmartDocumentFilename(resultText, origName);
+  };
+
   const handleExportWord = (useMathType: boolean = false) => {
     if (!resultText || !exportRef.current) return;
+    const baseName = getResolvedExportBaseName();
     exportHtmlToWord(
       exportRef.current,
-      `TaiLieu_DaChuyenDoi_${new Date().getTime()}${useMathType ? '_MathType' : ''}.docx`,
+      `${baseName}${useMathType ? ' (MathType)' : ''}.docx`,
       useMathType ? 'mathtype' : 'omml'
     );
   };
 
   const handleExportWordTwoColumn = () => {
     if (!resultText || !exportRef.current) return;
+    const baseName = getResolvedExportBaseName();
     exportHtmlToWord(
       exportRef.current,
-      `TaiLieu_DaChuyenDoi_${new Date().getTime()}_2Cot_TietKiemGiay.docx`,
+      `${baseName} (2 cột).docx`,
       'omml',
       false,
       { layout: 'two-column', showPageNumbers: true }
@@ -1453,9 +1533,10 @@ export function PdfToWord() {
 
   const handleExportWordBorderless = () => {
     if (!resultText || !exportRef.current) return;
+    const baseName = getResolvedExportBaseName();
     exportHtmlToWord(
       exportRef.current,
-      `TaiLieu_DaChuyenDoi_${new Date().getTime()}_KhongKeBang.docx`,
+      `${baseName} (Không kẻ bảng).docx`,
       'omml',
       false,
       { hideTableBorders: true }
@@ -1464,9 +1545,10 @@ export function PdfToWord() {
 
   const handleExportWordNoTable = () => {
     if (!resultText || !exportRef.current) return;
+    const baseName = getResolvedExportBaseName();
     exportHtmlToWord(
       exportRef.current,
-      `TaiLieu_DaChuyenDoi_${new Date().getTime()}_KhongDangBang.docx`,
+      `${baseName} (Không dạng bảng).docx`,
       'omml',
       false,
       { noTables: true }
@@ -1475,14 +1557,8 @@ export function PdfToWord() {
 
   const handleExportLatex = () => {
     if (!resultText) return;
-    const rawName = selectedFile
-      ? selectedFile.name.replace(/\.[^/.]+$/, '')
-      : imageFiles.length === 1
-        ? imageFiles[0].name.replace(/\.[^/.]+$/, '')
-        : imageFiles.length > 1
-          ? `TaiLieu_${imageFiles.length}_Anh`
-          : 'TaiLieu_DaChuyenDoi';
-    exportToLatexTexFile(resultText, `${rawName}_LaTeX.tex`);
+    const baseName = getResolvedExportBaseName();
+    exportToLatexTexFile(resultText, `${baseName}.tex`);
   };
 
   const isPdf = Boolean(
@@ -1501,7 +1577,7 @@ export function PdfToWord() {
             Chuyển đổi tài liệu (PDF/Ảnh) sang Word
           </h2>
           <p className="text-slate-600 max-w-2xl mx-auto">
-            Công cụ số hóa tài liệu thông minh bám sát chuẩn 100% công thức Toán/Lý/Hóa LaTeX, hỗ trợ dán liên tiếp nhiều ảnh bằng Ctrl + V, tự động phân đoạn trang và bảo toàn cấu trúc đề thi.
+            Công cụ số hóa tài liệu thông minh bảo toàn 100% dạng bảng biểu gốc (ô gộp ngang/dọc, tỉ lệ cột, căn lề, màu nền, viền bảng), chuẩn công thức Toán/Lý/Hóa LaTeX và hỗ trợ dán nhiều ảnh bằng Ctrl + V.
           </p>
         </div>
 
@@ -1910,10 +1986,10 @@ export function PdfToWord() {
                     <div>
                       <div className="font-bold text-indigo-950 flex items-center gap-1">
                         <Palette className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Chỉ xuất văn bản & Bảng biểu chuẩn</span>
+                        <span>Giữ nguyên 100% Bảng biểu & Văn bản</span>
                       </div>
                       <div className="font-normal text-slate-500 text-[11px] mt-1 leading-relaxed">
-                        Chỉ số hóa văn bản, công thức LaTeX và bảng số liệu thống kê; không tự động cắt ảnh hay tự vẽ lại BBT/đồ thị.
+                        Bảo toàn 100% cấu trúc bảng biểu gốc (ô gộp colspan/rowspan, độ rộng cột, căn lề, bảng ma trận/giáo án/số liệu) và công thức LaTeX; không cắt ảnh tự động.
                       </div>
                     </div>
                   </label>
@@ -2036,6 +2112,28 @@ export function PdfToWord() {
               <p className="text-xs text-slate-500 mt-1">
                 Đã chuẩn hóa công thức LaTeX và đánh dấu phân đoạn trang từ {fromPage} đến {toPage}.
               </p>
+              <div className="mt-2 flex items-center gap-2 flex-wrap">
+                <label
+                  htmlFor="pdf2word-export-filename"
+                  className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+                >
+                  Tên file tải về:
+                </label>
+                <div className="flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 focus-within:border-blue-400 focus-within:bg-white transition-colors">
+                  <input
+                    id="pdf2word-export-filename"
+                    type="text"
+                    value={exportFileName}
+                    onChange={(e) => {
+                      isCustomFileNameRef.current = true;
+                      setExportFileName(e.target.value);
+                    }}
+                    placeholder="Ví dụ: Đề HK1 Toán lớp 12 năm học 2026-2027 Hà Nội"
+                    className="bg-transparent text-xs font-medium text-slate-800 outline-none w-64 sm:w-80 md:w-96"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-400 pl-1 select-none">.docx</span>
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">

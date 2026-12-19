@@ -99,9 +99,13 @@ async function startServer() {
       if (req.path.startsWith("/api/") || req.path === "/api") {
         return next();
       }
-      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-      res.setHeader("Pragma", "no-cache");
-      res.setHeader("Expires", "0");
+      if (req.path.startsWith("/node_modules/.vite/deps/") || req.path.startsWith("/assets/")) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
+      }
       try {
         const vite = await getVite();
         return vite.middlewares(req, res, next);

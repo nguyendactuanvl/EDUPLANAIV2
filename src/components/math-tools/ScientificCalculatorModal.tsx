@@ -1,12 +1,46 @@
 import React, { useState } from 'react';
-import { create, all } from 'mathjs';
+import {
+  abs,
+  arg,
+  combinations,
+  complex,
+  conj,
+  cross,
+  det,
+  dot,
+  evaluate,
+  inv,
+  lusolve,
+  mean,
+  median,
+  norm,
+  std,
+  variance,
+} from 'mathjs';
 import { 
   Maximize2, Minimize2, X, Delete, CornerDownLeft, 
   Menu, Grid, Sigma, Compass, Layers, SlidersHorizontal, 
   Cpu, Binary, ArrowRightLeft, Activity
 } from 'lucide-react';
 
-const math = create(all);
+const math = {
+  abs,
+  arg,
+  combinations,
+  complex,
+  conj,
+  cross,
+  det,
+  dot,
+  evaluate,
+  inv,
+  lusolve,
+  mean,
+  median,
+  norm,
+  std,
+  variance,
+};
 
 interface CalculatorProps {
   onClose: () => void;

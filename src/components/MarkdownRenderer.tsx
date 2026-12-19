@@ -398,7 +398,7 @@ const CustomImageRenderer: React.FC<{ cleanSrc: string; alt?: string; [key: stri
   );
 };
 
-const MARKDOWN_WHITESPACE_CONTAINERS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol']);
+const MARKDOWN_WHITESPACE_CONTAINERS = new Set(['table', 'colgroup', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol']);
 
 function rehypeStripInterBlockWhitespace() {
   return (tree: any) => {
@@ -732,14 +732,31 @@ const markdownFullComponents = {
       </div>
     );
   },
-  th: ({ node, children, ...props }: any) => (
-    <th
-      {...cleanProps(props)}
-      className={`border border-slate-300 bg-blue-50/90 px-3.5 py-2 font-semibold text-slate-800 text-center whitespace-normal ${String(props.className || '')}`}
-    >
-      {children}
-    </th>
-  ),
+  th: ({ node, children, ...props }: any) => {
+    const thAlign =
+      props.style?.textAlign === 'left'
+        ? 'text-left'
+        : props.style?.textAlign === 'right'
+        ? 'text-right'
+        : props.style?.textAlign === 'justify'
+        ? 'text-justify'
+        : 'text-center';
+    const thValign =
+      props.style?.verticalAlign === 'top'
+        ? 'align-top'
+        : props.style?.verticalAlign === 'bottom'
+        ? 'align-bottom'
+        : 'align-middle';
+    const hasCustomBg = Boolean(props.style?.backgroundColor || props.style?.background);
+    return (
+      <th
+        {...cleanProps(props)}
+        className={`border border-slate-300 ${hasCustomBg ? '' : 'bg-blue-50/90'} px-3 py-2 font-semibold text-slate-800 ${thAlign} ${thValign} whitespace-normal ${String(props.className || '')}`}
+      >
+        {children}
+      </th>
+    );
+  },
   td: ({ node, children, ...props }: any) => {
     const extractLen = (n: any): number => {
       if (!n) return 0;
@@ -748,24 +765,41 @@ const markdownFullComponents = {
       if (React.isValidElement(n) && (n.props as any)?.children) return extractLen((n.props as any).children);
       return 0;
     };
-    const isLongOrMultiline = extractLen(children) > 28 || (Array.isArray(children) && children.some((c: any) => React.isValidElement(c) && c.type === 'br'));
+    const isLongOrMultiline =
+      extractLen(children) > 28 ||
+      (Array.isArray(children) && children.some((c: any) => React.isValidElement(c) && (c.type === 'br' || c.type === 'ul' || c.type === 'ol' || c.type === 'p')));
     const isBorderlessCell =
       props.style?.border === 'none' ||
       props.style?.border === '0' ||
       props.style?.borderStyle === 'none' ||
       String(props.className || '').includes('borderless');
+    const explicitAlign = props.style?.textAlign;
     const alignClass =
-      props.style?.textAlign === 'center'
+      explicitAlign === 'center'
         ? 'text-center whitespace-normal leading-relaxed'
-        : props.style?.textAlign === 'right'
+        : explicitAlign === 'right'
         ? 'text-right whitespace-normal leading-relaxed'
+        : explicitAlign === 'left'
+        ? 'text-left whitespace-normal leading-relaxed'
+        : explicitAlign === 'justify'
+        ? 'text-justify whitespace-normal leading-relaxed'
         : isLongOrMultiline
-        ? 'text-left align-top whitespace-normal leading-relaxed'
+        ? 'text-left whitespace-normal leading-relaxed'
         : 'text-center whitespace-nowrap';
+    const valignClass =
+      props.style?.verticalAlign === 'top'
+        ? 'align-top'
+        : props.style?.verticalAlign === 'bottom'
+        ? 'align-bottom'
+        : props.style?.verticalAlign === 'middle'
+        ? 'align-middle'
+        : isLongOrMultiline
+        ? 'align-top'
+        : 'align-middle';
     return (
       <td
         {...cleanProps(props)}
-        className={`${isBorderlessCell ? 'border-0 px-2 py-1' : 'border border-slate-300 px-3.5 py-2'} text-slate-800 ${alignClass} ${String(props.className || '')}`}
+        className={`${isBorderlessCell ? 'border-0 px-2 py-1' : 'border border-slate-300 px-3 py-2'} text-slate-800 ${alignClass} ${valignClass} ${String(props.className || '')}`}
       >
         {children}
       </td>

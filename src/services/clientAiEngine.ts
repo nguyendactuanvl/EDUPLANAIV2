@@ -5204,40 +5204,49 @@ app.all("/api/pdf-to-word", async (req, res) => {
           : '';
       const figureInstruction = isSinglePageMode
         ? `- BẮT BUỘC CẮT ẢNH GỐC 100% CHO MỌI: **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài).
-- TUYỆT ĐỐI CẤM tự ý vẽ lại (KHÔNG chuyển BBT/bảng xét dấu thành Markdown table, KHÔNG vẽ SVG/TikZ/ASCII) và KHÔNG bỏ qua.
-- TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA / ĐÁP ÁN), KHÔNG gắn cho bảng số liệu thống kê (số tuổi, mức lương, độ ẩm, tần số...), KHÔNG gắn cho bảng đáp án, KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
+- TUYỆT ĐỐI CẤM tự ý vẽ lại (KHÔNG chuyển BBT/bảng xét dấu thành Markdown/HTML table, KHÔNG vẽ SVG/TikZ/ASCII) và KHÔNG bỏ qua.
+- TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA / ĐÁP ÁN), KHÔNG gắn cho BẤT KỲ bảng biểu văn bản/số liệu nào (ma trận đề thi, bản đặc tả, kế hoạch bài dạy 2 cột, bảng hướng dẫn chấm, thời khóa biểu, danh sách, bảng số liệu thống kê, bảng tần số, bảng đáp án...), KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
 - Xuất ĐÚNG 1 thẻ trên dòng riêng ngay đúng vị trí xuất hiện (BẮT BUỘC giữ nguyên page="${pageNum}", hệ tọa độ chuẩn hóa 0..1000: ymin,xmin,ymax,xmax ôm SÁT khung viền BBT/mũi tên trục/nhãn điểm, TUYỆT ĐỐI KHÔNG dính dòng chữ đề bài phía trên/dưới hay phương án A,B,C,D hay chân trang; desc ngắn gọn không chứa [, ], "):
   [CROP_FIG page="${pageNum}" box="ymin,xmin,ymax,xmax" desc="Mô tả ngắn gọn"]
   Ví dụ: [CROP_FIG page="${pageNum}" box="210,140,345,860" desc="Bảng biến thiên của hàm số"] hoặc [CROP_FIG page="${pageNum}" box="330,620,475,895" desc="Đồ thị hàm số trên mặt phẳng Oxy"]`
-        : `- Khi gặp Bảng biến thiên (BBT), Bảng xét dấu, đồ thị, hình vẽ, miền nghiệm gạch chéo, sơ đồ, biểu đồ: TUYỆT ĐỐI KHÔNG tự vẽ lại (không chuyển BBT sang Markdown table, không vẽ SVG/TikZ) và KHÔNG bỏ qua; ghi đúng vị trí: [Bảng biến thiên: mô tả], [Đồ thị: mô tả] hoặc [Hình vẽ: mô tả].`;
+        : `- Khi gặp Bảng biến thiên (BBT), Bảng xét dấu, đồ thị, hình vẽ, miền nghiệm gạch chéo, sơ đồ, biểu đồ: TUYỆT ĐỐI KHÔNG tự vẽ lại (không chuyển BBT sang bảng, không vẽ SVG/TikZ) và KHÔNG bỏ qua; ghi đúng vị trí: [Bảng biến thiên: mô tả], [Đồ thị: mô tả] hoặc [Hình vẽ: mô tả].`;
 
-      const prompt = `Số hóa chính xác 100% nội dung ${isSinglePageMode ? `Trang ${pageNum}/${totalPages || 1}` : 'toàn bộ tài liệu'} sang Markdown chuẩn để xuất Word (.docx):
+      const prompt = `Số hóa chính xác 100% nội dung ${isSinglePageMode ? `Trang ${pageNum}/${totalPages || 1}` : 'toàn bộ tài liệu'} sang Markdown + HTML Table chuẩn để xuất Word (.docx) giữ nguyên cấu trúc bảng biểu như file gốc 100%:
 
 1. NỘI DUNG, THỨ TỰ TRANG & SỐ THỨ TỰ CÂU GỐC (100% NGUYÊN BẢN):
-- Số hóa đầy đủ 100% đề bài, tiêu đề, PHẦN I/II/III/IV, các câu hỏi, ý a), b), c), d), phương án A., B., C., D., bảng số liệu, bảng đáp án, lời giải; KHÔNG tóm tắt hay bỏ sót.
+- Số hóa đầy đủ 100% đề bài, tiêu đề, PHẦN I/II/III/IV, các câu hỏi, ý a), b), c), d), phương án A., B., C., D., mọi bảng biểu, bảng số liệu, bảng ma trận, bảng hướng dẫn chấm, bảng đáp án, lời giải; KHÔNG tóm tắt hay bỏ sót bất kỳ ô/dòng nào.
 - TUYỆT ĐỐI BỎ chân trang/số trang lề lặp lại (vd: "Trang 1/4 – Mã đề 002", "Trang 3/4", tên/SĐT lề). TUYỆT ĐỐI KHÔNG tự bịa thêm dòng "------ HẾT ------" nếu trang hiện tại không in chữ "HẾT"!
-- TUYỆT ĐỐI GIỮ NGUYÊN 100% THỨ TỰ CÂU VÀ SỐ HIỆU CÂU NHƯ FILE GỐC: chép y nguyên tiền tố & số câu đang in (vd: Câu 17. giữ đúng **Câu 17.**, Bài 2. giữ đúng **Bài 2.**, 15. giữ đúng **15.**). CẤM tự đánh lại từ Câu 1., CẤM đổi Bài thành Câu (hoặc ngược lại), CẤM đảo vị trí câu hay đổi thứ tự trang. Nếu trang chia 2 cột, đọc trọn cột trái từ trên xuống rồi sang cột phải từ trên xuống theo đúng thứ tự câu gốc.${detectedLabelsHint}
+- TUYỆT ĐỐI GIỮ NGUYÊN 100% THỨ TỰ CÂU VÀ SỐ HIỆU CÂU NHƯ FILE GỐC: chép y nguyên tiền tố & số câu đang in (vd: Câu 17. giữ đúng **Câu 17.**, Bài 2. giữ đúng **Bài 2.**, 15. giữ đúng **15.**). CẤM tự đánh lại từ Câu 1., CẤM đổi Bài thành Câu (hoặc ngược lại), CẤM đảo vị trí câu hay đổi thứ tự trang. Nếu trang chia 2 cột văn bản (không phải bảng), đọc trọn cột trái từ trên xuống rồi sang cột phải từ trên xuống theo đúng thứ tự câu gốc.${detectedLabelsHint}
 - Giữ nguyên tuyệt đối các mã [DOCX_IMG_N] nếu có.
-- Tiêu đề đề thi 2 cột (cột trái: SỞ/PHÒNG/TRƯỜNG/ĐỀ THI...; cột phải: KÌ THI/NĂM HỌC/Môn thi/Thời gian...): xuất đúng bảng HTML không viền:
-<table class="borderless" style="width: 100%; border: none;"><tbody><tr><td style="text-align: center; border: none; width: 45%; vertical-align: top;">...</td><td style="text-align: center; border: none; width: 55%; vertical-align: top;">...</td></tr></tbody></table>
-  Dùng <strong>, <em>, <br/> bên trong ô (không viết dính **...***...*), sau </table> xuống 2 dòng (\\n\\n). Xuống 2 dòng tách biệt trước mỗi PHẦN I/II/III/IV, mỗi câu hỏi mới và dòng ------ HẾT ------ (nếu có in trên trang).
 - Trình bày A., B., C., D. và mỗi ý Đúng/Sai a), b), c), d) trên từng đoạn dòng riêng biệt (không thêm bullet, không gộp b) và c) chung 1 dòng).
-- Bảng số liệu thống kê/tần số/giá trị/bảng đáp án (ĐÁP ÁN) thông thường -> Markdown Table (| ... |). RIÊNG Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị -> giữ 100% ảnh gốc bằng [CROP_FIG ...].
 ${!isSinglePageMode ? '- Giữ đúng thứ tự trang 1, 2, 3... của file gốc; giữa các trang ghi: "--- [Hết Trang X / Sang Trang Y] ---".' : ''}
 
-2. HÌNH VẼ, BẢNG BIẾN THIÊN & ĐỒ THỊ (GIỮ 100% ẢNH GỐC):
+2. BẢO TOÀN 100% DẠNG BẢNG BIỂU NHƯ FILE GỐC (QUAN TRỌNG NHẤT):
+- MỌI bảng biểu trong file gốc (bảng ma trận đề thi, bản đặc tả, kế hoạch bài dạy / giáo án 2 cột, bảng hướng dẫn chấm / biểu điểm, thời khóa biểu, danh sách học sinh, bảng điểm, bảng số liệu thống kê / mẫu số liệu 1 hàng hay nhiều hàng, bảng tần số ghép nhóm, bảng đáp án, bảng so sánh, biểu mẫu công văn...) PHẢI được tái tạo chính xác 100% bằng **HTML Table chuẩn** (\`<table data-original-table="true" style="width: 100%; border-collapse: collapse;">...</table>\`) để giữ nguyên tuyệt đối cấu trúc khi xuất sang Word (.docx):
+  * Giữ đúng 100% **số hàng, số cột, ô gộp ngang (\`colspan="N"\`) và ô gộp dọc (\`rowspan="N"\`)** y hệt file gốc — tuyệt đối KHÔNG làm phẳng bảng có ô gộp thành Markdown Table \`| ... |\`, KHÔNG tách ô gộp ra thành nhiều ô rời và KHÔNG bỏ sót ô trống! Đếm CHÍNH XÁC tuyệt đối giá trị \`rowspan\` bằng đúng số thẻ \`<tr>\` thuộc ô gộp đó trên trang hiện tại (tuyệt đối KHÔNG đếm dư sang hàng của Câu/Bài kế tiếp; kiểm tra mọi hàng \`<tr>\` đều có tổng số ô \`rowspan\` kéo xuống + tổng \`colspan\` của hàng đó bằng ĐÚNG tổng số cột của bảng).
+  * Khai báo tỉ lệ độ rộng từng cột bằng \`<colgroup><col style="width: ...%;" />...</colgroup>\` (tổng bằng 100%) bám sát độ rộng trực quan các cột trong file gốc (vd: cột STT 6%, cột Nội dung 44%, cột Điểm 10%...).
+  * Đặt các hàng tiêu đề bảng trong \`<thead>...</thead>\` (dùng \`<th>\`) và các hàng nội dung trong \`<tbody>...</tbody>\` (dùng \`<td>\`). Nếu bảng gốc KHÔNG có hàng tiêu đề (vd: dãy số liệu 1 hàng ngang kẻ ô \`159 | 172 | 163 | ...\`), chỉ dùng \`<tbody><tr><td>...</td></tr></tbody>\` (không tự bịa hàng tiêu đề).
+  * Giữ đúng căn lề từng ô theo file gốc: \`style="text-align: left|center|right; vertical-align: middle|top;"\` (căn giữa cho STT/số liệu/tiêu đề, căn trái cho văn bản/lời giải dài, căn phải cho số tiền/tổng nếu gốc căn phải; \`vertical-align: middle\` cho ô tiêu đề và ô có \`rowspan\`, \`vertical-align: top\` cho ô nội dung nhiều đoạn). Nếu hàng tiêu đề hoặc ô tổng trong file gốc có tô màu nền, giữ đúng \`background-color: #...;\` (mã màu hex nhẹ gần nhất).
+  * Bên trong ô \`<th>\`/\`<td>\`: dùng \`<strong>\`, \`<em>\`, \`<u>\`, \`<br/>\` hoặc \`<ul><li>...</li></ul>\` để giữ nguyên định dạng in đậm, in nghiêng, gạch chân, xuống dòng và gạch đầu dòng; KHÔNG dùng cú pháp Markdown \`|\` hay dòng trắng trống \`\\n\\n\` bên trong \`<table>...</table>\`! Sau thẻ \`</table>\` luôn xuống 2 dòng (\`\\n\\n\`).
+  * Công thức toán bên trong ô \`<th>\`/\`<td>\` vẫn bọc chuẩn \`$...$\` (vd: \`<td>$x^2 - 1 = 0$</td>\`). Nếu trong ô của bảng có hình vẽ/BBT/đồ thị minh họa, đặt thẻ \`[CROP_FIG ...]\` hoặc mô tả ngay đúng vị trí trong ô đó.
+- Tiêu đề đề thi / Quốc hiệu tiêu ngữ 2 cột KHÔNG viền (hoặc khối ký tên 2 cột cuối văn bản): xuất bảng HTML không viền:
+  \`<table class="borderless" style="width: 100%; border: none;"><colgroup><col style="width: 45%;" /><col style="width: 55%;" /></colgroup><tbody><tr><td style="text-align: center; border: none; vertical-align: top;">...</td><td style="text-align: center; border: none; vertical-align: top;">...</td></tr></tbody></table>\`
+- Xuống 2 dòng tách biệt trước mỗi PHẦN I/II/III/IV, mỗi câu hỏi mới và dòng ------ HẾT ------ (nếu có in trên trang).
+- RIÊNG Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị, Hình vẽ -> KHÔNG chuyển sang \`<table>\`, mà giữ 100% ảnh gốc bằng \`[CROP_FIG ...]\` theo Mục 3.
+
+3. HÌNH VẼ, BẢNG BIẾN THIÊN & ĐỒ THỊ (GIỮ 100% ẢNH GỐC):
 ${figureInstruction}
 
-3. LATEX CHUẨN:
+4. LATEX CHUẨN:
 - Bọc MỌI biến số đơn ($x$, $y$, $m$), tập số ($\\mathbb{R}$, $\\mathbb{Z}$, $\\mathbb{N}$), biểu thức, giới hạn ($\\lim_{x \\to 2^+}$), lượng giác ($\\sin x$, $\\cos x$, $\\tan x$, $\\cot x$), lôgarit ($\\ln x$, $\\log_a b$), phương trình, bất phương trình, tọa độ, vectơ ($\\overrightarrow{AB}$, $\\vec{u}$) và phương án chứa toán trong $...$ hoặc $$...$$. Luôn có dấu \\ trước \\sin, \\cos, \\tan, \\cot, \\lim, \\ln, \\log (vd: $P = 10\\cos\\alpha$, KHÔNG viết $10cos\\alpha$).
 - Dùng \\frac (không dùng \\dfrac), \\ge, \\le (luôn có dấu cách sau \\ge, \\le, \\neq); không bọc câu tiếng Việt trong dấu $; TUYỆT ĐỐI KHÔNG xuất dòng chỉ chứa dấu \\ hoặc \\\\ lẻ loi ngoài khối toán.
 
-Chỉ xuất nội dung Markdown đã số hóa, không thêm lời chào hay giải thích.`;
+Chỉ xuất nội dung Markdown + HTML Table đã số hóa, không thêm lời chào hay giải thích.`;
 
       const response = await generateWithFallback(req, {
         fastMode: true,
         preferStream,
-        timeoutMs: isSinglePageMode ? 20000 : 60000,
+        timeoutMs: isSinglePageMode ? 24000 : 65000,
         preferredModels: [
           "gemini-3.5-flash-lite",
           "gemini-4-hydrogen",
@@ -5255,9 +5264,9 @@ Chỉ xuất nội dung Markdown đã số hóa, không thêm lời chào hay gi
           }
         ],
         config: {
-          systemInstruction: "Chuyên gia OCR tài liệu giáo dục Việt Nam sang Markdown + LaTeX ($...$, \\frac). Luôn giữ nguyên 100% ảnh gốc cho Bảng biến thiên, Bảng xét dấu, Đồ thị, Hình vẽ bằng thẻ [CROP_FIG ...].",
+          systemInstruction: "Chuyên gia OCR tài liệu giáo dục Việt Nam sang Markdown + HTML Table chuẩn + LaTeX ($...$, \\frac). Luôn bảo toàn 100% cấu trúc bảng biểu gốc (colspan, rowspan, colgroup width, alignment, shading, multi-line cells) bằng thẻ HTML <table> chuẩn, và luôn giữ nguyên 100% ảnh gốc cho Bảng biến thiên, Bảng xét dấu, Đồ thị, Hình vẽ bằng thẻ [CROP_FIG ...].",
           temperature: 0.1,
-          maxOutputTokens: isSinglePageMode ? 8192 : 16384,
+          maxOutputTokens: isSinglePageMode ? 12288 : 20480,
         }
       });
       
@@ -5404,6 +5413,68 @@ ${questionSummary ? `\nVăn bản đã OCR trên trang để bạn đối chiế
   });
 });
 
+const buildSolveExercisePrompt = (isEnglish: boolean, hasCroppedImage: boolean): string =>
+  isEnglish
+    ? `You are an expert international Mathematics & Olympiad teacher fluent in academic English. Below is a mathematics problem, competition exam paper, or study document uploaded by a teacher.
+REQUIREMENTS:
+1. Carefully read and transcribe ALL problems/questions from the uploaded file/image (if it is a multi-page or multi-question paper such as PART I Multiple Choice and PART II Write Answers, transcribe and solve EVERY SINGLE QUESTION completely—do NOT skip, summarize, or omit any question).
+2. Restate each problem cleanly and accurately in English, preserving all given hypotheses, conditions, answer choices (A, B, C, D), and numerical data.
+3. Provide a complete, rigorous, step-by-step solution in clear academic English for every single question, clearly explaining formulas, theorems, algebraic transformations, and stating the final answer (including the exact option letter for multiple-choice questions).
+4. Format the output into 2 clear H2 Markdown sections:
+## Problem Statement
+[Accurate restatement of the problem(s) in English]
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐỀ_BÀI]' : ''}
+
+## Detailed Solution
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐÁP_ÁN]\n' : ''}[Step-by-step detailed solutions in English for every question, analyzing relevant coordinates, geometric features, or graphs]
+
+5. STRICT LANGUAGE & LATEX RULES:
+   - Write 100% in natural, accurate academic English (do NOT use Vietnamese explanations or Vietnamese labels).
+   - Enclose ALL mathematical formulas, expressions, equations, intervals, and standalone variables ($x$, $y$, $m$, $n$, $a$, $b$, $S$, $u_n$) in \`$...$\` (inline) or \`$$...$$\` (display).
+   - Always use standard LaTeX: \`\\frac{a}{b}\` (never \`\\dfrac\`), \`\\sqrt{...}\`, \`\\sin\`, \`\\cos\`, \`\\tan\`, \`\\lim\`, \`\\pi\`, \`\\Leftrightarrow\`, \`\\Rightarrow\`, \`\\ge\`, \`\\le\`, \`\\in\`.
+   - Do NOT output scratchpad thoughts, self-correction commentary ("Wait...", "Let me recheck..."), or off-topic remarks.
+6. [FIGURES, TABLES & DIAGRAMS]:
+   - NUMERIC / STATISTICAL DATA TABLES (sample lists, frequency tables, grouped data tables, value tables): NEVER emit \`[CROP_FIG ...]\` for a data table!
+     * For a **multi-row** data table, write a standard GFM Markdown Table with complete \`|\` pipes and a \`| :---: |\` separator row.
+     * For a **single-row boxed list of numbers** (e.g., heights/scores in one horizontal row of boxes), write a clean single-row HTML table: \`<table><tbody><tr><td>$159$</td><td>$172$</td>...</tr></tbody></table>\` so every cell renders in crisp bordered boxes matching the original problem.
+${hasCroppedImage
+  ? `   - An attached cropped image is provided: place \`[HÌNH_ẢNH_ĐỀ_BÀI]\` at the end of \`## Problem Statement\` and \`[HÌNH_ẢNH_ĐÁP_ÁN]\` at the beginning of \`## Detailed Solution\` for side-by-side reference.`
+  : `   - CRITICAL FOR ORIGINAL FIGURES: ONLY when the uploaded PDF/image contains a real visual diagram, function graph, coordinate plane, shaded half-plane, geometry figure, circuit, chart, or illustration (NOT a plain numeric data table), emit a crop tag right inside that question in \`## Problem Statement\` (between the question stem and choices A, B, C, D) using exact normalized 0..1000 coordinates (ALWAYS close the inner \`]\` right after \`xmax\`):
+     \`[CROP_FIG page=1 box_2d=[ymin,xmin,ymax,xmax] desc="Short figure description"]\`
+     (for multi-page PDFs, set \`page=\` to the 1-based page number where the figure appears).
+   - Do NOT invent TikZ code to redraw an existing figure from the uploaded PDF/image — preserve the original figure via \`[CROP_FIG ...]\`.
+   - If the input text comes from a Word (.docx) file containing \`[DOCX_IMG_N]\` tokens, keep each \`[DOCX_IMG_N]\` token verbatim in its matching question.`}
+   - Analyze any geometric labels, dimensions, coordinates, vertices, or asymptotes shown in the figure accurately.
+   - For variation tables (if needed), draw a clean Markdown Table ($x$, $y'$, $y$ with arrows $\\nearrow$, $\\searrow$).`
+    : `Bạn là một giáo viên xuất sắc. Dưới đây là bài tập hoặc tài liệu học sinh đưa ra.
+YÊU CẦU:
+1. Đọc kỹ nội dung bài tập từ file/ảnh (nếu là đề nhiều câu, hãy trích xuất và giải ĐẦY ĐỦ tất cả các câu).
+2. Viết lại đề bài rõ ràng, mạch lạc, đầy đủ các câu chữ, phương án trắc nghiệm (nếu có) và giả thiết.
+3. Cung cấp lời giải chi tiết, giải thích cặn kẽ từng bước biến đổi để học sinh dễ hiểu.
+4. Định dạng đầu ra thành 2 phần rõ rệt (dùng tiêu đề H2):
+## Đề bài
+[Nội dung đề]
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐỀ_BÀI]' : ''}
+
+## Lời giải chi tiết
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐÁP_ÁN]\n' : ''}[Các bước giải chi tiết từng bước, phân tích trực tiếp các yếu tố trên hình vẽ / đồ thị]
+
+${MATH_FORMATTING_RULES}
+5. BẮT BUỘC kiểm tra và SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn thận trước khi trả kết quả.
+6. [QUAN TRỌNG VỀ BẢNG SỐ LIỆU & HÌNH VẼ TỪ TÀI LIỆU GỐC]:
+- BẢNG SỐ LIỆU / MẪU SỐ LIỆU THỐNG KÊ / BẢNG TẦN SỐ / BẢNG GHÉP NHÓM / BẢNG GIÁ TRỊ: **TUYỆT ĐỐI KHÔNG gắn thẻ \`[CROP_FIG ...]\`** cho bảng số liệu!
+  * Nếu là **bảng số liệu nhiều hàng** (giá trị – tần số, nhóm – số học sinh...): BẮT BUỘC gõ lại bằng **Markdown Table chuẩn** (đủ dấu \`|\` đầu–cuối và dòng phân cách \`| :---: |\`).
+  * Nếu là **bảng mẫu số liệu 1 hàng ngang** (các con số đặt trong dãy ô kẻ khung ngang như \`159 | 172 | 163 | ...\`, không có dòng tiêu đề): BẮT BUỘC trình bày bằng thẻ HTML bảng 1 hàng chuẩn \`<table><tbody><tr><td>$159$</td><td>$172$</td>...</tr></tbody></table>\` để hiển thị đúng khung ô sắc nét như đề gốc (tuyệt đối không gõ thiếu dòng phân cách Markdown và không gắn \`[CROP_FIG ...]\`).
+${hasCroppedImage
+  ? `- Đề bài có ảnh cắt đính kèm: BẮT BUỘC chèn thẻ [HÌNH_ẢNH_ĐỀ_BÀI] vào cuối phần "## Đề bài" VÀ BẮT BUỘC chèn thẻ [HÌNH_ẢNH_ĐÁP_ÁN] vào ngay đầu phần "## Lời giải chi tiết" để học sinh và giáo viên vừa đọc lời giải vừa đối chiếu trực quan.`
+  : `- BẮT BUỘC GIỮ NGUYÊN HÌNH ẢNH GỐC: CHỈ KHI trang PDF hoặc ảnh bài tập có hình vẽ hình học phẳng/không gian, đồ thị hàm số, trục tọa độ $Oxy$, miền nghiệm gạch chéo, sơ đồ, biểu đồ hoặc hình minh họa (KHÔNG áp dụng cho bảng số liệu thuần số): chèn thẻ cắt hình đúng vị trí ngay trong câu hỏi tương ứng ở phần "## Đề bài" (giữa thân đề bài và các phương án A, B, C, D) theo ĐÚNG cú pháp tọa độ chuẩn hóa 0..1000 (BẮT BUỘC đóng ngoặc vuông \`]\` ngay sau \`xmax\`):
+  \`[CROP_FIG page=1 box_2d=[ymin,xmin,ymax,xmax] desc="Mô tả ngắn hình vẽ"]\`
+  (với PDF nhiều trang, ghi đúng số trang 1-based vào \`page=\`).
+- TUYỆT ĐỐI KHÔNG tự vẽ lại bằng TikZ hay bỏ qua hình vẽ/đồ thị đã có sẵn trong file gốc — phải dùng thẻ \`[CROP_FIG ...]\` để hệ thống cắt nguyên bản hình sắc nét từ tài liệu gốc.
+- Nếu đầu vào là văn bản Word (.docx) có sẵn thẻ \`[DOCX_IMG_1]\`, \`[DOCX_IMG_2]\`...: BẮT BUỘC giữ nguyên các thẻ này đúng vị trí câu hỏi tương ứng.`}
+- Trong lời giải: Khai thác chi tiết các tọa độ điểm đặc biệt, giao điểm, đỉnh, tiệm cận, đường nét trên đồ thị/hình ảnh.
+- BẢNG BIẾN THIÊN (BBT): BẮT BUỘC vẽ bằng Markdown Table chuẩn trực quan (hàng $x$, $y'$, $y$ kèm mũi tên $\\nearrow$, $\\searrow$, dấu $+$, $-$, $0$, cực trị, tuyệt đối không để trống).`;
+
 app.all("/api/solve-exercise", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -5443,65 +5514,16 @@ app.all("/api/solve-exercise", async (req, res) => {
         throw new Error(isEnglish ? "Please upload an exercise file or image." : "Vui lòng tải lên tệp bài tập hoặc ảnh đề bài.");
       }
 
-      const prompt = isEnglish
-        ? `You are an expert international Mathematics & Olympiad teacher fluent in academic English. Below is a mathematics problem, competition exam paper, or study document uploaded by a teacher.
-REQUIREMENTS:
-1. Carefully read and transcribe ALL problems/questions from the uploaded file/image (if it is a multi-page or multi-question paper such as PART I Multiple Choice and PART II Write Answers, transcribe and solve EVERY SINGLE QUESTION completely—do NOT skip, summarize, or omit any question).
-2. Restate each problem cleanly and accurately in English, preserving all given hypotheses, conditions, answer choices (A, B, C, D), and numerical data.
-3. Provide a complete, rigorous, step-by-step solution in clear academic English for every single question, clearly explaining formulas, theorems, algebraic transformations, and stating the final answer (including the exact option letter for multiple-choice questions).
-4. Format the output into 2 clear H2 Markdown sections:
-## Problem Statement
-[Accurate restatement of the problem(s) in English]
-${croppedImage ? '[HÌNH_ẢNH_ĐỀ_BÀI]' : ''}
-
-## Detailed Solution
-${croppedImage ? '[HÌNH_ẢNH_ĐÁP_ÁN]\n' : ''}[Step-by-step detailed solutions in English for every question, analyzing relevant coordinates, geometric features, or graphs]
-
-5. STRICT LANGUAGE & LATEX RULES:
-   - Write 100% in natural, accurate academic English (do NOT use Vietnamese explanations or Vietnamese labels).
-   - Enclose ALL mathematical formulas, expressions, equations, intervals, and standalone variables ($x$, $y$, $m$, $n$, $a$, $b$, $S$, $u_n$) in \`$...$\` (inline) or \`$$...$$\` (display).
-   - Always use standard LaTeX: \`\\frac{a}{b}\` (never \`\\dfrac\`), \`\\sqrt{...}\`, \`\\sin\`, \`\\cos\`, \`\\tan\`, \`\\lim\`, \`\\pi\`, \`\\Leftrightarrow\`, \`\\Rightarrow\`, \`\\ge\`, \`\\le\`, \`\\in\`.
-   - Do NOT output scratchpad thoughts, self-correction commentary ("Wait...", "Let me recheck..."), or off-topic remarks.
-6. [FIGURES, TABLES & DIAGRAMS]:
-${croppedImage
-  ? `   - An attached cropped image is provided: place \`[HÌNH_ẢNH_ĐỀ_BÀI]\` at the end of \`## Problem Statement\` and \`[HÌNH_ẢNH_ĐÁP_ÁN]\` at the beginning of \`## Detailed Solution\` for side-by-side reference.`
-  : `   - CRITICAL FOR ORIGINAL FIGURES: If the uploaded PDF/image contains ANY original diagram, graph, coordinate plane, shaded half-plane, geometry figure, circuit, or illustration (including figures placed side-by-side to the right or left of the question text), you MUST emit a crop tag right inside that question in \`## Problem Statement\` (between the question stem and choices A, B, C, D) using normalized 0..1000 coordinates:
-     \`[CROP_FIG page=1 box_2d=[ymin,xmin,ymax,xmax] desc="Short figure description"]\`
-     (for multi-page PDFs, set \`page=\` to the 1-based page number where the figure appears).
-   - Do NOT invent TikZ code to redraw an existing figure from the uploaded PDF/image — preserve the original figure via \`[CROP_FIG ...]\`.
-   - If the input text comes from a Word (.docx) file containing \`[DOCX_IMG_N]\` tokens, keep each \`[DOCX_IMG_N]\` token verbatim in its matching question.`}
-   - Analyze any geometric labels, dimensions, coordinates, vertices, or asymptotes shown in the figure accurately.
-   - For variation tables (if needed), draw a clean Markdown Table ($x$, $y'$, $y$ with arrows $\\nearrow$, $\\searrow$).`
-        : `Bạn là một giáo viên xuất sắc. Dưới đây là bài tập hoặc tài liệu học sinh đưa ra. 
-YÊU CẦU:
-1. Đọc kỹ nội dung bài tập từ file/ảnh (nếu là đề nhiều câu, hãy trích xuất và giải ĐẦY ĐỦ tất cả các câu).
-2. Viết lại đề bài rõ ràng, mạch lạc, đầy đủ các câu chữ, phương án trắc nghiệm (nếu có) và giả thiết.
-3. Cung cấp lời giải chi tiết, giải thích cặn kẽ từng bước biến đổi để học sinh dễ hiểu.
-4. Định dạng đầu ra thành 2 phần rõ rệt (dùng tiêu đề H2):
-## Đề bài
-[Nội dung đề]
-${croppedImage ? '[HÌNH_ẢNH_ĐỀ_BÀI]' : ''}
-
-## Lời giải chi tiết
-${croppedImage ? '[HÌNH_ẢNH_ĐÁP_ÁN]\n' : ''}[Các bước giải chi tiết từng bước, phân tích trực tiếp các yếu tố trên hình vẽ / đồ thị]
-
-${MATH_FORMATTING_RULES}
-5. BẮT BUỘC kiểm tra và SỬA LỖI CHÍNH TẢ tiếng Việt thật cẩn thận trước khi trả kết quả.
-6. [QUAN TRỌNG VỀ HÌNH VẼ & ĐỒ THỊ TỪ TÀI LIỆU GỐC]:
-${croppedImage
-  ? `- Đề bài có ảnh cắt đính kèm: BẮT BUỘC chèn thẻ [HÌNH_ẢNH_ĐỀ_BÀI] vào cuối phần "## Đề bài" VÀ BẮT BUỘC chèn thẻ [HÌNH_ẢNH_ĐÁP_ÁN] vào ngay đầu phần "## Lời giải chi tiết" để học sinh và giáo viên vừa đọc lời giải vừa đối chiếu trực quan.`
-  : `- BẮT BUỘC GIỮ NGUYÊN HÌNH ẢNH GỐC: Nếu trang PDF hoặc ảnh bài tập có BẤT KỲ hình vẽ, đồ thị hàm số, trục tọa độ $Oxy$, miền nghiệm gạch chéo, hình học phẳng/không gian, sơ đồ, hình minh họa nào (kể cả hình đặt SONG SONG bên phải hoặc bên trái chữ đề bài, hoặc đề đã ghi tọa độ trong ngoặc): BẮT BUỘC chèn thẻ cắt hình đúng vị trí ngay trong câu hỏi tương ứng ở phần "## Đề bài" (giữa thân đề bài và các phương án A, B, C, D) theo cú pháp tọa độ chuẩn hóa 0..1000:
-  \`[CROP_FIG page=1 box_2d=[ymin,xmin,ymax,xmax] desc="Mô tả ngắn hình vẽ"]\`
-  (với PDF nhiều trang, ghi đúng số trang 1-based vào \`page=\`).
-- TUYỆT ĐỐI KHÔNG tự vẽ lại bằng TikZ hay bỏ qua hình đã có sẵn trong file gốc — phải dùng thẻ \`[CROP_FIG ...]\` để hệ thống cắt nguyên bản hình sắc nét từ tài liệu gốc.
-- Nếu đầu vào là văn bản Word (.docx) có sẵn thẻ \`[DOCX_IMG_1]\`, \`[DOCX_IMG_2]\`...: BẮT BUỘC giữ nguyên các thẻ này đúng vị trí câu hỏi tương ứng.`}
-- Trong lời giải: Khai thác chi tiết các tọa độ điểm đặc biệt, giao điểm, đỉnh, tiệm cận, đường nét trên đồ thị/hình ảnh.
-- BẢNG BIẾN THIÊN (BBT): BẮT BUỘC vẽ bằng Markdown Table chuẩn trực quan (hàng $x$, $y'$, $y$ kèm mũi tên $\\nearrow$, $\\searrow$, dấu $+$, $-$, $0$, cực trị, tuyệt đối không để trống).`;
+      const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage));
 
       let resultText = "";
       let customKeyFailed = false;
       try {
         const response = await generateWithFallback(req, {
+          fastMode: true,
+          preferStream: true,
+          timeoutMs: 90000,
+          preferredModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'],
           contents: [
             {
               role: "user",
@@ -5514,9 +5536,13 @@ ${croppedImage
             }
           ],
           config: isEnglish ? {
-            maxOutputTokens: 65536,
+            maxOutputTokens: 32768,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             systemInstruction: `You are an expert international Mathematics & STEM educator. You MUST solve all problems and write all explanations, headings, and final answers 100% in clear academic English. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $m$, $a$, $b$, $S$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
-          } : { maxOutputTokens: 65536 }
+          } : {
+            maxOutputTokens: 32768,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          }
         });
         resultText = response.text || "";
         customKeyFailed = Boolean(response.customKeyFailed);
@@ -5560,6 +5586,69 @@ ${croppedImage
 
       return { result: resultText, customKeyFailed };
     });
+});
+
+app.all("/api/solve-exercise-stream", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  try {
+    const files = resolveFiles(req.body);
+    let { croppedImage, croppedImageFileId, language = 'vi' } = req.body || {};
+    const isEnglish = language === 'en';
+    if (croppedImageFileId) {
+      const entry = getUploadedFileById(croppedImageFileId);
+      if (entry) {
+        croppedImage = entry.data;
+      }
+    }
+
+    const fileList = [...(files || []).filter(f => f && f.data && f.data.length > 0)];
+    if (croppedImage && typeof croppedImage === 'string') {
+      const cleanBase64 = croppedImage.replace(/^data:[^;]+;base64,/, '').trim();
+      if (cleanBase64) {
+        fileList.unshift({
+          data: cleanBase64,
+          type: 'image/png',
+          name: 'cropped_figure.png'
+        });
+      }
+    }
+
+    if (!fileList || fileList.length === 0) {
+      return res.status(400).json({ error: isEnglish ? "Please upload an exercise file or image." : "Vui lòng tải lên tệp bài tập hoặc ảnh đề bài." });
+    }
+
+    const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage));
+
+    const parts = [
+      ...(await processFilesForAI(fileList)),
+      { text: prompt }
+    ];
+
+    await generateWithFallbackStream(req, res, {
+      model: 'gemini-4-hydrogen',
+      contents: [{ role: 'user', parts }],
+      config: {
+        maxOutputTokens: 32768,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: isEnglish
+          ? `You are an expert international Mathematics & STEM educator. Solve all problems and write all explanations, headings, and final answers 100% in clear academic English. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $m$, $a$, $b$, $S$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
+          : `Bạn là chuyên gia Toán học và Khảo thí GDPT 2018. Giải bài tập chính xác, trình bày mạch lạc theo Markdown với 2 mục "## Đề bài" và "## Lời giải chi tiết". Bọc 100% công thức, ký hiệu và biến số đơn lẻ ($x$, $y$, $m$, $a$, $b$, $S$) trong $...$ hoặc $$...$$. Luôn dùng \\frac thay cho \\dfrac.`
+      }
+    });
+  } catch (err: any) {
+    if (!res.headersSent) {
+      return res.status(err?.status || 500).json({ error: err?.message || 'Lỗi giải bài tập' });
+    }
+    res.end();
+  }
 });
 
 app.all("/api/solve-full-exam", async (req, res) => {
@@ -5705,14 +5794,22 @@ ${cleanExamText ? `--- NỘI DUNG VĂN BẢN ĐỀ THI ---\n${cleanExamText}` : 
     let customKeyFailed = false;
     try {
       const response = await generateWithFallback(req, {
+        fastMode: true,
+        preferStream: true,
+        timeoutMs: 110000,
+        preferredModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'],
         contents: [{ role: 'user', parts }],
         config: isEnglish
           ? {
-              maxOutputTokens: 65536,
+              maxOutputTokens: 32768,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               systemInstruction:
                 'You are an expert Mathematics & STEM exam solver. Solve EVERY single question completely in clear academic English. Enclose all mathematical formulas and variables in $...$ or $$...$$. Always use \\frac instead of \\dfrac.',
             }
-          : { maxOutputTokens: 65536 },
+          : {
+              maxOutputTokens: 32768,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
       });
       resultText = response.text || '';
       customKeyFailed = Boolean(response.customKeyFailed);
@@ -5840,6 +5937,8 @@ YÊU CẦU ĐẦU RA JSON:
 
     const response = await generateWithFallback(req, {
       model: 'gemini-4-hydrogen',
+      preferStream: true,
+      timeoutMs: 90000,
       contents: [
         {
           role: 'user',
@@ -5850,7 +5949,7 @@ YÊU CẦU ĐẦU RA JSON:
         }
       ],
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         responseMimeType: 'application/json',
         ...(isEnglish ? {
           systemInstruction: `You are an international Mathematics peer reviewer. All output fields including summary, checks, issues, and correctedSolution MUST be written in clear academic English with LaTeX delimiters $...$ or $$...$$ and \\frac.`
@@ -6038,6 +6137,8 @@ ${MATH_FORMATTING_RULES}
 
     const response = await generateWithFallback(req, {
       model: 'gemini-4-hydrogen',
+      preferStream: true,
+      timeoutMs: 110000,
       contents: [
         {
           role: 'user',
@@ -6048,7 +6149,7 @@ ${MATH_FORMATTING_RULES}
         },
       ],
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         responseMimeType: 'application/json',
         ...(isEnglish
           ? {

@@ -1363,24 +1363,65 @@ export function fixAndMergeMathArrows(text: string): string {
   s = s.replace(/\\LeftArrow\b/g, '\\Leftarrow');
   s = s.replace(/\\{2,}(Leftarrow|Rightarrow|Leftrightarrow|iff|implies)\b/gi, '\\$1');
 
-  // 2. Gộp các khối math cạnh nhau được nối bởi mũi tên suy luận / tương đương thành một khối thống nhất:
-  // $A$ $\Rightarrow$ $B$ -> $A \Rightarrow B$
-  // $A$ \Rightarrow $B$ -> $A \Rightarrow B$
-  // $A$ \Leftrightarrow $B$ -> $A \Leftrightarrow B$
-  let prev = '';
-  let mergeIter1 = 0;
-  while (prev !== s && mergeIter1++ < 20) {
-    prev = s;
-    s = s.replace(/\$([^\$\n]+?)\$\s*(?:\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)|\$\s*\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)\s*\$|<=>|=>)\s*\$([^\$\n]+?)\$/g, (_m, a, arrow1, arrow2, b) => {
-      const arr = arrow1 || arrow2;
-      const cleanArrow = arr ? `\\${arr}` : (_m.includes('<=>') ? '\\Leftrightarrow' : '\\Rightarrow');
-      return `$${a.trim()} ${cleanArrow} ${b.trim()}$`;
-    });
-  }
+  // 2 & 6 helper: Gộp an toàn các khối $...$ liền kề trên cùng dòng dựa trên tokenizer (tuyệt đối không bao giờ ghép nhầm $ đóng của công thức trước với $ mở của công thức sau qua văn bản thường như ") ")
+  const mergeAdjacentInlineMathTokens = (input: string, mergeArrowAdjacent: boolean): string => {
+    const toks = input.split(/(\$\$[\s\S]*?\$\$|(?<!\$)\$(?!\$)[^\$\n]+?(?<!\$)\$(?!\$))/g);
+    const isSingleInline = (t: string) => t.length >= 2 && t.startsWith('$') && !t.startsWith('$$') && t.endsWith('$') && !t.endsWith('$$');
+    let changed = true;
+    let guard = 0;
+    while (changed && guard++ < 20) {
+      changed = false;
+      for (let i = 1; i + 2 < toks.length; i += 2) {
+        const left = toks[i];
+        const mid = toks[i + 1];
+        const right = toks[i + 2];
+        if (!isSingleInline(left) || !isSingleInline(right)) continue;
+
+        // Trường hợp: $A$ \Leftrightarrow $B$ hoặc $A$ <=> $B$ (không có chữ thường ở giữa)
+        const arrowMidMatch = mid.match(/^[ \t]*(?:\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)|(<=>|=>))[ \t]*$/);
+        if (arrowMidMatch) {
+          const arrowTex = arrowMidMatch[1] ? `\\${arrowMidMatch[1]}` : (arrowMidMatch[2] === '<=>' ? '\\Leftrightarrow' : '\\Rightarrow');
+          toks.splice(i, 3, `$${left.slice(1, -1).trim()} ${arrowTex} ${right.slice(1, -1).trim()}$`);
+          changed = true;
+          break;
+        }
+
+        // Trường hợp: $A$ $\Leftrightarrow$ $B$
+        if (/^[ \t]*$/.test(mid) && i + 4 < toks.length && isSingleInline(toks[i + 4]) && /^[ \t]*$/.test(toks[i + 3])) {
+          const rightInner = right.slice(1, -1).trim();
+          const soloArrowMatch = rightInner.match(/^\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)$/);
+          if (soloArrowMatch) {
+            const farRight = toks[i + 4];
+            toks.splice(i, 5, `$${left.slice(1, -1).trim()} \\${soloArrowMatch[1]} ${farRight.slice(1, -1).trim()}$`);
+            changed = true;
+            break;
+          }
+        }
+
+        // Trường hợp: $A \Leftrightarrow$ $B$ hoặc $A$ $\Leftrightarrow B$ (chỉ cách nhau bởi khoảng trắng ngang)
+        if (mergeArrowAdjacent && /^[ \t]*$/.test(mid)) {
+          const a = left.slice(1, -1);
+          const b = right.slice(1, -1);
+          if (
+            /\\(?:Rightarrow|Leftrightarrow|Leftarrow|iff|implies)\s*$/.test(a) ||
+            /^\s*\\(?:Rightarrow|Leftrightarrow|Leftarrow|iff|implies)\b/.test(b)
+          ) {
+            toks.splice(i, 3, `$${a.trim()} ${b.trim()}$`);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return toks.join('');
+  };
+
+  // 2. Gộp các khối math cạnh nhau được nối bởi mũi tên suy luận / tương đương
+  s = mergeAdjacentInlineMathTokens(s, false);
 
   // 3 & 4. Chỉ bọc suy diễn / mũi tên ở các đoạn NGOÀI $...$ / $$...$$ (không bao giờ cắt ngang công thức đã bọc $...$)
   const arrowExprRegex = GM_ARROW_EXPR_REGEX;
-  const segs34 = s.split(/(\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$)/g);
+  const segs34 = s.split(/(\$\$[\s\S]*?\$\$|(?<!\$)\$(?!\$)[^\$\n]+?(?<!\$)\$(?!\$))/g);
   for (let i = 0; i < segs34.length; i += 2) {
     if (!segs34[i]) continue;
     let seg = segs34[i];
@@ -1390,19 +1431,26 @@ export function fixAndMergeMathArrows(text: string): string {
       if (!clean || clean.includes('$')) return _m;
       const beginCnt = (clean.match(/\\begin\s*\{/g) || []).length;
       const endCnt = (clean.match(/\\end\s*\{/g) || []).length;
-      if (beginCnt !== endCnt) return _m;
+      const leftCnt = (clean.match(/\\left\b/g) || []).length;
+      const rightCnt = (clean.match(/\\right\b/g) || []).length;
+      if (beginCnt !== endCnt || leftCnt !== rightCnt) return _m;
       return `${lead}$${clean}$`;
     });
     // 4. Nếu mũi tên đứng cạnh biểu thức toán chưa bọc $
     seg = seg.replace(arrowExprRegex, (_m, arrow, expr) => {
       const cleanArrow = arrow ? `\\${arrow}` : (_m.includes('<=>') ? '\\Leftrightarrow' : '\\Rightarrow');
       let cleanExpr = (expr || '').trim();
-      const hasTrailingDot = cleanExpr.endsWith('.');
-      cleanExpr = cleanExpr.replace(/\.+$/, '');
+      const endsWithRightDot = /\\right\s*\.$/.test(cleanExpr);
+      const hasTrailingDot = cleanExpr.endsWith('.') && !endsWithRightDot;
+      if (hasTrailingDot) {
+        cleanExpr = cleanExpr.replace(/\.+$/, '');
+      }
       if (!cleanExpr || cleanExpr.includes('$')) return _m;
       const beginCnt = (cleanExpr.match(/\\begin\s*\{/g) || []).length;
       const endCnt = (cleanExpr.match(/\\end\s*\{/g) || []).length;
-      if (beginCnt !== endCnt) return _m;
+      const leftCnt = (cleanExpr.match(/\\left\b/g) || []).length;
+      const rightCnt = (cleanExpr.match(/\\right\b/g) || []).length;
+      if (beginCnt !== endCnt || leftCnt !== rightCnt) return _m;
       if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(cleanExpr.replace(/\\text\{[^{}]*\}/g, ''))) {
         return _m;
       }
@@ -1413,7 +1461,7 @@ export function fixAndMergeMathArrows(text: string): string {
   s = segs34.join('');
 
   // 5. Nếu còn bất kỳ mũi tên suy luận trần nào hoàn toàn đứng một mình NGOÀI $: bọc $\Rightarrow$
-  const parts = s.split(/(\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$)/g);
+  const parts = s.split(/(\$\$[\s\S]*?\$\$|(?<!\$)\$(?!\$)[^\$\n]+?(?<!\$)\$(?!\$))/g);
   for (let i = 0; i < parts.length; i += 2) {
     if (parts[i]) {
       parts[i] = parts[i].replace(/(?<![\$\\\w])(\\RightArrow|\\Rightarrow|\\Leftrightarrow|\\Leftarrow|\\iff|\\implies)(?![\$\w])/g, '$$$1$$');
@@ -1421,27 +1469,8 @@ export function fixAndMergeMathArrows(text: string): string {
   }
   s = parts.join('');
 
-  // 6. Gộp lại các khối math liền kề trên CÙNG DÒNG (chỉ dùng [ \t]*, không nuốt \n):
-  prev = '';
-  let mergeIter2 = 0;
-  while (prev !== s && mergeIter2++ < 20) {
-    prev = s;
-    s = s.replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)[ \t]*(?<!\$)\$[ \t]*\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)[ \t]*\$(?!\$)[ \t]*(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (_m, a, arrow, b) => {
-      return `$${a.trim()} \\${arrow} ${b.trim()}$`;
-    });
-    s = s.replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)[ \t]*\\(Rightarrow|Leftrightarrow|Leftarrow|iff|implies)[ \t]*(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (_m, a, arrow, b) => {
-      return `$${a.trim()} \\${arrow} ${b.trim()}$`;
-    });
-    s = s.replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)[ \t]*(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (_m, a, b) => {
-      if (
-        /\\(?:Rightarrow|Leftrightarrow|Leftarrow|iff|implies)\s*$/.test(a) ||
-        /^\s*\\(?:Rightarrow|Leftrightarrow|Leftarrow|iff|implies)\b/.test(b)
-      ) {
-        return `$${a.trim()} ${b.trim()}$`;
-      }
-      return _m;
-    });
-  }
+  // 6. Gộp lại các khối math liền kề trên CÙNG DÒNG (chỉ gộp giữa các token math thật sự)
+  s = mergeAdjacentInlineMathTokens(s, true);
 
   // 7. Bọc số trong "Đáp số: 4." hoặc "Đáp án: 4." thành "Đáp số: $4$."
   s = s.replace(/(\b(?:Đáp\s*số|Đáp\s*án)\s*:\s*)([+\-]?(?:\d+(?:[.,]\d+)?|\b[a-zA-Z]\b))(?!\$)(?=[.,;!?\s]|$)/gi, '$1$$$2$$');
@@ -1634,29 +1663,37 @@ export function sanitizeLatexMathAndDelimiters(raw: string): string {
       // d. Bọc chuỗi biến đổi suy ra / tương đương (sử dụng regex precompiled có giới hạn lặp tránh ReDoS)
       if (/\\(?:Rightarrow|Leftarrow|Leftrightarrow|iff|implies)/.test(p)) {
         p = p.replace(GM_D_CHAIN_REGEX, (match) => {
-          let clean = match.trim().replace(/\.+$/, '');
+          const trimmed = match.trim();
+          const endsWithRightDot = /\\right\s*\.$/.test(trimmed);
+          const clean = endsWithRightDot ? trimmed : trimmed.replace(/\.+$/, '');
           if (!clean || clean.includes('$')) return match;
+          const leftCnt = (clean.match(/\\left\b/g) || []).length;
+          const rightCnt = (clean.match(/\\right\b/g) || []).length;
+          const beginCnt = (clean.match(/\\begin\s*\{/g) || []).length;
+          const endCnt = (clean.match(/\\end\s*\{/g) || []).length;
+          if (leftCnt !== rightCnt || beginCnt !== endCnt) return match;
           if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(clean.replace(/\\text\{[^{}]*\}/g, ''))) return match;
           return saveMath(`$${clean}$`);
         });
       }
 
-      // Auto-wrap standalone \Rightarrow or \Leftrightarrow or \to lines
-      if (/\\(?:RightArrow|Rightarrow|Leftrightarrow|Leftarrow|iff|implies|to|rightarrow)/.test(p)) {
-        p = p.replace(/(?<![\$\w])(\\RightArrow|\\Rightarrow|\\Leftrightarrow|\\Leftarrow|\\iff|\\implies|\\to\b|\\rightarrow\b)(?![\$\w])/g, (m) => saveMath(`$${m}$`));
-      }
-
-      // a. Bọc chuỗi cases liên tiếp hoặc đơn lẻ
+      // a. Bọc chuỗi cases liên tiếp hoặc đơn lẻ (bao gồm trọn vẹn \left[ ... \right. hoặc \left\{ ... \right. nếu có!)
       if (p.includes('\\begin')) {
         p = p.replace(/(?<!\$)(?:(?:\\begin\s*\{cases\*?\}[\s\S]*?\\end\s*\{cases\*?\})(?:\s*\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)\s*\\begin\s*\{cases\*?\}[\s\S]*?\\end\s*\{cases\*?\})+)(?!\$)/g, (m) => saveMath(`\n\n$$\n${m.trim()}\n$$\n\n`));
-        p = p.replace(/(?<!\$)(?:\\begin\s*\{(?:cases|aligned|matrix|pmatrix|bmatrix)\*?\}[\s\S]*?\\end\s*\{(?:cases|aligned|matrix|pmatrix|bmatrix)\*?\})(?!\$)/g, (m, offset) => {
+        p = p.replace(/(?<!\$)(?:(?:\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)\s*)?(?:\\left\s*(?:\[|\\\{|\()\s*)?\\begin\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix)\*?\}(?:\s*\{[^{}]*\})?[\s\S]*?\\end\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix)\*?\}(?:\s*\\right\s*(?:\.|\]|\\\}|\)))?)(?!\$)/g, (m, offset) => {
           const lineStart = p.lastIndexOf('\n', offset - 1) + 1;
           const beforeOnLine = p.slice(lineStart, offset).trim();
+          const collapsed = m.trim().replace(/\r?\n/g, ' ').replace(/\s{2,}/g, ' ');
           if (beforeOnLine.length > 0) {
-            return saveMath(`$${m.trim()}$`);
+            return saveMath(`$${collapsed}$`);
           }
           return saveMath(`\n\n$$\n${m.trim()}\n$$\n\n`);
         });
+      }
+
+      // Auto-wrap standalone \Rightarrow or \Leftrightarrow or \to lines (run AFTER atomic \left[\begin{...}\right. wrapping!)
+      if (/\\(?:RightArrow|Rightarrow|Leftrightarrow|Leftarrow|iff|implies|to|rightarrow)/.test(p)) {
+        p = p.replace(/(?<![\$\w])(\\RightArrow|\\Rightarrow|\\Leftrightarrow|\\Leftarrow|\\iff|\\implies|\\to\b|\\rightarrow\b)(?![\$\w])/g, (m) => saveMath(`$${m}$`));
       }
 
       // b. Bọc Tích phân, Đạo hàm, Giới hạn, Tổng, Tích (gộp trọn vế trái S =, V = \pi nếu đi liền)
@@ -1795,13 +1832,26 @@ export function sanitizeLatexMathAndDelimiters(raw: string): string {
   return s;
 }
 
+function collapseMultilineInlineEnvMath(text: string): string {
+  if (!text || !text.includes('$') || !text.includes('\\begin')) return text;
+  return text.replace(
+    /(?<!\$)\$(?!\$)([^$]*?\\begin\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}[\s\S]*?\\end\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}[^$]*?)(?<!\$)\$(?!\$)/gi,
+    (full, inner: string) => {
+      if (!inner.includes('\n')) return full;
+      if (/\n\s*\n/.test(inner)) return full;
+      const collapsed = inner.replace(/\r?\n/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      return `$${collapsed}$`;
+    }
+  );
+}
+
 export function normalizeMathText(text: any): string {
   if (text === null || text === undefined) return '';
   if (typeof text !== 'string') text = String(text);
   if (!text) return '';
 
   const { masked: mediaMasked, tokens: mediaTokens } = protectHtmlMediaTags(text);
-  text = mediaMasked;
+  text = collapseMultilineInlineEnvMath(mediaMasked);
 
   // Fast-path: pure Vietnamese prose without math delimiters, operators, symbols, or LaTeX keywords
   if (
@@ -2075,14 +2125,16 @@ export function fixIncompleteFractions(text: string): string {
   s = s.replace(/(\\frac\{[^{}]*\}\{[^{}]*\})\s*[\r\n]+\s*\}?\s*0?\$\./gi, '$1$.');
   s = s.replace(/(\\frac\{[^{}]*\}\{[^{}]*\})\s*[\r\n]+\s*\}?\s*(?=[0-9A-ZÀ-Ỹa-zà-ỹ])/g, '$1 ');
 
-  // Chữa lành trường hợp bị chèn thừa dấu $ hoặc $$ trước \Rightarrow trên cùng 1 dòng toán học
-  s = s.replace(/(\$[^\$\n]+?)\$\$?\s*(\\(?:Rightarrow|Leftrightarrow|Leftarrow)\b[^\$\n]+?\$)/g, '$1 $2');
-
-  // Chỉ bổ sung dấu $ đóng ở cuối dòng nếu dòng đó có số lượng dấu $ lẻ
+  // Chữa lành trường hợp bị chèn thừa dấu $ (vd: "$a = 1$$ \Rightarrow b = 2$" gây lẻ dấu $) mà TUYỆT ĐỐI KHÔNG cắt ngang các khối $...$ đã cân bằng
   s = s.split('\n').map((line) => {
     const dollars = (line.match(/(?<!\\)\$/g) || []).length;
-    if (dollars % 2 === 1 && /\$[^\$\n]*\\frac\{[^{}]*\}\{[^{}]*\}[^{}\$\n]*$/.test(line)) {
-      return line.replace(/(\\frac\{[^{}]*\}\{[^{}]*\}[0-9a-zA-Z\+\-\*\/\=\(\)\s]*)(?=\s*(?:\.\s*(?:Chọn|\*\*)|\.?$))/, '$1$');
+    if (dollars % 2 === 1) {
+      let fixedLine = line.replace(/(?<!\$)\$(?!\$)([^\$\n]+?)\$\$\s*(\\(?:Rightarrow|Leftrightarrow|Leftarrow)\b[^\$\n]+?)\$(?!\$)/g, '$$$1 $2$$');
+      const afterDollars = (fixedLine.match(/(?<!\\)\$/g) || []).length;
+      if (afterDollars % 2 === 1 && /\$[^\$\n]*\\frac\{[^{}]*\}\{[^{}]*\}[^{}\$\n]*$/.test(fixedLine)) {
+        fixedLine = fixedLine.replace(/(\\frac\{[^{}]*\}\{[^{}]*\}[0-9a-zA-Z\+\-\*\/\=\(\)\s]*)(?=\s*(?:\.\s*(?:Chọn|\*\*)|\.?$))/, '$1$');
+      }
+      return fixedLine;
     }
     return line;
   }).join('\n');
@@ -2391,15 +2443,16 @@ export function wrapNakedMathInDocument(text: string): string {
       return `$${clean}$`;
     });
 
-    // 4.5. Tự động bọc $ hoặc $$ cho các môi trường toán trần trụi: \begin{cases}...\end{cases}, f(x) = \begin{cases}...\end{cases}
+    // 4.5. Tự động bọc $ hoặc $$ cho các môi trường toán trần trụi: \begin{cases}...\end{cases}, \left[\begin{aligned}...\end{aligned}\right., f(x) = \begin{cases}...\end{cases}
     if (s.includes('\\begin')) {
-      s = s.replace(/(?<!\$)(?:([a-zA-Z]\s*(?:\([a-zA-Z0-9,\s]+\))?\s*=\s*)?(\\begin\s*\{(?:cases|aligned|matrix|pmatrix|bmatrix)\*?\}[\s\S]*?\\end\s*\{(?:cases|aligned|matrix|pmatrix|bmatrix)\*?\}))(?!\$)/gi, (_m, prefix, env, offset) => {
+      s = s.replace(/(?<!\$)(?:(?:(?:\\(?:Leftrightarrow|Rightarrow|Leftarrow|iff|implies)\s*)|(?:[a-zA-Z]\s*(?:\([a-zA-Z0-9,\s]+\))?\s*=\s*))?(?:\\left\s*(?:\[|\\\{|\()\s*)?\\begin\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix)\*?\}(?:\s*\{[^{}]*\})?[\s\S]*?\\end\s*\{(?:cases|aligned|array|matrix|pmatrix|bmatrix)\*?\}(?:\s*\\right\s*(?:\.|\]|\\\}|\)))?)(?!\$)/gi, (full, offset) => {
         const lineStart = s.lastIndexOf('\n', offset - 1) + 1;
         const beforeOnLine = s.slice(lineStart, offset).trim();
+        const collapsed = full.trim().replace(/\r?\n/g, ' ').replace(/\s{2,}/g, ' ');
         if (beforeOnLine.length > 0) {
-          return `$${(prefix || '')}${env.trim()}$`;
+          return `$${collapsed}$`;
         }
-        return `\n\n$$\n${(prefix || '')}${env.trim()}\n$$\n\n`;
+        return `\n\n$$\n${full.trim()}\n$$\n\n`;
       });
     }
 
@@ -3246,7 +3299,7 @@ export function preprocessMathText(
 ): string {
   if (text === null || text === undefined) return '';
   const { masked: mediaMasked, tokens: mediaTokens } = protectHtmlMediaTags(String(text));
-  let str = stripStrayBackslashLines(mediaMasked);
+  let str = collapseMultilineInlineEnvMath(stripStrayBackslashLines(mediaMasked));
   str = fixAndMergeMathArrows(str);
   str = wrapUnenclosedLatexMath(str);
   str = cleanSectionTitles(str);

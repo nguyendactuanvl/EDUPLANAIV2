@@ -35,6 +35,9 @@ export interface BBTInterval {
 
 export interface BBTData {
   functionName: string;
+  varLabel?: string;
+  derivativeLabel?: string;
+  functionLabel?: string;
   domainNote?: string;
   points: BBTPoint[];
   intervals: BBTInterval[];
@@ -151,14 +154,8 @@ export function cleanMathText(str?: string): string {
  * Tạo chuỗi SVG thuần túy của Bảng biến thiên chuẩn SGK
  */
 export function generateBbtSvg(data: BBTData): string {
-  const { points, intervals, functionName, domainNote } = data;
+  const { points, intervals } = data;
   const numPoints = points.length;
-
-  const leftLabelWidth = 72;
-  const paddingX = 54;
-  const colSpacing = Math.max(120, Math.min(180, Math.round(540 / Math.max(numPoints - 1, 1))));
-  const contentWidth = Math.max(520, (numPoints - 1) * colSpacing + 2 * paddingX);
-  const totalWidth = leftLabelWidth + contentWidth;
 
   const hasDerivativeRow = data.showDerivative !== false && (
     points.some(p => p.yPrime !== undefined && p.yPrime !== '') ||
@@ -167,35 +164,78 @@ export function generateBbtSvg(data: BBTData): string {
 
   const hasFunctionRow = points.some(p => (p.yVal !== undefined && p.yVal !== '') || (p.yLeftVal !== undefined && p.yLeftVal !== '') || (p.yRightVal !== undefined && p.yRightVal !== ''));
 
-  const rowXHeight = 38;
-  const rowYPrimeHeight = hasDerivativeRow ? 38 : 0;
-  const rowYHeight = hasFunctionRow ? 130 : 0;
+  const varLabel = cleanMathText(data.varLabel || 'x') || 'x';
+  const fallbackPrime =
+    data.functionName && /^[a-zA-Z]'/.test(data.functionName.trim())
+      ? cleanMathText(data.functionName.trim())
+      : data.domainNote && data.domainNote.includes("f'(x)")
+        ? "f'(x)"
+        : "y'";
+  const primeLabel = cleanMathText(data.derivativeLabel || fallbackPrime) || "y'";
+  const funcLabel = cleanMathText(data.functionLabel || 'y') || 'y';
+
+  const maxLeftLabelLen = Math.max(
+    varLabel.length,
+    hasDerivativeRow ? primeLabel.length : 1,
+    hasFunctionRow ? funcLabel.length : 1
+  );
+  const leftLabelWidth = Math.max(76, Math.round(maxLeftLabelLen * 10.5 + 26));
+
+  const firstEdgeLen = Math.max(
+    cleanMathText(points[0]?.x).length,
+    cleanMathText(points[0]?.yVal).length,
+    cleanMathText(points[0]?.yRightVal).length
+  );
+  const lastEdgeLen = Math.max(
+    cleanMathText(points[numPoints - 1]?.x).length,
+    cleanMathText(points[numPoints - 1]?.yVal).length,
+    cleanMathText(points[numPoints - 1]?.yLeftVal).length
+  );
+  const paddingLeft = Math.max(54, Math.round(firstEdgeLen * 5.2 + 24));
+  const paddingRight = Math.max(54, Math.round(lastEdgeLen * 5.2 + 24));
+
+  const maxLabelLen = points.reduce((acc, pt) => {
+    return Math.max(
+      acc,
+      cleanMathText(pt.x).length,
+      cleanMathText(pt.yVal).length,
+      cleanMathText(pt.yLeftVal).length + cleanMathText(pt.yRightVal).length
+    );
+  }, 4);
+  const minColSpacing = Math.max(128, Math.round(maxLabelLen * 9 + 46));
+  const colSpacing = Math.max(minColSpacing, Math.min(190, Math.round(540 / Math.max(numPoints - 1, 1))));
+  const contentWidth = Math.max(520, (numPoints - 1) * colSpacing + paddingLeft + paddingRight);
+  const totalWidth = leftLabelWidth + contentWidth;
+
+  const rowXHeight = 42;
+  const rowYPrimeHeight = hasDerivativeRow ? 42 : 0;
+  const rowYHeight = hasFunctionRow ? 136 : 0;
   const totalHeight = rowXHeight + rowYPrimeHeight + rowYHeight;
 
-  const usableWidth = contentWidth - 2 * paddingX;
+  const usableWidth = contentWidth - paddingLeft - paddingRight;
   const stepX = numPoints > 1 ? usableWidth / (numPoints - 1) : usableWidth;
 
-  const getPointX = (index: number) => leftLabelWidth + paddingX + index * stepX;
+  const getPointX = (index: number) => leftLabelWidth + paddingLeft + index * stepX;
 
   const getYPosValue = (pos?: 'top' | 'bottom' | 'middle') => {
     const yStart = rowXHeight + rowYPrimeHeight;
-    if (pos === 'top') return yStart + 22;
+    if (pos === 'top') return yStart + 24;
     if (pos === 'bottom') return yStart + rowYHeight - 16;
-    return yStart + rowYHeight / 2 + 3;
+    return yStart + rowYHeight / 2 + 4;
   };
 
   const getTextWidthEstimate = (txt?: string) => {
     if (!txt) return 14;
     const clean = cleanMathText(txt);
-    return Math.max(16, clean.length * 8.5);
+    return Math.max(18, clean.length * 8.8);
   };
 
   const svgParts: string[] = [];
 
   // 1. DEFS: Arrow markers and hatch patterns
   svgParts.push(`<defs>
-    <marker id="bbt-arrow-marker" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#0f172a" />
+    <marker id="bbt-arrow-marker" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.4 L 8.5 5 L 0 8.6 z" fill="#0f172a" />
     </marker>
     <pattern id="bbt-hatch-pattern" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
       <line x1="0" y1="0" x2="0" y2="8" stroke="#64748b" stroke-width="1.2" />
@@ -203,30 +243,31 @@ export function generateBbtSvg(data: BBTData): string {
   </defs>`);
 
   // 2. KHUNG NGOÀI & VÁCH NGĂN CHUẨN SGK (1 vách dọc, 2 vách ngang hoặc 1 vách ngang nếu 2 dòng)
-  svgParts.push(`<rect x="0" y="0" width="${totalWidth}" height="${totalHeight}" fill="#ffffff" stroke="#111827" stroke-width="1.4" />`);
+  svgParts.push(`<rect x="0.75" y="0.75" width="${totalWidth - 1.5}" height="${totalHeight - 1.5}" rx="3" fill="#ffffff" stroke="#111827" stroke-width="1.5" />`);
+  // Nền nhẹ cho cột nhãn trái giúp phân tách trực quan mà vẫn chuẩn SGK
+  svgParts.push(`<rect x="1.5" y="1.5" width="${leftLabelWidth - 1.5}" height="${totalHeight - 3}" fill="#f8fafc" />`);
   // Vách dọc duy nhất phân cách nhãn
-  svgParts.push(`<line x1="${leftLabelWidth}" y1="0" x2="${leftLabelWidth}" y2="${totalHeight}" stroke="#111827" stroke-width="1.3" />`);
+  svgParts.push(`<line x1="${leftLabelWidth}" y1="0.75" x2="${leftLabelWidth}" y2="${totalHeight - 0.75}" stroke="#111827" stroke-width="1.35" />`);
   // Vách ngang 1 (dưới hàng x)
-  svgParts.push(`<line x1="0" y1="${rowXHeight}" x2="${totalWidth}" y2="${rowXHeight}" stroke="#111827" stroke-width="1.3" />`);
+  svgParts.push(`<line x1="0.75" y1="${rowXHeight}" x2="${totalWidth - 0.75}" y2="${rowXHeight}" stroke="#111827" stroke-width="1.35" />`);
   // Vách ngang 2 (dưới hàng y' nếu có hàng đạo hàm VÀ có hàng hàm số y)
   if (hasDerivativeRow && hasFunctionRow) {
-    svgParts.push(`<line x1="0" y1="${rowXHeight + rowYPrimeHeight}" x2="${totalWidth}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.3" />`);
+    svgParts.push(`<line x1="0.75" y1="${rowXHeight + rowYPrimeHeight}" x2="${totalWidth - 0.75}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.35" />`);
   }
 
-  // 3. CỘT NHÃN TRÁI CHUẨN SGK: x, y', y (Font Times New Roman nghiêng chuẩn toán)
-  svgParts.push(`<text x="${leftLabelWidth / 2}" y="25" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" fill="#111827">x</text>`);
+  // 3. CỘT NHÃN TRÁI CHUẨN SGK: x, y' / g'(x), y / g(x) (Font Times New Roman nghiêng chuẩn toán)
+  svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${varLabel}</text>`);
   if (hasDerivativeRow) {
-    const primeLabel = (data.functionName && data.functionName.includes("f'")) ? "f'(x)" : (data.domainNote && data.domainNote.includes("f'(x)")) ? "f'(x)" : "y'";
-    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + 25}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" fill="#111827">${primeLabel}</text>`);
+    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${primeLabel}</text>`);
   }
   if (hasFunctionRow) {
-    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight + rowYHeight / 2 + 5}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" fill="#111827">y</text>`);
+    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight + rowYHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${funcLabel}</text>`);
   }
 
   // 4. HÀNG X: CÁC ĐIỂM MỐC
   points.forEach((pt, idx) => {
     const xPos = getPointX(idx);
-    svgParts.push(`<text x="${xPos}" y="25" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16" fill="#111827">${cleanMathText(pt.x)}</text>`);
+    svgParts.push(`<text x="${xPos}" y="${rowXHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16.5" fill="#0f172a">${cleanMathText(pt.x)}</text>`);
   });
 
   // 5. MIỀN NGOÀI TẬP XÁC ĐỊNH (GẠCH CHÉO // XUYÊN SUỐT)
@@ -241,7 +282,7 @@ export function generateBbtSvg(data: BBTData): string {
   intervals.forEach((inter, idx) => {
     if (inter.isExcludedDomain || !inter.sign) return;
     const midX = (getPointX(idx) + getPointX(idx + 1)) / 2;
-    svgParts.push(`<text x="${midX}" y="${rowXHeight + 25}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="19" font-weight="bold" fill="#111827">${inter.sign}</text>`);
+    svgParts.push(`<text x="${midX}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="20" font-weight="bold" fill="#0f172a">${inter.sign}</text>`);
   });
 
   // 7. HÀNG Y': ĐIỂM 0 HOẶC VẠCH || TIỆM CẬN (MÀU ĐEN CHUẨN SGK)
@@ -250,14 +291,14 @@ export function generateBbtSvg(data: BBTData): string {
 
     if (pt.isAsymptote) {
       // Tiệm cận đứng: 2 vạch song song kéo dài từ hàng y' xuống tận đáy hàng y, màu đen chuẩn SGK
-      svgParts.push(`<line x1="${xPos - 2}" y1="${rowXHeight}" x2="${xPos - 2}" y2="${totalHeight}" stroke="#111827" stroke-width="1.3" />`);
-      svgParts.push(`<line x1="${xPos + 2}" y1="${rowXHeight}" x2="${xPos + 2}" y2="${totalHeight}" stroke="#111827" stroke-width="1.3" />`);
+      svgParts.push(`<line x1="${xPos - 2.2}" y1="${rowXHeight}" x2="${xPos - 2.2}" y2="${totalHeight - 0.75}" stroke="#0f172a" stroke-width="1.35" />`);
+      svgParts.push(`<line x1="${xPos + 2.2}" y1="${rowXHeight}" x2="${xPos + 2.2}" y2="${totalHeight - 0.75}" stroke="#0f172a" stroke-width="1.35" />`);
     } else if (pt.isDerivativeUndefinedOnly) {
       // Chỉ y' không xác định -> vạch || chỉ ở hàng y'
-      svgParts.push(`<line x1="${xPos - 2}" y1="${rowXHeight}" x2="${xPos - 2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.3" />`);
-      svgParts.push(`<line x1="${xPos + 2}" y1="${rowXHeight}" x2="${xPos + 2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.3" />`);
+      svgParts.push(`<line x1="${xPos - 2.2}" y1="${rowXHeight}" x2="${xPos - 2.2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.35" />`);
+      svgParts.push(`<line x1="${xPos + 2.2}" y1="${rowXHeight}" x2="${xPos + 2.2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.35" />`);
     } else if (pt.yPrime === '0') {
-      svgParts.push(`<text x="${xPos}" y="${rowXHeight + 25}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16" fill="#111827">0</text>`);
+      svgParts.push(`<text x="${xPos}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16.5" fill="#0f172a">0</text>`);
     }
   });
 
@@ -454,19 +495,19 @@ export function generateBbtSvg(data: BBTData): string {
         const yRight = getYPosValue(pt.yRightPos);
 
         if (pt.yLeftVal) {
-          svgParts.push(`<text x="${xPos - 7}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yLeftVal}</text>`);
+          svgParts.push(`<text x="${xPos - 7}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yLeftVal}</text>`);
         }
         if (pt.yRightVal) {
-          svgParts.push(`<text x="${xPos + 7}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yRightVal}</text>`);
+          svgParts.push(`<text x="${xPos + 7}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yRightVal}</text>`);
         }
       } else if (pt.yVal) {
         const yCoord = getYPosValue(pt.yPos);
-        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="15" fill="#111827">${pt.yVal}</text>`);
+        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yVal}</text>`);
       }
     });
   }
 
-  return `<svg width="${totalWidth}" height="${totalHeight}" viewBox="0 0 ${totalWidth} ${totalHeight}" xmlns="http://www.w3.org/2000/svg" class="max-w-full h-auto mx-auto my-3 drop-shadow-sm bg-white rounded-lg">
+  return `<svg width="${totalWidth}" height="${totalHeight}" viewBox="0 0 ${totalWidth} ${totalHeight}" xmlns="http://www.w3.org/2000/svg" class="bbt-svg max-w-full h-auto mx-auto my-3 drop-shadow-sm bg-white rounded-md">
     ${svgParts.join('\n    ')}
   </svg>`;
 }
@@ -1001,16 +1042,18 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
     // Kiểm tra hàng 1: bắt đầu bằng x hoặc t
     const rawRow1Header = cleanMathText(rowCells[0][0]).replace(/[\$\s]/g, '');
     const row1Header = rawRow1Header.toLowerCase();
-    const isRow1X = row1Header === 'x' || row1Header === 't' || row1Header === 'xx' || (row1Header === '' && rowCells[0].length >= 3);
+    const isRow1X = row1Header === 'x' || row1Header === 't' || row1Header === 'u' || row1Header === 'xx' || (row1Header === '' && rowCells[0].length >= 3);
     if (!isRow1X) return null;
 
-    // Kiểm tra hàng 2: bắt buộc phải là đạo hàm (y', f'(x), g'(x)...) hoặc hàm số (y, f(x), g(x)...)
+    // Kiểm tra hàng 2: bắt buộc phải là đạo hàm (y', f'(x), g'(x), V'(x), S'(x)...) hoặc hàm số (y, f(x), g(x)...)
     // Tuyệt đối từ chối bảng phân bố xác suất (P, P(X=x_i), p_i), bảng tần số/thống kê (n, tần số, tần suất...)
-    const row2Header = cleanMathText(rowCells[1][0]).toLowerCase().replace(/[\$\s]/g, '');
+    const rawRow2Header = cleanMathText(rowCells[1][0]).replace(/[\$\s]/g, '');
+    const row2Header = rawRow2Header.toLowerCase();
     if (/^(?:p|p\(.*\)|p_.*|xácsuất|tầnsố|tầnsuất|số.*|nhóm|giátrị|cỡmẫu|trungbình|phươngsai|độlệch)$/i.test(row2Header)) {
       return null;
     }
     const hasDerivative =
+      /^[a-z](?:'|′)(?:\([a-z]\))?$/.test(row2Header) ||
       row2Header.includes("y'") ||
       row2Header.includes("f'") ||
       row2Header.includes("g'") ||
@@ -1020,10 +1063,17 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
       row2Header.includes("y′") ||
       row2Header.includes("f′") ||
       row2Header.includes("g′");
-    const isFunctionRow2 = /^(?:y|f\(x\)|g\(x\)|h\(x\)|s\(t\)|v\(t\)|y=f\(x\)|f\(t\))$/.test(row2Header);
+    const isFunctionRow2 = /^(?:y|f\(x\)|g\(x\)|h\(x\)|s\(t\)|v\(t\)|v\(x\)|s\(x\)|y=f\(x\)|f\(t\))$/.test(row2Header);
     if (!hasDerivative && !isFunctionRow2) {
       return null;
     }
+
+    const rawRow3Header = rowCells.length >= 3 ? cleanMathText(rowCells[2][0]).replace(/[\$\s]/g, '') : '';
+    const resolvedVarLabel = rawRow1Header === 'xx' || !rawRow1Header ? 'x' : rawRow1Header;
+    const resolvedDerivLabel = hasDerivative ? (rawRow2Header || "y'") : undefined;
+    const resolvedFuncLabel = hasDerivative
+      ? (rawRow3Header || (rawRow2Header.includes('(') ? rawRow2Header.replace(/['′]/g, '') : 'y'))
+      : (rawRow2Header || 'y');
 
     let xCells = rowCells[0].slice(1);
     let yPrimeCells: string[] = [];
@@ -1468,7 +1518,10 @@ export function parseMarkdownBbtTable(tableMarkdown: string): BBTData | null {
     }
 
     return {
-      functionName: hasDerivative ? (row2Header.includes("f'") ? "f'(x)" : "y'") : 'y = f(x)',
+      functionName: hasDerivative ? (resolvedDerivLabel || "y'") : (resolvedFuncLabel || 'y = f(x)'),
+      varLabel: resolvedVarLabel,
+      derivativeLabel: resolvedDerivLabel,
+      functionLabel: resolvedFuncLabel,
       domainNote: hasDerivative && yCells.length === 0 ? 'Bảng xét dấu đạo hàm' : 'Bảng biến thiên',
       points,
       intervals,

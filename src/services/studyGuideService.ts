@@ -96,8 +96,20 @@ export function serializeProvincialTemplateToText(template: ProvincialExamTempla
     `KHỐI LỚP: Lớp ${template.grade}`,
     `HỌC KÌ: ${template.semesterLabel || 'Cuối HK1'} (${template.schoolYear})`,
     `THỜI GIAN: ${template.durationMinutes} phút`,
+    `THANG ĐIỂM: ${template.totalPoints ?? 10},0 điểm${template.category === 'hsg_thpt' ? ' (Kỳ thi Học sinh giỏi THPT)' : ''}`,
     `CẤU TRÚC TỔNG QUÁT: ${template.totalQuestionsText} | Tỉ lệ mức độ: ${template.levelRatioText}`,
   ];
+
+  if (template.tfScoringRule && template.hasTF) {
+    lines.push(`QUY TẮC CHẤM ĐÚNG – SAI: ${template.tfScoringRule}`);
+  }
+
+  if (template.hsgVariants?.length) {
+    lines.push('\nCÁC PHƯƠNG ÁN MA TRẬN HSG:');
+    template.hsgVariants.forEach((v) => {
+      lines.push(`- ${v.label} (${v.gradeDistributionText}): ${v.mcBreakdown}; ${v.tfBreakdown}; ${v.essayBreakdown}`);
+    });
+  }
 
   if (template.parts && template.parts.length > 0) {
     lines.push('\nCÁC PHẦN TRONG MA TRẬN:');

@@ -198,8 +198,8 @@ export function sanitizeDocxFilename(
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/^[.\s]+|[.\s]+$/g, '')
     .replace(/\.(docx?|DOCX?)$/i, '')
-    .replace(/[:\\/*?"<>|]+/g, '_')
-    .replace(/\s+/g, '_')
+    .replace(/[:\\/*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .replace(/_+/g, '_')
     .replace(/^[.\s_]+|[.\s_]+$/g, '');
 
@@ -207,8 +207,8 @@ export function sanitizeDocxFilename(
   if (WINDOWS_RESERVED_FILENAME_RE.test(base)) {
     base = `${base}_file`;
   }
-  if (base.length > 85) {
-    base = base.slice(0, 85).replace(/[.\s_]+$/g, '') || fallbackBase;
+  if (base.length > 95) {
+    base = base.slice(0, 95).replace(/[.\s_-]+$/g, '') || fallbackBase;
   }
   return `${base}.docx`;
 }

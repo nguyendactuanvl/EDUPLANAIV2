@@ -111,6 +111,7 @@ export function preprocessMath(
 
 const INTER_BLOCK_WHITESPACE_CONTAINERS = new Set([
   'table',
+  'colgroup',
   'thead',
   'tbody',
   'tfoot',

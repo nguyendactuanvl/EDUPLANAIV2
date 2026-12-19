@@ -6,7 +6,7 @@ import {
   ChevronLeft, ChevronRight, Maximize2, FileText, BookmarkPlus, Camera, 
   Image as ImageIcon, Send, ArrowLeft, Crop, CheckCircle2, ImagePlus, 
   Clipboard, Eye, EyeOff, RefreshCw, Trash2, Scissors, Calculator, Wand2,
-  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play, Sun, Moon, ZoomIn, ZoomOut, Layers, RotateCcw, Minimize2, Palette, FileStack
+  ShieldCheck, AlertTriangle, XCircle, Check, Globe, BookOpen, ArrowLeftRight, Table as TableIcon, LayoutGrid, Compass, Lightbulb, HelpCircle, Volume2, Square, Play, Sun, Moon, ZoomIn, ZoomOut, Layers, RotateCcw, Minimize2, Palette, FileStack, PenTool
 } from 'lucide-react';
 
 import { MarkdownRenderer, fixMath } from "../components/MarkdownRenderer";
@@ -18,8 +18,9 @@ import { GeoGebraDrawer } from "../components/math-tools/GeoGebraDrawer";
 import { ScientificCalculatorModal } from "../components/math-tools/ScientificCalculatorModal";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { FullExamSolverPanel } from "../components/FullExamSolverPanel";
+import { PresentationDrawingOverlay } from "../components/PresentationDrawingOverlay";
 
-import { getPdfTotalPages, renderPdfPageWithFigures, PdfDetectedFigure } from "../lib/pdfUtils";
+import { getPdfTotalPages, openPdfDocument, renderLoadedPdfPageWithFigures, renderPdfPageWithFigures, PdfDetectedFigure } from "../lib/pdfUtils";
 import { enrichExerciseSolutionWithOriginalFigures, resolveCropFigMarkers } from "../lib/figureExtraction";
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -29,6 +30,7 @@ import mammoth from 'mammoth';
 import { printElement } from '../lib/print';
 import { saveToHistory, getHistory } from '../lib/history';
 import { parseApiResponse, safeJsonParse } from '../lib/utils';
+import { extractSmartSolutionFilename } from '../lib/documentFilename';
 import { HistoryItem } from '../types';
 import { FeatureQuickGuideBanner } from '../components/FeatureQuickGuideBanner';
 import {
@@ -111,6 +113,110 @@ const fileToBase64 = (file: File): Promise<string> => {
     reader.readAsDataURL(file);
     reader.onload = () => resolve(cleanBase64String((reader.result as string) || ''));
     reader.onerror = error => reject(error);
+  });
+};
+
+// Fast image optimizer for AI vision solving: converts large PNG/photo screenshots into crisp JPEG (10x smaller payload)
+const optimizeImageForSolve = (file: File): Promise<{ base64: string; mimeType: string; dataUrl: string }> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = (e) => {
+      const rawDataUrl = (e.target?.result as string) || '';
+      const rawMime = file.type || 'image/jpeg';
+      if (!rawMime.startsWith('image/')) {
+        resolve({ base64: cleanBase64String(rawDataUrl), mimeType: rawMime, dataUrl: rawDataUrl });
+        return;
+      }
+      const needsCompression = file.size > 220 * 1024 || rawMime === 'image/png' || rawMime === 'image/bmp';
+      if (!needsCompression) {
+        resolve({ base64: cleanBase64String(rawDataUrl), mimeType: rawMime, dataUrl: rawDataUrl });
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1600;
+          let width = img.width;
+          let height = img.height;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.86);
+            if (jpegDataUrl.length < rawDataUrl.length || width < img.width || height < img.height) {
+              resolve({ base64: cleanBase64String(jpegDataUrl), mimeType: 'image/jpeg', dataUrl: jpegDataUrl });
+              return;
+            }
+          }
+        } catch {
+          // fallback to raw
+        }
+        resolve({ base64: cleanBase64String(rawDataUrl), mimeType: rawMime, dataUrl: rawDataUrl });
+      };
+      img.onerror = () => resolve({ base64: cleanBase64String(rawDataUrl), mimeType: rawMime, dataUrl: rawDataUrl });
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+};
+
+// Compresses a large cropped PNG data URL to crisp JPEG for fast AI upload while keeping display image untouched
+const compressDataUrlForAi = (dataUrl: string): Promise<string> => {
+  return new Promise((resolve) => {
+    if (!dataUrl || dataUrl.length < 300_000) {
+      resolve(dataUrl);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const jpegUrl = canvas.toDataURL('image/jpeg', 0.86);
+          if (jpegUrl.length < dataUrl.length) {
+            resolve(jpegUrl);
+            return;
+          }
+        }
+      } catch {
+        // fallback to original
+      }
+      resolve(dataUrl);
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
   });
 };
 
@@ -302,6 +408,9 @@ export function ExerciseSolver() {
   const [isLoadingPdfPages, setIsLoadingPdfPages] = useState(false);
   const [showInBothQuestionAndAnswer, setShowInBothQuestionAndAnswer] = useState(true);
 
+  const [exportFileName, setExportFileName] = useState<string>('');
+  const isCustomFileNameRef = useRef<boolean>(false);
+
   useEffect(() => {
     setHistoryItems(getHistory().filter(item => item.type === 'GBT'));
   }, []);
@@ -320,8 +429,10 @@ export function ExerciseSolver() {
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(false);
   const [presentationOverrideContent, setPresentationOverrideContent] = useState<string | null>(null);
   const [presentationTitle, setPresentationTitle] = useState<string>('Trình chiếu Bài giải');
+  const [isPresentationDrawingOpen, setIsPresentationDrawingOpen] = useState<boolean>(false);
   const presentationScrollRef = useRef<HTMLDivElement>(null);
   const presentationOverlayRef = useRef<HTMLDivElement>(null);
+  const presentationStageRef = useRef<HTMLDivElement>(null);
 
   // Custom-quantity Similar Exercises state (new button alongside existing 'Tạo bài tương tự')
   const [showCustomSimilarModal, setShowCustomSimilarModal] = useState(false);
@@ -338,6 +449,24 @@ export function ExerciseSolver() {
     solution: string;
     solutionByLang: { vi?: string; en?: string };
   } | null>(null);
+
+  useEffect(() => {
+    if (!solution.trim()) {
+      isCustomFileNameRef.current = false;
+      setExportFileName('');
+      return;
+    }
+    if (!isCustomFileNameRef.current) {
+      setExportFileName(
+        extractSmartSolutionFilename(solution, {
+          originalFileName: selectedFile?.name || null,
+          sourceText: pastedProblemText || null,
+          language: solveLanguage,
+          similarCount: customSimilarMeta?.count || null,
+        })
+      );
+    }
+  }, [solution, selectedFile, pastedProblemText, solveLanguage, customSimilarMeta]);
   
   const exportRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -372,20 +501,24 @@ export function ExerciseSolver() {
       setIsLoadingPdfPages(true);
       try {
         const buffer = await file.arrayBuffer();
-        const total = await getPdfTotalPages(buffer.slice(0));
-        const maxPages = Math.min(total, 12);
+        const docHandle = await openPdfDocument(buffer);
+        const maxPages = Math.min(docHandle.numPages, 12);
         const pages: string[] = [];
         const imgMap: Record<number, string> = {};
         const figMap: Record<number, PdfDetectedFigure[]> = {};
-        for (let p = 1; p <= maxPages; p++) {
-          try {
-            const rendered = await renderPdfPageWithFigures(buffer.slice(0), p, 2.0);
-            pages.push(rendered.dataUrl);
-            imgMap[p] = rendered.dataUrl;
-            figMap[p] = rendered.detectedFigures;
-          } catch (pageErr) {
-            console.warn(`Could not render PDF page ${p}:`, pageErr);
+        try {
+          for (let p = 1; p <= maxPages; p++) {
+            try {
+              const rendered = await renderLoadedPdfPageWithFigures(docHandle.pdf, p, 1.65, 'jpeg');
+              pages.push(rendered.dataUrl);
+              imgMap[p] = rendered.dataUrl;
+              figMap[p] = rendered.detectedFigures;
+            } catch (pageErr) {
+              console.warn(`Could not render PDF page ${p}:`, pageErr);
+            }
           }
+        } finally {
+          await docHandle.destroy().catch(() => {});
         }
         pdfPageImagesMapRef.current = imgMap;
         pdfPageFiguresMapRef.current = figMap;
@@ -808,28 +941,35 @@ export function ExerciseSolver() {
           docxImageMap = docxData.imageMap;
           fileData = btoa(unescape(encodeURIComponent(docxData.textWithPlaceholders)));
           mimeType = 'text/plain';
+        } else if (selectedFile.type.startsWith('image/')) {
+          const optImg = await optimizeImageForSolve(selectedFile);
+          fileData = optImg.base64;
+          mimeType = optImg.mimeType;
+          pageImagesMap[1] = cropperSourceImage || optImg.dataUrl;
         } else {
           fileData = await fileToBase64(selectedFile);
-          if (selectedFile.type.startsWith('image/')) {
-            pageImagesMap[1] = cropperSourceImage || `data:${selectedFile.type || 'image/png'};base64,${fileData}`;
-          } else if (isPdf) {
+          if (isPdf) {
             if (Object.keys(pdfPageImagesMapRef.current).length > 0) {
               pageImagesMap = { ...pdfPageImagesMapRef.current };
               pageDetectedFiguresMap = { ...pdfPageFiguresMapRef.current };
             } else {
-              // Ensure PDF pages & deterministic vector figures are extracted even if Solve was clicked immediately
+              // Single-open fast PDF page & figure scan
               try {
                 const buf = await selectedFile.arrayBuffer();
-                const total = await getPdfTotalPages(buf.slice(0));
-                const maxPages = Math.min(total, 12);
+                const docHandle = await openPdfDocument(buf);
+                const maxPages = Math.min(docHandle.numPages, 12);
                 const renderedList: string[] = [];
-                for (let p = 1; p <= maxPages; p++) {
-                  try {
-                    const rendered = await renderPdfPageWithFigures(buf.slice(0), p, 2.0);
-                    pageImagesMap[p] = rendered.dataUrl;
-                    pageDetectedFiguresMap[p] = rendered.detectedFigures;
-                    renderedList.push(rendered.dataUrl);
-                  } catch {}
+                try {
+                  for (let p = 1; p <= maxPages; p++) {
+                    try {
+                      const rendered = await renderLoadedPdfPageWithFigures(docHandle.pdf, p, 1.65, 'jpeg');
+                      pageImagesMap[p] = rendered.dataUrl;
+                      pageDetectedFiguresMap[p] = rendered.detectedFigures;
+                      renderedList.push(rendered.dataUrl);
+                    } catch {}
+                  }
+                } finally {
+                  await docHandle.destroy().catch(() => {});
                 }
                 if (renderedList.length > 0) {
                   pdfPageImagesMapRef.current = { ...pageImagesMap };
@@ -847,35 +987,83 @@ export function ExerciseSolver() {
 
       lastSourceFiguresRef.current = { pageImagesMap, pageDetectedFiguresMap, docxImageMap };
 
-      const filesPayload = fileData ? [{ data: fileData, type: mimeType, name: selectedFile?.name || 'de_bai.png' }] : [];
-
-      const response = await apiFetch('/api/solve-exercise', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          files: filesPayload,
-          croppedImage: croppedImage || undefined,
-          language: solveLanguage
-        })
+      const filesPayload = fileData ? [{ data: fileData, type: mimeType, name: selectedFile?.name || 'de_bai.jpg' }] : [];
+      const croppedImageForAi = croppedImage ? await compressDataUrlForAi(croppedImage) : undefined;
+      const requestBody = JSON.stringify({
+        files: filesPayload,
+        croppedImage: croppedImageForAi,
+        language: solveLanguage
       });
 
-      const text = await response.text();
-      if (!text || !text.trim()) {
-        throw new Error("Không nhận được dữ liệu từ máy chủ AI. Thầy cô vui lòng bấm 'Giải Bài Tập Ngay' để thử lại hoặc cắt gọn vùng câu hỏi.");
+      let newSolution = '';
+
+      // 1. Try real-time streaming first so teachers see the solution within ~1.5-2.5s
+      try {
+        const streamRes = await apiFetch('/api/solve-exercise-stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: requestBody,
+        });
+
+        if (streamRes.ok && streamRes.body) {
+          const reader = streamRes.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let accumulated = '';
+          let lastPaintAt = 0;
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) {
+              const chunkStr = decoder.decode(value, { stream: true });
+              if (chunkStr) {
+                accumulated += chunkStr;
+                const now = performance.now();
+                if (now - lastPaintAt >= 180) {
+                  lastPaintAt = now;
+                  const cleanPreview = accumulated.replace(
+                    /`?\\?\[CROP_FIG\b[^\r\n]*/gi,
+                    solveLanguage === 'en' ? '*(Extracting original figure...)*' : '*(Đang trích xuất hình ảnh gốc...)*'
+                  );
+                  setSolution(cleanPreview);
+                }
+              }
+            }
+          }
+          const trailing = decoder.decode();
+          if (trailing) accumulated += trailing;
+          newSolution = accumulated.replace(/\s*(?:undefined|null)\s*$/gi, '').trim();
+        }
+      } catch (streamErr) {
+        console.warn('[ExerciseSolver] Stream solve fallback to unary endpoint:', streamErr);
       }
 
-      const data = parseApiResponse<any>(text);
-      if (data?.customKeyFailed) {
-        localStorage.removeItem(API_KEY_STORAGE);
-      }
-      if (!response.ok) {
-        throw new Error(data.error || 'Có lỗi xảy ra khi xử lý file');
-      }
+      // 2. Seamless fallback to standard endpoint if streaming produced no text
+      if (!newSolution) {
+        const response = await apiFetch('/api/solve-exercise', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: requestBody
+        });
 
-      let newSolution = typeof data.result === 'string' 
-        ? data.result 
-        : (data.result?.candidates?.[0]?.content?.parts?.[0]?.text || (data.result ? JSON.stringify(data.result) : ''));
-      newSolution = (newSolution || '').replace(/\s*(?:undefined|null)\s*$/gi, '').trim();
+        const text = await response.text();
+        if (!text || !text.trim()) {
+          throw new Error("Không nhận được dữ liệu từ máy chủ AI. Thầy cô vui lòng bấm 'Giải Bài Tập Ngay' để thử lại hoặc cắt gọn vùng câu hỏi.");
+        }
+
+        const data = parseApiResponse<any>(text);
+        if (data?.customKeyFailed) {
+          localStorage.removeItem(API_KEY_STORAGE);
+        }
+        if (!response.ok) {
+          throw new Error(data.error || 'Có lỗi xảy ra khi xử lý file');
+        }
+
+        newSolution = typeof data.result === 'string' 
+          ? data.result 
+          : (data.result?.candidates?.[0]?.content?.parts?.[0]?.text || (data.result ? JSON.stringify(data.result) : ''));
+        newSolution = (newSolution || '').replace(/\s*(?:undefined|null)\s*$/gi, '').trim();
+      }
 
       if (!newSolution) {
         throw new Error("Hệ thống chưa trích xuất được đề bài từ ảnh này. Thầy cô vui lòng nhấn nút 'Cắt ảnh ngay' để chọn vùng câu hỏi hoặc kiểm tra lại ảnh.");
@@ -898,6 +1086,12 @@ export function ExerciseSolver() {
           generousCrop: true,
         });
       }
+
+      // Final safety net: never allow any raw/malformed [CROP_FIG ...] technical tag to leak into displayed solution
+      newSolution = newSolution
+        .replace(/`?\\?\[CROP_FIG\b[^\r\n]*\]?`?/gi, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
 
       setSolution(newSolution);
       setSolutionByLang({ [solveLanguage]: newSolution });
@@ -948,18 +1142,32 @@ export function ExerciseSolver() {
     alert("Đã lưu vào thư viện lịch sử thành công!");
   };
 
+  const getResolvedExportBaseName = (): string => {
+    const custom = exportFileName
+      .replace(/[:\\/*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (custom) return custom;
+    return extractSmartSolutionFilename(solution, {
+      originalFileName: selectedFile?.name || null,
+      sourceText: pastedProblemText || null,
+      language: solveLanguage,
+      similarCount: customSimilarMeta?.count || null,
+    });
+  };
+
   const handleExportPDF = () => {
-    printElement(exportRef.current, solveLanguage === 'en' ? "Detailed_Solution_EN" : "LoiGiai_ChiTiet");
+    printElement(exportRef.current, getResolvedExportBaseName());
   };
 
   const handleExportWord = (useMathType: boolean = false, hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
     if (!solution || !exportRef.current) return;
-    const prefix = solveLanguage === 'en' ? 'Detailed_Solution_EN_' : 'LoiGiai_';
+    const baseName = getResolvedExportBaseName();
     const suffix = extraLayout === 'no-tables'
-      ? '_KhongDangBang'
+      ? ' (Không dạng bảng)'
       : extraLayout === 'two-column'
-      ? '_2Cot_TietKiemGiay'
-      : `${useMathType ? '_MathType' : ''}${hideTableBorders ? '_KhongKeBang' : ''}`;
+      ? ' (2 cột)'
+      : `${useMathType ? ' (MathType)' : ''}${hideTableBorders ? ' (Không kẻ bảng)' : ''}`;
     const layoutOpts = extraLayout === 'no-tables'
       ? { noTables: true }
       : extraLayout === 'two-column'
@@ -969,7 +1177,7 @@ export function ExerciseSolver() {
       : undefined;
     exportHtmlToWord(
       exportRef.current,
-      `${prefix}${new Date().getTime()}${suffix}.docx`,
+      `${baseName}${suffix}.docx`,
       useMathType ? 'mathtype' : 'omml',
       false,
       layoutOpts
@@ -1048,13 +1256,19 @@ export function ExerciseSolver() {
           const text = await processDocx(selectedFile);
           fileData = btoa(unescape(encodeURIComponent(text)));
           mimeType = 'text/plain';
+        } else if (selectedFile.type.startsWith('image/')) {
+          const optImg = await optimizeImageForSolve(selectedFile);
+          fileData = optImg.base64;
+          mimeType = optImg.mimeType;
         } else {
           fileData = await fileToBase64(selectedFile);
         }
         if (fileData) {
-          filesPayload = [{ data: fileData, type: mimeType, name: selectedFile.name || 'de_bai.png' }];
+          filesPayload = [{ data: fileData, type: mimeType, name: selectedFile.name || 'de_bai.jpg' }];
         }
       }
+
+      const croppedImageForAi = croppedImage ? await compressDataUrlForAi(croppedImage) : undefined;
 
       const response = await apiFetch('/api/verify-exercise-solution', {
         method: 'POST',
@@ -1062,7 +1276,7 @@ export function ExerciseSolver() {
         body: JSON.stringify({
           solutionText: tokenizedSolution,
           files: filesPayload,
-          croppedImage: croppedImage || undefined,
+          croppedImage: croppedImageForAi,
           language: solveLanguage
         })
       });
@@ -1307,12 +1521,10 @@ export function ExerciseSolver() {
     if (displayedTerminology.length === 0 || isExportingGlossaryDocx) return;
     setIsExportingGlossaryDocx(true);
     try {
-      const baseName = selectedFile?.name
-        ? selectedFile.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9]+/g, '_')
-        : 'BaiTap_Toan';
+      const baseName = getResolvedExportBaseName();
       await exportMathTerminologyToDocx(displayedTerminology, {
-        sourceTitle: selectedFile?.name || (solveLanguage === 'en' ? 'English Math Exercise' : 'Bài tập Toán học'),
-        fileName: `TuVung_ToanAnhViet_${baseName}.docx`,
+        sourceTitle: baseName || selectedFile?.name || (solveLanguage === 'en' ? 'English Math Exercise' : 'Bài tập Toán học'),
+        fileName: `Từ vựng Toán Anh-Việt - ${baseName}.docx`,
       });
     } catch (err: any) {
       console.error('Export terminology docx error:', err);
@@ -1605,6 +1817,7 @@ export function ExerciseSolver() {
     setIsPresentationMode(false);
     setIsPresentationChromeHidden(false);
     setShowPresentationColorPanel(false);
+    setIsPresentationDrawingOpen(false);
     setPresentationOverrideContent(null);
     setPresentationTitle('Trình chiếu Bài giải');
   };
@@ -2590,6 +2803,27 @@ export function ExerciseSolver() {
                     )}
                     <span>English</span>
                   </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1 focus-within:border-blue-400 transition-colors">
+                  <label
+                    htmlFor="exercise-export-filename"
+                    className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+                  >
+                    Tên file:
+                  </label>
+                  <input
+                    id="exercise-export-filename"
+                    type="text"
+                    value={exportFileName}
+                    onChange={(e) => {
+                      isCustomFileNameRef.current = true;
+                      setExportFileName(e.target.value);
+                    }}
+                    placeholder="Ví dụ: Lời giải Đề HK1 Toán lớp 12 năm học 2026-2027 Hà Nội"
+                    className="bg-transparent text-xs font-medium text-slate-800 outline-none w-56 sm:w-72 md:w-80"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-400 select-none">.docx</span>
                 </div>
               </div>
 
@@ -3665,7 +3899,7 @@ export function ExerciseSolver() {
             {/* Markdown Solution Document View */}
             <div className="bg-slate-50 rounded-xl p-6 lg:p-8 border border-slate-200">
               <div ref={exportRef} className="markdown-body prose prose-slate max-w-none prose-headings:text-slate-800 prose-h2:text-2xl prose-h2:text-blue-700 prose-h2:border-b prose-h2:pb-2 prose-h3:text-xl prose-a:text-emerald-600">
-                <ErrorBoundary><MathView content={solution} preserveOriginalNumbering disableAutoBbtSvg={Boolean(selectedFile || croppedImage)} /></ErrorBoundary>
+                <ErrorBoundary><MathView content={solution} preserveOriginalNumbering /></ErrorBoundary>
               </div>
             </div>
           </div>
@@ -3965,19 +4199,26 @@ export function ExerciseSolver() {
             .pres-overlay .pres-slide-content table {
               background-color: transparent !important;
               border-color: var(--pres-border) !important;
-              display: block;
-              overflow-x: auto;
+              display: table !important;
+              width: auto !important;
+              min-width: min(100%, 440px);
               max-width: 100%;
+              border-collapse: collapse !important;
+              margin: 1.15rem auto !important;
             }
             .pres-overlay .pres-slide-content th {
               background-color: var(--pres-surface) !important;
-              border-color: var(--pres-border) !important;
+              border: 1px solid var(--pres-border) !important;
               color: var(--pres-text) !important;
+              padding: 0.65rem 1.05rem !important;
+              text-align: center;
             }
             .pres-overlay .pres-slide-content td {
               background-color: transparent !important;
-              border-color: var(--pres-border) !important;
+              border: 1px solid var(--pres-border) !important;
               color: var(--pres-text) !important;
+              padding: 0.65rem 1.05rem !important;
+              text-align: center;
             }
             .pres-overlay .pres-slide-content mjx-container,
             .pres-overlay .pres-slide-content mjx-container svg,
@@ -3985,13 +4226,27 @@ export function ExerciseSolver() {
               color: var(--pres-text) !important;
             }
             /* Keep SVG diagrams, BBT, and images crisp on white paper when background is dark */
+            .pres-overlay .pres-slide-content .svg-wrapper {
+              margin: 1.25rem auto !important;
+              width: 100%;
+            }
+            .pres-overlay .pres-slide-content .svg-wrapper .no-print {
+              display: none !important;
+            }
+            .pres-overlay .pres-slide-content .svg-wrapper svg.bbt-svg {
+              width: min(100%, calc(660px * var(--pres-scale, 1))) !important;
+              height: auto !important;
+              margin: 0 auto !important;
+              display: block !important;
+            }
             .pres-overlay.pres-tone-dark .pres-slide-content .svg-wrapper > div,
             .pres-overlay.pres-tone-dark .pres-slide-content .svg-wrapper > span {
               background-color: #ffffff !important;
               color: #0f172a !important;
-              border-color: #94a3b8 !important;
-              padding: 0.85rem !important;
-              border-radius: 0.85rem !important;
+              border: 2px solid rgba(255, 255, 255, 0.25) !important;
+              padding: 1rem 1.25rem !important;
+              border-radius: 0.9rem !important;
+              box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.45) !important;
             }
             .pres-overlay.pres-tone-dark .pres-slide-content img {
               background-color: #ffffff !important;
@@ -4002,7 +4257,10 @@ export function ExerciseSolver() {
             .pres-overlay.pres-tone-light .pres-slide-content .svg-wrapper > span {
               background-color: #ffffff !important;
               color: #0f172a !important;
-              border-color: #cbd5e1 !important;
+              border: 1.5px solid #cbd5e1 !important;
+              padding: 0.9rem 1.15rem !important;
+              border-radius: 0.85rem !important;
+              box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.14) !important;
             }
 
             /* Unlimited Dynamic Classroom Typography Scaling */
@@ -4029,14 +4287,26 @@ export function ExerciseSolver() {
             .pres-slide-content table {
               font-size: calc(1.12rem * var(--pres-scale, 1)) !important;
             }
-            .pres-slide-content mjx-container {
+            /* Inline MathJax: NEVER show native scrollbars underneath numbers/variables when zoomed */
+            .pres-slide-content mjx-container:not([display="true"]) {
+              display: inline-block !important;
+              font-size: 1.04em !important;
+              max-width: none !important;
+              overflow: visible !important;
+              vertical-align: -0.12em !important;
+              margin: 0 0.08em !important;
+              line-height: 0 !important;
+            }
+            /* Display MathJax: centered block with subtle horizontal scroll only when wider than viewport */
+            .pres-slide-content mjx-container[display="true"] {
+              display: block !important;
               font-size: calc(1.42rem * var(--pres-scale, 1)) !important;
               max-width: 100%;
               overflow-x: auto;
-              overflow-y: hidden;
-            }
-            .pres-slide-content mjx-container[display="true"] {
-              margin: 1.15rem 0 !important;
+              overflow-y: visible;
+              margin: 1.1rem 0 !important;
+              padding: 0.25rem 0 !important;
+              scrollbar-width: thin;
             }
           `}</style>
 
@@ -4052,12 +4322,32 @@ export function ExerciseSolver() {
                     {presentationTitle}
                   </h3>
                   <p className={`text-[11px] font-medium ${!isPresentationBgDark ? 'text-slate-600' : 'text-slate-300'}`}>
-                    Trang {currentSlide + 1}/{presentationSlides.length} • ←/→ chuyển trang • +/- phóng to • H ẩn thanh
+                    Trang {currentSlide + 1}/{presentationSlides.length} • ←/→ chuyển trang • +/- phóng to • W viết/vẽ • L laser • H ẩn thanh
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                {/* Interactive Whiteboard / Annotation Drawing Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPresentationColorPanel(false);
+                    setIsPresentationDrawingOpen(prev => !prev);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                    isPresentationDrawingOpen
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 shadow-xs'
+                      : !isPresentationBgDark
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/50'
+                  }`}
+                  title="Viết, vẽ trực tiếp lên màn hình chiếu bằng chuột, cảm ứng hoặc bút stylus (Phím W)"
+                >
+                  <PenTool className="w-4 h-4" />
+                  <span className="hidden sm:inline">{isPresentationDrawingOpen ? 'Đang viết / vẽ' : 'Viết / Vẽ'}</span>
+                </button>
+
                 {/* Color & Theme Customizer Trigger + Quick Swatches */}
                 <div className="relative">
                   <button
@@ -4342,7 +4632,8 @@ export function ExerciseSolver() {
             className="flex-1 w-full overflow-auto"
           >
             <div
-              className={`pres-card w-full max-w-none min-h-full ${
+              ref={presentationStageRef}
+              className={`pres-card relative w-full max-w-none min-h-full ${
                 isPresentationChromeHidden
                   ? 'px-6 py-5 sm:px-10 md:px-14 lg:px-16'
                   : 'px-5 py-4 sm:px-8 md:px-12 lg:px-16'
@@ -4354,10 +4645,20 @@ export function ExerciseSolver() {
                     key={`${currentSlide}-${presentationBgColor}-${presentationTextColor}`}
                     content={presentationSlides[currentSlide]}
                     preserveOriginalNumbering
-                    disableAutoBbtSvg
                   />
                 </ErrorBoundary>
               </div>
+
+              <PresentationDrawingOverlay
+                slideKey={currentSlide}
+                sessionKey={`${presentationTitle}-${presentationSlides.length}-${(activePresentationContent || '').slice(0, 64)}`}
+                isDarkBg={isPresentationBgDark}
+                bgColor={presentationBgColor}
+                isToolbarOpen={isPresentationDrawingOpen}
+                onToggleToolbar={setIsPresentationDrawingOpen}
+                isChromeHidden={isPresentationChromeHidden}
+                stageRef={presentationStageRef}
+              />
             </div>
           </div>
 
@@ -4406,6 +4707,18 @@ export function ExerciseSolver() {
                 A+
               </button>
               <span className="w-px h-4 bg-slate-600 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => setIsPresentationDrawingOpen(prev => !prev)}
+                className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  isPresentationDrawingOpen
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200'
+                }`}
+                title="Bật / Tắt bút viết vẽ trên màn chiếu (Phím W)"
+              >
+                <PenTool className="w-3.5 h-3.5" /> Viết
+              </button>
               <button
                 type="button"
                 onClick={() => setIsPresentationChromeHidden(false)}

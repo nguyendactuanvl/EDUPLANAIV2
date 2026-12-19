@@ -546,8 +546,19 @@ export function stripMathCodeBlocks(text: string): string {
 export function convertArrayTableToMarkdownTable(text: string): string {
   if (!text || !text.includes('\\begin{array}')) return text;
 
-  return text.replace(/(?:\$\$|\$)?\s*\\begin\s*\{array\}(?:\s*\{[^{}]*\})?([\s\S]*?)\\end\s*\{array\}\s*(?:\$\$|\$)?/gi, (fullMatch, body) => {
+  return text.replace(/(?:\$\$|\$)?\s*\\begin\s*\{array\}(?:\s*\{([^{}]*)\})?([\s\S]*?)\\end\s*\{array\}\s*(?:\$\$|\$)?/gi, (fullMatch, colSpec, body, offset, wholeStr) => {
     try {
+      // Tuyệt đối KHÔNG chuyển hệ phương trình / tuyển phương trình \left[\begin{array}{l}...\end{array}\right. thành bảng Markdown!
+      const beforeCtx = wholeStr.slice(Math.max(0, offset - 32), offset);
+      const afterCtx = wholeStr.slice(offset + fullMatch.length, offset + fullMatch.length + 24);
+      if (/\\left\s*(?:\[|\\\{|\()\s*$/.test(beforeCtx) || /^\s*\\right\s*(?:\.|\]|\\\}|\))/.test(afterCtx)) {
+        return fullMatch;
+      }
+      // Bảng số liệu phải có ít nhất 2 cột (chứa dấu &); loại trừ các mảng 1 cột ({l}, {c}, {r}) dùng để viết hệ phương trình
+      if (!String(body).includes('&')) {
+        return fullMatch;
+      }
+
       // Tách từng hàng theo dấu \\
       const rawRows = body.split(/\\\\|\\cr/).map((r: string) => r.trim()).filter((r: string) => r && r !== '\\hline');
       if (rawRows.length < 1) return fullMatch;
@@ -579,7 +590,7 @@ export function convertArrayTableToMarkdownTable(text: string): string {
       if (parsedRows.length === 0) return fullMatch;
 
       const maxCols = Math.max(...parsedRows.map(r => r.length));
-      if (maxCols === 0) return fullMatch;
+      if (maxCols < 2) return fullMatch;
 
       const paddedRows = parsedRows.map(row => {
         while (row.length < maxCols) row.push('');

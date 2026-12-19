@@ -35,6 +35,7 @@ import {
   PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026,
   ProvincialExamTemplate,
   ProvincialMatrixUnit,
+  HsgMatrixVariant,
   getProvincialTemplateById,
   getProvinceCode,
 } from "../data/provincialExamTemplates2026";
@@ -388,7 +389,8 @@ function buildGeminiSpecPrompt(
   teacherCustomNote: string,
   realWorldConfig?: { enabled: boolean; ratioPercent: number },
   optionalSelection?: OptionalSelectionState,
-  difficultyBoostConfig?: DifficultyBoostConfig
+  difficultyBoostConfig?: DifficultyBoostConfig,
+  selectedHsgVariant?: HsgMatrixVariant | null
 ): { systemInstruction: string; prompt: string } {
   const mcPart = template.parts.find((p) => p.key === "mc");
   const tfPart = template.parts.find((p) => p.key === "tf");
@@ -509,7 +511,9 @@ QUY TẮC BẮT BUỘC:
     ? optionalSelection || template.optionalSelectionRules.defaultSelection
     : null;
   const resolvedEssayCount =
-    template.optionalSelectionRules && resolvedOptSel
+    selectedHsgVariant
+      ? selectedHsgVariant.essayCount
+      : template.optionalSelectionRules && resolvedOptSel
       ? 1 + resolvedOptSel.star3EssayCount
       : essayPart
       ? essayPart.itemCount
@@ -561,19 +565,30 @@ QUY TẮC BẮT BUỘC:
         .join("\n")}\n`
     : "";
 
+  const totalPointsNum = template.totalPoints ?? 10;
+  const isHsgMode = template.category === "hsg_thpt" || totalPointsNum === 20;
+  const hsgDirective = isHsgMode
+    ? `\n- CHẾ ĐỘ THI HỌC SINH GIỎI THPT (THANG ĐIỂM ${String(totalPointsNum).replace(".", ",")} ĐIỂM — BẮT BUỘC TUYỆT ĐỐI):
+  + Tổng thang điểm toàn đề PHẢI BẰNG ĐÚNG ${totalPointsNum.toFixed(1)} điểm (KHÔNG phải 10,0 điểm!).
+  + Thời gian làm bài: ${template.durationMinutes} phút.
+  + Độ khó & phân hóa: Ưu tiên mô hình hóa thực tiễn, tối ưu kinh tế – sản xuất, hình học không gian/Oxyz gắn ứng dụng và câu hỏi phân hóa sâu chuẩn HSG cấp Tỉnh/Thành phố.
+  ${template.hasTF ? `+ Quy tắc chấm Đúng – Sai bắt buộc: ${template.tfScoringRule}${template.tfPointsPerQuestion ? ` (${String(template.tfPointsPerQuestion).replace(".", ",")} điểm/câu${template.tfLadderText ? ` | bậc thang: ${template.tfLadderText}` : ""})` : ""}` : ""}
+  ${selectedHsgVariant ? `+ PHƯƠNG ÁN MA TRẬN GIÁO VIÊN ĐÃ CHỌN: ${selectedHsgVariant.promptNote}` : ""}`
+    : "";
+
   const prompt = `Hãy soạn trọn vẹn 01 ĐỀ KIỂM TRA GỐC + ĐÁP ÁN + LỜI GIẢI CHI TIẾT chuẩn 100% theo mẫu:
 - Đơn vị: ${template.departmentHeader}
-- Kì kiểm tra: ${template.examTitle} (${template.schoolYear}, ${template.durationMinutes} phút)
+- Kì kiểm tra: ${template.examTitle} (${template.schoolYear}, ${template.durationMinutes} phút, thang điểm ${String(totalPointsNum).replace(".", ",")} điểm)
 - Căn cứ: ${template.legalBasis}
 - Cơ cấu bắt buộc:
   + Phần MC (NLC): ĐÚNG ${mcPart?.questionCount ?? 0} câu (${mcPart?.breakdownText ?? "0"}).
   + Phần TF (Đúng/Sai): ĐÚNG ${tfPart?.questionCount ?? 0} câu (${tfPart?.itemCount ?? 0} lệnh a, b, c, d; ${tfPart?.breakdownText ?? "0"}).
   + Phần SA (Trả lời ngắn): ĐÚNG ${saPart?.questionCount ?? 0} câu (${saPart?.breakdownText ?? "0"}).
-  + Phần Essay (Tự luận): ĐÚNG ${resolvedEssayCount} mục tự luận (${essayPart?.breakdownText ?? "0"}).
+  + Phần Essay (Tự luận): ĐÚNG ${resolvedEssayCount} mục tự luận (${selectedHsgVariant ? selectedHsgVariant.essayBreakdown : essayPart?.breakdownText ?? "0"}).
 
 RÀNG BUỘC CỨNG CỦA SỞ GD&ĐT:
 ${template.promptConstraints.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${optionalSelectionDirective}${realWorldDirective}${difficultyBoostDirective}
+${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${hsgDirective}${optionalSelectionDirective}${realWorldDirective}${difficultyBoostDirective}
 ${teacherCustomNote.trim() ? `- GHI CHÚ BỔ SUNG CỦA GIÁO VIÊN: ${teacherCustomNote.trim()}` : ""}
 ${refStyleBlock}${fiveCompBlock}${primarySpecBlock}
 BẢNG ĐẶC TẢ CHI TIẾT TỪNG MÃ CÂU / LỆNH HỎI:
@@ -1600,11 +1615,57 @@ export function ProvincialExamTemplatePanel({
   onChangeTemplate,
   onBackToDefault,
 }: ProvincialExamTemplatePanelProps) {
-  const template = useMemo(
+  const rawTemplate = useMemo(
     () =>
       getProvincialTemplateById(templateId) || PROVINCIAL_EXAM_TEMPLATES_2026[0],
     [templateId]
   );
+
+  const [selectedHsgVariantId, setSelectedHsgVariantId] = useState<string | null>(
+    rawTemplate.hsgVariants?.[0]?.id ?? null
+  );
+  const [selectedDurationMinutes, setSelectedDurationMinutes] = useState<number>(
+    rawTemplate.durationMinutes
+  );
+
+  const selectedHsgVariant = useMemo<HsgMatrixVariant | null>(() => {
+    if (!rawTemplate.hsgVariants?.length) return null;
+    return (
+      rawTemplate.hsgVariants.find((v) => v.id === selectedHsgVariantId) ||
+      rawTemplate.hsgVariants[0]
+    );
+  }, [rawTemplate, selectedHsgVariantId]);
+
+  const template = useMemo<ProvincialExamTemplate>(() => {
+    const duration =
+      rawTemplate.allowDurationChoices?.includes(selectedDurationMinutes)
+        ? selectedDurationMinutes
+        : rawTemplate.durationMinutes;
+    if (duration === rawTemplate.durationMinutes && !selectedHsgVariant) {
+      return rawTemplate;
+    }
+    return {
+      ...rawTemplate,
+      durationMinutes: duration,
+      parts: selectedHsgVariant
+        ? rawTemplate.parts.map((p) => {
+            if (p.key === "mc") return { ...p, breakdownText: selectedHsgVariant.mcBreakdown };
+            if (p.key === "tf") return { ...p, breakdownText: selectedHsgVariant.tfBreakdown };
+            if (p.key === "essay") {
+              return {
+                ...p,
+                questionCount: selectedHsgVariant.essayCount,
+                itemCount: selectedHsgVariant.essayCount,
+                shortLabel: `Phần III: ${selectedHsgVariant.essayCount} Tự luận`,
+                fullLabel: `PHẦN III. TỰ LUẬN (${selectedHsgVariant.essayCount} câu = 8,0 điểm)`,
+                breakdownText: selectedHsgVariant.essayBreakdown,
+              };
+            }
+            return p;
+          })
+        : rawTemplate.parts,
+    };
+  }, [rawTemplate, selectedDurationMinutes, selectedHsgVariant]);
 
   const [activeTab, setActiveTab] = useState<PanelTab>("matrix");
   const [teacherNote, setTeacherNote] = useState("");
@@ -1659,21 +1720,23 @@ export function ProvincialExamTemplatePanel({
   const [previewShuffledIdx, setPreviewShuffledIdx] = useState<number | "keys">(0);
 
   useEffect(() => {
-    setExamCodes(template.defaultExamCodes);
+    setExamCodes(rawTemplate.defaultExamCodes);
+    setSelectedHsgVariantId(rawTemplate.hsgVariants?.[0]?.id ?? null);
+    setSelectedDurationMinutes(rawTemplate.durationMinutes);
     setGenError(null);
     setBaseAuditError(null);
     setPreviewShuffledIdx(0);
     setShowSpecificItemPicker(false);
-    setDifficultyBoost(createDefaultDifficultyBoostConfig(template));
+    setDifficultyBoost(createDefaultDifficultyBoostConfig(rawTemplate));
     setOptionalSelection(
-      template.optionalSelectionRules
+      rawTemplate.optionalSelectionRules
         ? {
-            ...template.optionalSelectionRules.defaultSelection,
-            star1: [...template.optionalSelectionRules.defaultSelection.star1],
+            ...rawTemplate.optionalSelectionRules.defaultSelection,
+            star1: [...rawTemplate.optionalSelectionRules.defaultSelection.star1],
           }
         : null
     );
-  }, [template.id]);
+  }, [rawTemplate.id]);
 
   const resolvedEssayCountForBoost = useMemo(() => {
     if (template.optionalSelectionRules && optionalSelection) {
@@ -1895,7 +1958,8 @@ export function ProvincialExamTemplatePanel({
         teacherNote,
         { enabled: boostRealWorld, ratioPercent: realWorldRatio },
         optionalSelection || undefined,
-        effectiveDifficultyBoost
+        effectiveDifficultyBoost,
+        selectedHsgVariant
       );
       const { text } = await generateContent(prompt, systemInstruction);
       const parsedObj = extractJsonObjectFromAiText(text);
@@ -2163,6 +2227,17 @@ export function ProvincialExamTemplatePanel({
               <span className="px-2.5 py-0.5 rounded-md bg-amber-400/20 text-amber-200 border border-amber-400/30 text-[11px] font-bold">
                 {template.durationMinutes} phút
               </span>
+              {(template.category === "hsg_thpt" || (template.totalPoints ?? 10) === 20) && (
+                <span className="px-2.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[11px] font-black uppercase tracking-wide inline-flex items-center gap-1">
+                  <Award className="w-3.5 h-3.5" />
+                  HSG THPT • Thang điểm {String(template.totalPoints ?? 20).replace(".", ",")}
+                </span>
+              )}
+              {template.tfPointsPerQuestion && template.tfPointsPerQuestion > 1 && (
+                <span className="px-2.5 py-0.5 rounded-md bg-fuchsia-500/25 text-fuchsia-100 border border-fuchsia-400/40 text-[11px] font-bold">
+                  Đ/S: {String(template.tfPointsPerQuestion).replace(".", ",")}đ/câu
+                </span>
+              )}
               {template.hasCompetencyCodes && (
                 <span className="px-2.5 py-0.5 rounded-md bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 text-[11px] font-bold">
                   Gắn mã Năng lực TD/GQ/MH
@@ -2403,6 +2478,86 @@ export function ProvincialExamTemplatePanel({
       {/* =================================================================== */}
       {activeTab === "matrix" && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-4 sm:p-6 space-y-5">
+          {/* HSG THPT Controls: Duration Switcher (150/180 min) & 05 Lâm Đồng Matrix Variants */}
+          {(rawTemplate.allowDurationChoices?.length || rawTemplate.hsgVariants?.length) && (
+            <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/60 to-yellow-50/60 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-amber-950 uppercase tracking-wide">
+                  <Award className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Cấu hình Thi HSG THPT — Thang điểm {String(template.totalPoints ?? 20).replace(".", ",")}
+                  </span>
+                </div>
+                {rawTemplate.allowDurationChoices?.length ? (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="font-bold text-amber-900">Thời gian làm bài:</span>
+                    {rawTemplate.allowDurationChoices.map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => setSelectedDurationMinutes(mins)}
+                        className={`px-2.5 py-1 rounded-lg font-extrabold cursor-pointer transition-all border ${
+                          selectedDurationMinutes === mins
+                            ? "bg-amber-600 text-white border-amber-600 shadow-2xs"
+                            : "bg-white text-amber-900 border-amber-300 hover:bg-amber-100"
+                        }`}
+                      >
+                        {mins} phút
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {rawTemplate.hsgVariants?.length ? (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-amber-900">
+                    Chọn nhanh 05 Phương án ma trận chuẩn CV 1499 (áp dụng trực tiếp vào Bảng cấu trúc &amp; lệnh sinh đề AI):
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                    {rawTemplate.hsgVariants.map((variant) => {
+                      const active = selectedHsgVariant?.id === variant.id;
+                      return (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          onClick={() => setSelectedHsgVariantId(variant.id)}
+                          className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer space-y-1 ${
+                            active
+                              ? "bg-amber-600 text-white border-amber-700 shadow-sm"
+                              : "bg-white text-slate-800 border-amber-200 hover:border-amber-400 hover:bg-amber-50/70"
+                          }`}
+                        >
+                          <div className="text-xs font-black">{variant.shortTitle}</div>
+                          <div
+                            className={`text-[10px] font-semibold ${
+                              active ? "text-amber-100" : "text-amber-800"
+                            }`}
+                          >
+                            {variant.gradeDistributionText}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedHsgVariant && (
+                    <div className="p-2.5 rounded-lg bg-white/90 border border-amber-200 text-xs text-slate-700 space-y-0.5">
+                      <div className="font-bold text-slate-900">
+                        Đang chọn: {selectedHsgVariant.label} ({selectedHsgVariant.gradeDistributionText} • {selectedHsgVariant.essayCount} câu TL)
+                      </div>
+                      <div>
+                        <strong>TN NLC:</strong> {selectedHsgVariant.mcBreakdown} &nbsp;|&nbsp;{" "}
+                        <strong>Đúng – Sai:</strong> {selectedHsgVariant.tfBreakdown} &nbsp;|&nbsp;{" "}
+                        <strong>Tự luận:</strong> {selectedHsgVariant.essayBreakdown}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{selectedHsgVariant.summary}</div>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
+
           {/* Structure Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {template.parts.map((part) => (

@@ -1,10 +1,10 @@
 import { 
-  Trophy, BookOpen, Calendar, FileText, Settings, Sparkles, Clock, 
-  ClipboardList, FileEdit, FileCheck, Users, ShieldCheck, 
-  Key, Calculator, HelpCircle, PlayCircle, Sun, Moon, GraduationCap, BarChart3,
-  Dna, Zap, Lock, Shuffle, PieChart, FlaskConical, Languages, Bot, Target, BookOpenCheck
+  Trophy, BookOpen, Calendar, FileText, Sparkles, Clock, 
+  ClipboardList, FileEdit, FileCheck, Award,
+  Calculator, HelpCircle, Sun, Moon, GraduationCap,
+  Dna, Zap, Shuffle, FlaskConical, Languages, Bot, Target, BookOpenCheck
 } from "lucide-react";
-import { cn } from "../lib/utils";
+import { cn } from "../lib/cn";
 
 interface SidebarProps {
   activeTab: string;
@@ -53,21 +53,12 @@ export function Sidebar({
       ]
     },
     {
-      title: "Khảo thí & Tiện ích Nâng cao",
-      items: [
-        { id: "exam_stats", label: "Dashboard Thống kê thi", icon: BarChart3 },
-        { id: "overall_dashboard", label: "Dashboard Tổng quan", icon: PieChart },
-        { id: "user_guide", label: "Hướng dẫn sử dụng", icon: HelpCircle, isAction: true },
-      ]
-    },
-    {
       title: "Nghiệp vụ & Hồ sơ",
       items: [
-        { id: "homeroom", label: "Sổ Chủ Nhiệm & QL", icon: ShieldCheck },
-        { id: "classmap", label: "Sơ đồ lớp", icon: Users },
         { id: "gamification", label: "Thi đua & Gọi tên", icon: Trophy },
-        { id: "circulars", label: "Tài liệu & Thông tư", icon: FileText },
         { id: "history", label: "Lịch sử đã tạo", icon: Clock },
+        { id: "exam_results", label: "Kết quả thi", icon: Award },
+        { id: "user_guide", label: "Hướng dẫn sử dụng", icon: HelpCircle, isAction: true },
       ]
     }
   ];

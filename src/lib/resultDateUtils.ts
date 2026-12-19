@@ -166,3 +166,39 @@ export function formatCurrentMonthLabel(referenceDate: Date = new Date()): strin
   const year = referenceDate.getFullYear();
   return `${month}/${year}`;
 }
+
+/**
+ * Returns December 1st 00:00:00 of the current December (or the most recent December
+ * if evaluated outside December). All exam results strictly before this cutoff are purged.
+ */
+export function getDecemberRetentionCutoff(referenceDate: Date = new Date()): Date {
+  const year = referenceDate.getMonth() === 11
+    ? referenceDate.getFullYear()
+    : referenceDate.getFullYear() - 1;
+  return new Date(year, 11, 1, 0, 0, 0, 0);
+}
+
+/**
+ * Keeps ONLY exam submissions dated from December 1st onward (in December, this means strictly December).
+ * Any submission from before December (or without a valid date) returns false and is purged.
+ */
+export function isSubmissionFromDecemberOnward(
+  item: any,
+  referenceDate: Date = new Date()
+): boolean {
+  const parsed = parseSubmissionDate(item);
+  if (!parsed) return false;
+  const cutoff = getDecemberRetentionCutoff(referenceDate);
+  return parsed.getTime() >= cutoff.getTime();
+}
+
+export function filterDecemberResultsAndSortLatest<T>(
+  items: T[],
+  referenceDate: Date = new Date()
+): T[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  return items
+    .filter((item) => isSubmissionFromDecemberOnward(item, referenceDate))
+    .sort(compareSubmissionsByLatest);
+}
+

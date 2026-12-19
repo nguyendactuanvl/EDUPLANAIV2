@@ -4,7 +4,8 @@ import type { PdfDetectedFigure } from './pdfUtils';
 
 export type BoxTuple = [number, number, number, number];
 
-export const CROP_FIG_TAG_RE = /`?\\?\[CROP_FIG\b((?:[^\[\]]|\[[^\]]*\])*)\\?\]`?/gi;
+export const CROP_FIG_TAG_RE =
+  /`?\\?\[CROP_FIG\b((?:[^\[\]\r\n]|\[[0-9.,;\s]+\]|\[(?=[0-9.,;\s]*(?:,|\s+(?:desc|page|box))))*)\\?\]`?/gi;
 export const UNRESOLVED_FIG_PLACEHOLDER_RE =
   /\[(?:Hình\s*(?:vẽ|ảnh)|Đồ\s*thị|Bảng\s*biến\s*thiên|Bảng\s*xét\s*dấu|BBT|Biểu\s*đồ|Sơ\s*đồ|Hình\s*minh\s*họa|Hình)(?:\s*\([^)]*\))?(?:\s*:[^\]]*)?\]/i;
 export const VISUAL_QUESTION_CUE_RE =

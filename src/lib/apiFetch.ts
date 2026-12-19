@@ -982,6 +982,7 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/pdf-to-word',
   '/api/detect-page-figures',
   '/api/solve-exercise',
+  '/api/solve-exercise-stream',
   '/api/solve-full-exam',
   '/api/verify-exercise-solution',
   '/api/verify-full-exam-solution',

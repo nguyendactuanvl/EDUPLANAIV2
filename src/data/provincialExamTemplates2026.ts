@@ -23,6 +23,8 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH16 } from "./provincialExamTemplate
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17 } from "./provincialExamTemplates2026_batch17";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18 } from "./provincialExamTemplates2026_batch18";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH19 } from "./provincialExamTemplates2026_batch19";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH20 } from "./provincialExamTemplates2026_batch20";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG } from "./provincialExamTemplates2026_batch21_hsg";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -50,6 +52,7 @@ export type ProvincialTemplateId =
   | "prov_tq_2026_toan12_ck1"
   | "prov_ag_2026_toan9_ck1"
   | "prov_ag_2026_toan9_ck2"
+  | "prov_ag_2026_toan11_ck1"
   | "prov_ag_2026_toan12_ck1"
   | "prov_ag_2026_toan12_ck2"
   | "prov_hcm_2026_toan12_ck1"
@@ -87,7 +90,11 @@ export type ProvincialTemplateId =
   | "prov_hy_2026_van9_ck1"
   | "prov_hy_2026_anh9_ck1"
   | "prov_hy_2026_van12_ck1"
-  | "prov_hy_2026_anh12_ck1";
+  | "prov_hy_2026_anh12_ck1"
+  | "prov_ld_2026_toan12_hsg"
+  | "prov_ht_2026_toan12_hsg"
+  | "prov_hue_2026_toan12_hsg"
+  | "prov_dx_2026_toan12_hsg";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -282,6 +289,19 @@ export interface ProvincialSubSummaryRow {
   percentText: string;
 }
 
+export interface HsgMatrixVariant {
+  id: string;
+  label: string;
+  shortTitle: string;
+  gradeDistributionText: string;
+  essayCount: number;
+  mcBreakdown: string;
+  tfBreakdown: string;
+  essayBreakdown: string;
+  summary: string;
+  promptNote: string;
+}
+
 export interface ProvincialExamTemplate {
   id: ProvincialTemplateId;
   optionLabel: string; // Exact label for dropdown
@@ -309,7 +329,9 @@ export interface ProvincialExamTemplate {
     | "Tỉnh Điện Biên"
     | "Tỉnh Hưng Yên"
     | "TP. Đà Nẵng"
-    | "Tỉnh Gia Lai";
+    | "Tỉnh Gia Lai"
+    | "Tỉnh Lâm Đồng"
+    | "Tỉnh Bình Phước";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -361,6 +383,18 @@ export interface ProvincialExamTemplate {
   fiveCompetencyMatrix?: FiveCompetencyMatrixConfig;
   /** Khuôn mẫu cấu trúc từng câu trích từ Đề tham khảo chính thức của Sở GD&ĐT (VD: Mã đề 1221 Hà Tĩnh) */
   referenceExamStyle?: ReferenceExamStyle;
+  /** Phân loại mẫu đề: kiểm tra định kì (mặc định) hoặc Thi Học sinh giỏi THPT thang 20,0 */
+  category?: "regular" | "hsg_thpt";
+  /** Tổng thang điểm của đề (mặc định 10; HSG THPT là 20) */
+  totalPoints?: number;
+  /** Điểm tối đa cho mỗi câu Đúng – Sai (mặc định 1,0đ; Bảng B Đồng Xoài là 2,0đ) */
+  tfPointsPerQuestion?: number;
+  /** Chuỗi mô tả thang chấm bậc thang Đúng – Sai (VD: 1 ý: 0,2đ; 2 ý: 0,5đ; 3 ý: 1,0đ; 4 ý: 2,0đ) */
+  tfLadderText?: string;
+  /** Các mức thời gian làm bài cho phép chọn nhanh (VD: [150, 180] cho HSG THPT) */
+  allowDurationChoices?: number[];
+  /** Các phương án ma trận cho giáo viên chọn nhanh (VD: 05 PA của Lâm Đồng CV 1499) */
+  hsgVariants?: HsgMatrixVariant[];
   /** Ràng buộc cứng gửi thẳng vào prompt Gemini */
   promptConstraints: string[];
   scoringSummaryNote: string;
@@ -396,14 +430,16 @@ export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 15 },
   { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 16 },
   { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 17 },
+  { code: "68", provinceShort: "Tỉnh Lâm Đồng", region: "Miền Trung", northToSouthOrder: 18 },
   // MIỀN NAM
-  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 18 },
-  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 19 },
-  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 20 },
-  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 21 },
-  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 22 },
-  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 23 },
-  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 24 },
+  { code: "70", provinceShort: "Tỉnh Bình Phước", region: "Miền Nam", northToSouthOrder: 19 },
+  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 20 },
+  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 21 },
+  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 22 },
+  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 23 },
+  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 24 },
+  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 25 },
+  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 26 },
 ];
 
 const PROVINCE_META_MAP = new Map<ProvincialProvinceShort, ProvinceDirectoryEntry>(
@@ -2466,6 +2502,8 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH17,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH18,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH19,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH20,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
@@ -2549,14 +2587,18 @@ export interface ProvincialExamHierarchyGroup {
   templates: ProvincialExamTemplate[];
 }
 
-/** Cây phân cấp chuẩn: Tỉnh/Thành phố (Bắc → Nam) → Cấp học (Tiểu học / THCS / THPT) → Môn học */
-export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup[] =
-  PROVINCIAL_EXAM_GROUPS_2026.flatMap((provGroup) => {
+/** Bộ 04 mẫu chuẩn phân hệ Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán (Thang điểm 20,0) */
+export const PROVINCIAL_HSG_TEMPLATES_2026: ProvincialExamTemplate[] =
+  PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG;
+
+/** Toàn bộ cây phân cấp chuẩn kèm nhóm riêng "Thi HSG THPT – Môn Toán (20,0đ)" ở cuối danh sách */
+export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup[] = [
+  ...PROVINCIAL_EXAM_GROUPS_2026.flatMap((provGroup) => {
     const levels: EducationLevelKey[] = ["primary", "thcs", "thpt"];
     return levels
       .map((levelKey) => {
         const templates = provGroup.templates.filter(
-          (t) => getEducationLevelInfo(t.grade).key === levelKey
+          (t) => t.category !== "hsg_thpt" && getEducationLevelInfo(t.grade).key === levelKey
         );
         if (templates.length === 0) return null;
         const levelInfo = getEducationLevelInfo(templates[0].grade);
@@ -2572,7 +2614,18 @@ export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup
         };
       })
       .filter((g): g is ProvincialExamHierarchyGroup => g !== null);
-  });
+  }),
+  {
+    key: "HSG_THPT_20",
+    code: "HSG",
+    provinceShort: "Tỉnh Lâm Đồng",
+    region: "Miền Trung",
+    levelKey: "thpt",
+    levelLabel: "Thi HSG THPT (Thang điểm 20,0)",
+    groupLabel: `★ Thi Học sinh giỏi THPT cấp Tỉnh/TP – Môn Toán (Thang điểm 20,0 | ${PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu)`,
+    templates: PROVINCIAL_HSG_TEMPLATES_2026,
+  },
+];
 
 export function getProvincialTemplateById(
   id: string
