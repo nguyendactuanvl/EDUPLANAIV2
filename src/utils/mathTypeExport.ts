@@ -607,6 +607,15 @@ export function wrapSpecialInlineMathForMathType(cleanInner: string): string {
     return `{${cleanInner}}`;
   }
 
+  // 1b. Bọc dãy số / mẫu số liệu / danh sách liệt kê (VD: 2, 4, 6, 8, 10; 1, 2, 3, 4, 5; 1,5; 2,5; 3,5; 1, 2, \dots, n; a, b, c)
+  // trong ngoặc nhọn để MathType Toggle TeX (Alt + \) không bỏ qua do không có toán tử.
+  const listItem =
+    '(?:[+-]?\\d+(?:(?:[.,]|\\{,\\})\\d+)?|[+-]?\\d*[A-Za-z](?:_(?:\\d+|\\{[^}]+\\}))?|\\\\(?:l?dots|cdots)|\\.\\.\\.)';
+  const listSep = '(?:\\s*[,;]\\s*(?:\\\\[,;:!\\s]\\s*)*)';
+  if (new RegExp(`^${listItem}(?:${listSep}${listItem})+$`).test(cleanInner)) {
+    return `{${cleanInner}}`;
+  }
+
   // 2. Bọc khoảng/đoạn bắt đầu bằng [ trong ngoặc nhọn (VD: [a; b], [0; +\infty) -> {[a; b]})
   if (cleanInner.startsWith('[')) {
     return `{${cleanInner}}`;

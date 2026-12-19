@@ -1396,7 +1396,10 @@ function buildExamPaperHtml(
   }
 
   if (tf.length > 0) {
-    sectionsHtml += `<p style="font-weight:bold; font-family:'Times New Roman',serif; font-size:12pt; margin:12px 0 6px 0;">${escapeHtml(tfPart?.fullLabel || "PHẦN II. TRẮC NGHIỆM ĐÚNG – SAI")}</p>`;
+    sectionsHtml += `<p style="font-weight:bold; font-family:'Times New Roman',serif; font-size:12pt; margin:12px 0 2px 0;">${escapeHtml(tfPart?.fullLabel || "PHẦN II. TRẮC NGHIỆM ĐÚNG – SAI")}</p>`;
+    if (template.tfLadderText || (template.tfPointsPerQuestion && template.tfPointsPerQuestion !== 1)) {
+      sectionsHtml += `<p style="font-family:'Times New Roman',serif; font-size:10.5pt; font-style:italic; margin:0 0 6px 0;">(${escapeHtml(template.tfScoringRule)})</p>`;
+    }
     tf.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
       sectionsHtml += `
@@ -1446,7 +1449,8 @@ function buildSolutionsHtml(
   mc: Array<ProvincialMCQuestion & { displayNumber?: number; answerLetter?: string }>,
   tf: Array<ProvincialTFQuestion & { displayNumber?: number }>,
   sa: Array<ProvincialSAQuestion & { displayNumber?: number }>,
-  essay: Array<ProvincialEssayQuestion & { displayNumber?: number }>
+  essay: Array<ProvincialEssayQuestion & { displayNumber?: number }>,
+  tfScoringNote?: string
 ): string {
   const letters = ["A", "B", "C", "D"];
   let html = `<h2 style="text-align:center; font-family:'Times New Roman',serif; font-size:13.5pt; margin-bottom:10px;">${escapeHtml(title)}</h2>`;
@@ -1461,7 +1465,10 @@ function buildSolutionsHtml(
   }
 
   if (tf.length > 0) {
-    html += `<p style="font-weight:bold; font-family:'Times New Roman',serif; margin-top:10px;">PHẦN II. TRẮC NGHIỆM ĐÚNG – SAI</p>`;
+    html += `<p style="font-weight:bold; font-family:'Times New Roman',serif; margin-top:10px; margin-bottom:2px;">PHẦN II. TRẮC NGHIỆM ĐÚNG – SAI</p>`;
+    if (tfScoringNote) {
+      html += `<p style="font-family:'Times New Roman',serif; font-size:10.5pt; font-style:italic; margin:0 0 4px 0;">${escapeHtml(tfScoringNote)}</p>`;
+    }
     tf.forEach((q, idx) => {
       const num = q.displayNumber ?? idx + 1;
       html += `<p style="font-family:'Times New Roman',serif; margin:4px 0;"><strong>Câu ${num}:</strong></p>`;
@@ -2111,7 +2118,8 @@ export function ProvincialExamTemplatePanel({
           baseExam.mc,
           baseExam.tf,
           baseExam.sa,
-          baseExam.essay
+          baseExam.essay,
+          template.tfScoringRule
         );
     }
 
@@ -2153,7 +2161,8 @@ export function ProvincialExamTemplatePanel({
           sh.mc,
           sh.tf,
           sh.sa,
-          sh.essay
+          sh.essay,
+          template.tfScoringRule
         );
     });
 
@@ -2190,7 +2199,8 @@ export function ProvincialExamTemplatePanel({
         sh.mc,
         sh.tf,
         sh.sa,
-        sh.essay
+        sh.essay,
+        template.tfScoringRule
       );
 
     const safeCode = (sh.code || String(codeIdx + 1)).replace(/[^a-zA-Z0-9_-]/g, "");
@@ -4737,6 +4747,11 @@ export function ProvincialExamTemplatePanel({
                   <h4 className="text-sm font-black text-purple-900 bg-purple-50 px-3 py-2 rounded-lg border border-purple-100">
                     {template.parts.find((p) => p.key === "tf")?.fullLabel || "PHẦN II. TRẮC NGHIỆM ĐÚNG – SAI"}
                   </h4>
+                  {(template.tfLadderText || (template.tfPointsPerQuestion && template.tfPointsPerQuestion !== 1)) && (
+                    <p className="text-xs italic text-purple-900 bg-purple-50/60 px-3 py-1.5 rounded-lg border border-purple-100">
+                      {template.tfScoringRule}
+                    </p>
+                  )}
                   {baseExam.tf.map((q, idx) => (
                     <div key={q.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/40 space-y-2.5">
                       <div className="text-sm text-slate-900">
