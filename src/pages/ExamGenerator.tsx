@@ -2540,63 +2540,81 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                 </div>
               </div>
 
-              {/* PHÂN HỆ MỚI: THI HỌC SINH GIỎI THPT CẤP TỈNH/THÀNH PHỐ – MÔN TOÁN (THANG ĐIỂM 20,0) */}
-              <div className="bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border border-amber-300/90 rounded-2xl p-4 shadow-2xs space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
-                        <Award className="w-3 h-3" /> HSG THPT • Thang 20,0đ
-                      </span>
-                      <span className="text-sm font-black text-slate-900">
-                        Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán ({PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu chuẩn)
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600">
-                      Hỗ trợ đầy đủ thang điểm 20,0, thời lượng 150 / 180 phút, thang Đúng – Sai đặc thù (1,0đ hoặc 2,0đ/câu) và 05 phương án ma trận Lâm Đồng.
-                    </p>
+              {/* PHÂN HỆ: THI HỌC SINH GIỎI THPT CẤP TỈNH/THÀNH PHỐ – MÔN TOÁN (THANG 20,0 / 40,0) */}
+              <div className="bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border border-amber-300/90 rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                      <Award className="w-3 h-3" /> HSG THPT • 20,0 / 40,0đ
+                    </span>
+                    <span className="text-sm font-black text-slate-900">
+                      Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán ({PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu chuẩn)
+                    </span>
                   </div>
+                  <p className="text-xs text-slate-600">
+                    Hỗ trợ đầy đủ thang 20,0 / 40,0 điểm, thời lượng 90 / 120 / 150 / 180 / 2×180 phút, tách 50p TN / 100p TL (Nghệ An), chọn cả 2 ngày/vòng hoặc lẻ (Gia Lai, Khánh Hòa) và 05 phương án ma trận Lâm Đồng.
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-                  {PROVINCIAL_HSG_TEMPLATES_2026.map((tpl) => {
-                    const shortName =
-                      tpl.id === "prov_ld_2026_toan12_hsg"
-                        ? "Lâm Đồng (CV 1499)"
-                        : tpl.id === "prov_ht_2026_toan12_hsg"
-                        ? "Hà Tĩnh (2026–2027)"
-                        : tpl.id === "prov_hue_2026_toan12_hsg"
-                        ? "TP. Huế (2026–2027)"
-                        : "Bảng B / THPT Đồng Xoài";
-                    const tag =
-                      tpl.id === "prov_ld_2026_toan12_hsg"
-                        ? "05 PA • 0/40/60"
-                        : tpl.id === "prov_ht_2026_toan12_hsg"
-                        ? "100% TL • 10×2,0đ"
-                        : tpl.id === "prov_hue_2026_toan12_hsg"
-                        ? "TN 10đ + TL 10đ"
-                        : "Đ/S 2,0đ/câu • 6 TL";
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => setSelectedProvincialTemplateId(tpl.id)}
-                        className="text-left p-3 rounded-xl bg-white hover:bg-amber-50/70 border border-amber-200 hover:border-amber-400 shadow-2xs transition-all cursor-pointer flex flex-col gap-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black text-slate-900">{shortName}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold shrink-0">
-                            {tpl.durationMinutes}p
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-bold text-amber-700">
-                          {tag} • Thang 20,0đ
-                        </div>
-                        <div className="text-[11px] text-slate-500 line-clamp-2">
-                          {tpl.totalQuestionsText}
-                        </div>
-                      </button>
-                    );
-                  })}
+                <div className="w-full lg:w-[460px] shrink-0">
+                  <select
+                    value={
+                      PROVINCIAL_HSG_TEMPLATES_2026.some((t) => t.id === selectedProvincialTemplateId)
+                        ? selectedProvincialTemplateId
+                        : ""
+                    }
+                    onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
+                    className="w-full px-3 py-2.5 border border-amber-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-amber-500 focus:border-amber-500 shadow-2xs cursor-pointer"
+                  >
+                    <option value="">
+                      -- Chọn mẫu HSG THPT Môn Toán ({PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu chuẩn) --
+                    </option>
+                    {PROVINCIAL_HSG_TEMPLATES_2026.map((tpl) => {
+                      const HSG_OPTION_META: Record<
+                        string,
+                        { shortName: string; tag: string; durationLabel?: string }
+                      > = {
+                        prov_ld_2026_toan12_hsg: { shortName: "Lâm Đồng (Mẫu 1 • CV 1499)", tag: "05 PA • Cả năm L12" },
+                        prov_ld_2026_toan12_hsg_hk1: {
+                          shortName: "Lâm Đồng (Mẫu 2 • Hết HK1 L12)",
+                          tag: "05 PA • Giới hạn HK1",
+                        },
+                        prov_ht_2026_toan12_hsg: { shortName: "Hà Tĩnh (2026–2027)", tag: "100% TL • 10×2,0đ" },
+                        prov_hue_2026_toan12_hsg: { shortName: "TP. Huế (2026–2027)", tag: "TN 10đ + TL 10đ" },
+                        prov_dx_2026_toan12_hsg: { shortName: "Bảng B / THPT Đồng Xoài", tag: "Đ/S 2,0đ/câu • 6 TL" },
+                        prov_qt_2026_toan12_hsg: { shortName: "Quảng Trị (2026–2027)", tag: "100% TL • 5–5–7–3" },
+                        prov_bn_2026_toan12_hsg: { shortName: "Bắc Ninh (Liên trường)", tag: "100% TN • 34 câu/58 lệnh" },
+                        prov_th_2026_toan12_hsg: { shortName: "Thanh Hóa (2026–2027)", tag: "100% TN • 32 câu/50 lệnh" },
+                        prov_pt_2026_toan12_hsg: { shortName: "Phú Thọ (Cụm THPT)", tag: "100% TN • 50 câu/68 lệnh" },
+                        prov_hp_2026_toan12_hsg: { shortName: "TP. Hải Phòng (2026–2027)", tag: "100% TN • 22 câu/34 lệnh" },
+                        prov_na_2026_toan12_hsg: {
+                          shortName: "Nghệ An – Bảng A",
+                          tag: "TN 8,5đ + TL 11,5đ",
+                          durationLabel: "50p+100p",
+                        },
+                        prov_gl_2026_toan12_hsg: {
+                          shortName: "Gia Lai (Chuẩn VMO)",
+                          tag: "2 ngày • Không MTCT",
+                          durationLabel: "2×180p",
+                        },
+                        prov_kh_2026_toan12_hsg: {
+                          shortName: "Khánh Hòa (2 vòng)",
+                          tag: "2 vòng • Không MTCT",
+                          durationLabel: "2×180p",
+                        },
+                      };
+                      const meta = HSG_OPTION_META[tpl.id] || {
+                        shortName: tpl.provinceShort,
+                        tag: tpl.levelRatioText,
+                      };
+                      const totalPts = tpl.totalPoints ?? 20;
+                      const dur = meta.durationLabel || `${tpl.durationMinutes}p`;
+                      return (
+                        <option key={tpl.id} value={tpl.id}>
+                          {meta.shortName} — {dur} • {meta.tag} • Thang {totalPts},0đ
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
               </div>
 
@@ -5147,12 +5165,12 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         className="px-3 sm:px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                         title={
                           isElectronMathTypeAvailable
-                            ? 'Xuất chuẩn MathType cho tất cả các mã đề (chạy ở chế độ nền, không khóa màn hình)'
-                            : 'Xuất file Word (.docx) giữ nguyên công thức LaTeX ($...$ / $$...$$) tương thích MathType Toggle TeX cho tất cả các mã đề'
+                            ? 'Xuất Word (MathType) cho tất cả các mã đề (chạy ở chế độ nền, không khóa màn hình)'
+                            : 'Xuất file Word (.docx) giữ nguyên công thức LaTeX ($...$) sạch tương thích MathType Toggle TeX cho tất cả các mã đề'
                         }
                       >
                         {isExportingMathType ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                        <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType (Tất Cả Mã Đề)'}</span>
+                        <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType) - Tất cả mã đề'}</span>
                       </button>
                       <button 
                         type="button"

@@ -1074,7 +1074,7 @@ export function SimilarExamsModal({
                     title="Xuất trọn bộ 4 đề thi vào 1 file Word duy nhất công thức chuẩn MathType"
                   >
                     <FileDown className="w-3.5 h-3.5" />
-                    Tải 4 Đề (MathType)
+                    Xuất Word (MathType) - 4 đề
                   </button>
 
                   {/* Export All 4 Exams Word (Ảnh) */}

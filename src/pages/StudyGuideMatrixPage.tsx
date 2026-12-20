@@ -1629,18 +1629,18 @@ export function StudyGuideMatrixPage() {
                         onClick={() => setWordMathMode('mathtype')}
                         className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                           wordMathMode === 'mathtype'
-                            ? 'bg-emerald-600 text-white shadow-xs'
+                            ? 'bg-indigo-600 text-white shadow-xs'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        Xuất chuẩn MathType
+                        Xuất Word (MathType)
                       </button>
                     </div>
                     {wordMathMode === 'mathtype' && (
                       <span className="text-[11px] text-slate-400">
                         {isElectronMathTypeAvailable
                           ? 'Tự động chuyển sang MathType trên máy'
-                          : 'Giữ LaTeX sạch cho Toggle TeX'}
+                          : 'Giữ LaTeX sạch ($...$) để Toggle TeX'}
                       </span>
                     )}
                   </div>

@@ -2140,10 +2140,10 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
                 type="button"
                 disabled={isExportingMathType}
                 onClick={() => handleExportWord(false, undefined, 'mathtype')}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs"
-                title="Xuất file Word (.docx) chuẩn MathType (tự động convert nền trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs transition-all active:scale-95"
+                title="Xuất lời giải chi tiết sang tệp Word (.docx) công thức chuẩn Word MathType"
               >
-                <Download className="w-3.5 h-3.5" /> {isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType'}
+                <Download className="w-3.5 h-3.5" /> <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType)'}</span>
               </button>
               <button
                 type="button"

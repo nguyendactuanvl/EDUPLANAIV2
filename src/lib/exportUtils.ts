@@ -74,6 +74,8 @@ import {
   wrapSpecialInlineMathForMathType,
   ensureSpaceAfterChoiceLabelsBeforeMath,
   normalizeClassicLatexForMathType,
+  sanitizeLatexForMathTypeTextRun,
+  MATHTYPE_LOADING_MESSAGE,
   sanitizeUtf8ForDocx,
   sanitizeDocxFilename,
   extractCleanHtmlWithLatex,
@@ -1566,7 +1568,9 @@ function tokensToRuns(
     } else {
       // Math token
       if (isMathType) {
-        const mathText = formatMathTokenForMathType(token.content, token.isBlock);
+        const mathText = sanitizeLatexForMathTypeTextRun(
+          formatMathTokenForMathType(token.content, token.isBlock)
+        );
         if (mathText) {
           runs.push(
             new TextRun({
@@ -1767,7 +1771,9 @@ function parseInlineChildSequence(
         }
 
         if (consumedEnd > startIdx) {
-          const mathText = formatMathTokenForMathType(mergedTex, false);
+          const mathText = sanitizeLatexForMathTypeTextRun(
+            formatMathTokenForMathType(mergedTex, false)
+          );
           if (mathText) {
             if (runs.length > 0 && !prevWasMath && startIdx > 0) {
               const prevTxt = childNodes[startIdx - 1]?.textContent || '';
@@ -1895,7 +1901,9 @@ function parseInlineContent(
 
       if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
         if (tex) {
-          const mathText = formatMathTokenForMathType(tex, isBlock);
+          const mathText = sanitizeLatexForMathTypeTextRun(
+            formatMathTokenForMathType(tex, isBlock)
+          );
           if (!mathText) return [];
           return [
             new TextRun({
@@ -4373,7 +4381,7 @@ async function buildSafeFallbackDocxBlob(
 
     for (const line of rawLines) {
       const cleanedLine = isMathTypeMode
-        ? normalizeLatexForMathType(line)
+        ? sanitizeLatexForMathTypeTextRun(normalizeLatexForMathType(line))
         : sanitizeUtf8ForDocx(line);
       if (!cleanedLine) continue;
       paragraphs.push(
@@ -4381,7 +4389,7 @@ async function buildSafeFallbackDocxBlob(
           spacing: { line: 288, after: 80 },
           children: [
             new TextRun({
-              text: sanitizeUtf8ForDocx(cleanedLine),
+              text: isMathTypeMode ? cleanedLine : sanitizeUtf8ForDocx(cleanedLine),
               font: 'Times New Roman',
               size: 24,
               color: '000000',
@@ -4398,7 +4406,9 @@ async function buildSafeFallbackDocxBlob(
         new Paragraph({
           children: [
             new TextRun({
-              text: isMathTypeMode ? normalizeLatexForMathType(plain) : plain,
+              text: isMathTypeMode
+                ? sanitizeLatexForMathTypeTextRun(normalizeLatexForMathType(plain))
+                : plain,
               font: 'Times New Roman',
               size: 24,
             }),
@@ -4499,9 +4509,13 @@ export async function exportHtmlToWord(
   let canUseElectronMathType = false;
   let handedOffToElectron = false;
   if (isMathTypeMode && !skipDownload) {
-    const hasElectronExportApi =
+    const hasModernElectronExportApi =
+      typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function';
+    const hasLegacyElectronExportApi =
       typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function';
-    if (hasElectronExportApi) {
+    if (hasModernElectronExportApi) {
+      canUseElectronMathType = true;
+    } else if (hasLegacyElectronExportApi) {
       canUseElectronMathType = await checkElectronMathTypeAvailable();
     }
     if (canUseElectronMathType) {
@@ -4510,7 +4524,7 @@ export async function exportHtmlToWord(
           type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         });
       }
-      beginMathTypeBackgroundExport();
+      beginMathTypeBackgroundExport(MATHTYPE_LOADING_MESSAGE);
     }
   }
 
@@ -5493,9 +5507,25 @@ export async function exportHtmlToWord(
     const deliverDocxBlob = async (blobToDeliver: Blob): Promise<Blob> => {
       if (!skipDownload) {
         if (isMathTypeMode) {
-          if (canUseElectronMathType) {
-            // Trường hợp A (Electron + MathType): gửi file .docx hoàn chỉnh (dạng Base64)
-            // giữ nguyên khung header, bảng biểu, khổ A4 và hình vẽ/đồ thị PNG.
+          if (
+            typeof window !== 'undefined' &&
+            typeof window.electronAPI?.exportMathType === 'function'
+          ) {
+            // Desktop (Electron): chuyển blob sang ArrayBuffer, hiện trạng thái loading
+            // và gọi trực tiếp window.electronAPI.exportMathType(arrayBuffer, fileName)
+            handedOffToElectron = true;
+            await sendDocxBlobToElectronMathType({
+              docxBlob: blobToDeliver,
+              fileName: finalFilename,
+              alreadyMarkedInFlight: canUseElectronMathType,
+              fallbackToOmml: () =>
+                exportHtmlToWord(element, finalFilename, 'omml', false, {
+                  ...layoutOptions,
+                  mathMode: 'omml',
+                }),
+            });
+          } else if (canUseElectronMathType) {
+            // Tương thích vỏ Electron cũ (exportMathTypeDocx Base64)
             handedOffToElectron = true;
             await sendDocxBlobToElectronMathType({
               docxBlob: blobToDeliver,
@@ -5522,7 +5552,7 @@ export async function exportHtmlToWord(
               showMathTypeWebGuideToast();
             }
           } else {
-            // Trường hợp B (Web hoặc máy chưa cài MathType): tải trực tiếp file .docx sạch đẹp giữ nguyên LaTeX ($...$ và $$...$$) + toast hướng dẫn Toggle TeX
+            // Trình duyệt Web thường: tải trực tiếp file .docx đã làm sạch LaTeX ($...$) + toast hướng dẫn
             saveAs(blobToDeliver, finalFilename);
             showMathTypeWebGuideToast();
           }
@@ -5539,8 +5569,7 @@ export async function exportHtmlToWord(
       throw new Error('Generated .docx blob is empty');
     }
     if (isMathTypeMode) {
-      // Chuẩn hóa XML 1.0 + nâng cấp dòng công thức đứng riêng lẻ ($...$ -> $$...$$)
-      // và thu gọn/cân bằng dấu $ để MathType Toggle TeX chạy mượt trên mọi file.
+      // Chuẩn hóa XML 1.0, làm sạch mọi ký tự LaTeX lỗi và đảm bảo mỗi công thức bọc đúng 1 cặp `$...$` đơn sạch sẽ
       docBlob = await upgradeStandaloneInlineMathInDocxBlob(docBlob);
     }
     await yieldToMain(0);
@@ -5552,12 +5581,17 @@ export async function exportHtmlToWord(
       const recoveryBlob = await buildSafeFallbackDocxBlob(element, isMathTypeMode);
       if (recoveryBlob && recoveryBlob.size > 0) {
         if (!skipDownload) {
-          if (isMathTypeMode && canUseElectronMathType) {
+          if (
+            isMathTypeMode &&
+            (canUseElectronMathType ||
+              (typeof window !== 'undefined' &&
+                typeof window.electronAPI?.exportMathType === 'function'))
+          ) {
             handedOffToElectron = true;
             await sendDocxBlobToElectronMathType({
               docxBlob: recoveryBlob,
               fileName: finalFilename,
-              alreadyMarkedInFlight: true,
+              alreadyMarkedInFlight: canUseElectronMathType,
               fallbackToOmml: () =>
                 buildSafeFallbackDocxBlob(element, false).then((b) => {
                   saveAs(b, finalFilename);

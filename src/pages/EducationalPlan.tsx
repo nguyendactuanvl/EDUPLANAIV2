@@ -265,11 +265,11 @@ export function EducationalPlan() {
               type="button"
               disabled={isExportingMathType}
               onClick={() => handleExportWord(false, undefined, 'mathtype')}
-              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer active:scale-95"
-              title="Xuất file Word (.docx) chuẩn MathType (tự động convert nền trên Electron hoặc giữ LaTeX $...$ / $$...$$ để Toggle TeX trên Web)"
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-indigo-600/20 cursor-pointer active:scale-95"
+              title="Xuất kế hoạch giáo dục sang tệp Word (.docx) công thức chuẩn Word MathType"
             >
               <FileText className="h-4 w-4" />
-              <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất chuẩn MathType'}</span>
+              <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType)'}</span>
             </button>
             <button 
               onClick={() => handleExportWord(true)}

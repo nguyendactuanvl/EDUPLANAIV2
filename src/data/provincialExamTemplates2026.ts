@@ -26,6 +26,9 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH19 } from "./provincialExamTemplate
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH20 } from "./provincialExamTemplates2026_batch20";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG } from "./provincialExamTemplates2026_batch21_hsg";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH22_LD12 } from "./provincialExamTemplates2026_batch22_ld12";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2 } from "./provincialExamTemplates2026_batch23_hsg2";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH24_GL9 } from "./provincialExamTemplates2026_batch24_gl9";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2 } from "./provincialExamTemplates2026_batch25_ld_hsg2";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -97,7 +100,17 @@ export type ProvincialTemplateId =
   | "prov_hue_2026_toan12_hsg"
   | "prov_dx_2026_toan12_hsg"
   | "prov_ld_2026_toan12_ck1"
-  | "prov_ld_2026_toan12_ck2";
+  | "prov_ld_2026_toan12_ck2"
+  | "prov_qt_2026_toan12_hsg"
+  | "prov_bn_2026_toan12_hsg"
+  | "prov_th_2026_toan12_hsg"
+  | "prov_pt_2026_toan12_hsg"
+  | "prov_hp_2026_toan12_hsg"
+  | "prov_na_2026_toan12_hsg"
+  | "prov_gl_2026_toan12_hsg"
+  | "prov_kh_2026_toan12_hsg"
+  | "prov_gl_2026_toan9_ck1"
+  | "prov_ld_2026_toan12_hsg_hk1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -305,6 +318,18 @@ export interface HsgMatrixVariant {
   promptNote: string;
 }
 
+export interface HsgSessionOption {
+  id: string;
+  label: string;
+  shortTitle: string;
+  totalPoints: number;
+  durationMinutes: number;
+  essayCount: number;
+  essayPointsText: string;
+  summary: string;
+  promptNote: string;
+}
+
 export interface ProvincialExamTemplate {
   id: ProvincialTemplateId;
   optionLabel: string; // Exact label for dropdown
@@ -334,7 +359,9 @@ export interface ProvincialExamTemplate {
     | "TP. Đà Nẵng"
     | "Tỉnh Gia Lai"
     | "Tỉnh Lâm Đồng"
-    | "Tỉnh Bình Phước";
+    | "Tỉnh Bình Phước"
+    | "Tỉnh Bắc Ninh"
+    | "Tỉnh Thanh Hóa";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -398,6 +425,12 @@ export interface ProvincialExamTemplate {
   allowDurationChoices?: number[];
   /** Các phương án ma trận cho giáo viên chọn nhanh (VD: 05 PA của Lâm Đồng CV 1499) */
   hsgVariants?: HsgMatrixVariant[];
+  /** Tùy chọn buổi thi cho đề 2 ngày / 2 vòng (VD: Gia Lai VMO & Khánh Hòa 40,0đ — chọn Cả 2 hoặc từng ngày/vòng lẻ) */
+  hsgSessions?: HsgSessionOption[];
+  /** Ghi chú tách thời gian giữa các phần (VD: Nghệ An — TN 50 phút & TL 100 phút) */
+  splitSessionNote?: string;
+  /** Ghi chú cuối đề (VD: Gia Lai & Khánh Hòa — "Thí sinh KHÔNG được sử dụng tài liệu và máy tính cầm tay.") */
+  noCalculatorNote?: string;
   /** Ràng buộc cứng gửi thẳng vào prompt Gemini */
   promptConstraints: string[];
   scoringSummaryNote: string;
@@ -422,27 +455,29 @@ export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   { code: "20", provinceShort: "Tỉnh Lạng Sơn", region: "Miền Bắc", northToSouthOrder: 5 },
   { code: "22", provinceShort: "TP. Quảng Ninh", region: "Miền Bắc", northToSouthOrder: 6 },
   { code: "25", provinceShort: "Tỉnh Phú Thọ", region: "Miền Bắc", northToSouthOrder: 7 },
-  { code: "31", provinceShort: "TP. Hải Phòng", region: "Miền Bắc", northToSouthOrder: 8 },
-  { code: "33", provinceShort: "Tỉnh Hưng Yên", region: "Miền Bắc", northToSouthOrder: 9 },
+  { code: "27", provinceShort: "Tỉnh Bắc Ninh", region: "Miền Bắc", northToSouthOrder: 8 },
+  { code: "31", provinceShort: "TP. Hải Phòng", region: "Miền Bắc", northToSouthOrder: 9 },
+  { code: "33", provinceShort: "Tỉnh Hưng Yên", region: "Miền Bắc", northToSouthOrder: 10 },
   // MIỀN TRUNG
-  { code: "40", provinceShort: "Tỉnh Nghệ An", region: "Miền Trung", northToSouthOrder: 10 },
-  { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 11 },
-  { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 12 },
-  { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 13 },
-  { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 14 },
-  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 15 },
-  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 16 },
-  { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 17 },
-  { code: "68", provinceShort: "Tỉnh Lâm Đồng", region: "Miền Trung", northToSouthOrder: 18 },
+  { code: "38", provinceShort: "Tỉnh Thanh Hóa", region: "Miền Trung", northToSouthOrder: 11 },
+  { code: "40", provinceShort: "Tỉnh Nghệ An", region: "Miền Trung", northToSouthOrder: 12 },
+  { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 13 },
+  { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 14 },
+  { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 15 },
+  { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 16 },
+  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 17 },
+  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 18 },
+  { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 19 },
+  { code: "68", provinceShort: "Tỉnh Lâm Đồng", region: "Miền Trung", northToSouthOrder: 20 },
   // MIỀN NAM
-  { code: "70", provinceShort: "Tỉnh Bình Phước", region: "Miền Nam", northToSouthOrder: 19 },
-  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 20 },
-  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 21 },
-  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 22 },
-  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 23 },
-  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 24 },
-  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 25 },
-  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 26 },
+  { code: "70", provinceShort: "Tỉnh Bình Phước", region: "Miền Nam", northToSouthOrder: 21 },
+  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 22 },
+  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 23 },
+  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 24 },
+  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 25 },
+  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 26 },
+  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 27 },
+  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 28 },
 ];
 
 const PROVINCE_META_MAP = new Map<ProvincialProvinceShort, ProvinceDirectoryEntry>(
@@ -2508,6 +2543,9 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH20,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH22_LD12,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH24_GL9,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
@@ -2591,11 +2629,15 @@ export interface ProvincialExamHierarchyGroup {
   templates: ProvincialExamTemplate[];
 }
 
-/** Bộ 04 mẫu chuẩn phân hệ Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán (Thang điểm 20,0) */
-export const PROVINCIAL_HSG_TEMPLATES_2026: ProvincialExamTemplate[] =
-  PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG;
+/** Bộ 13 mẫu chuẩn phân hệ Thi Học sinh giỏi THPT cấp Tỉnh/Thành phố – Môn Toán (Thang 20,0 & 40,0) */
+export const PROVINCIAL_HSG_TEMPLATES_2026: ProvincialExamTemplate[] = [
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG.slice(0, 1),
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH21_HSG.slice(1),
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2,
+];
 
-/** Toàn bộ cây phân cấp chuẩn kèm nhóm riêng "Thi HSG THPT – Môn Toán (20,0đ)" ở cuối danh sách */
+/** Toàn bộ cây phân cấp chuẩn kèm nhóm riêng "Thi HSG THPT – Môn Toán (20,0đ / 40,0đ)" ở cuối danh sách */
 export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup[] = [
   ...PROVINCIAL_EXAM_GROUPS_2026.flatMap((provGroup) => {
     const levels: EducationLevelKey[] = ["primary", "thcs", "thpt"];
@@ -2625,8 +2667,8 @@ export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup
     provinceShort: "Tỉnh Lâm Đồng",
     region: "Miền Trung",
     levelKey: "thpt",
-    levelLabel: "Thi HSG THPT (Thang điểm 20,0)",
-    groupLabel: `★ Thi Học sinh giỏi THPT cấp Tỉnh/TP – Môn Toán (Thang điểm 20,0 | ${PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu)`,
+    levelLabel: "Thi HSG THPT (Thang 20,0đ / 40,0đ)",
+    groupLabel: `★ Thi Học sinh giỏi THPT cấp Tỉnh/TP – Môn Toán (20,0đ / 40,0đ | ${PROVINCIAL_HSG_TEMPLATES_2026.length} mẫu)`,
     templates: PROVINCIAL_HSG_TEMPLATES_2026,
   },
 ];

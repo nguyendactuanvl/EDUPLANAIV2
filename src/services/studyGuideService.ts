@@ -104,6 +104,21 @@ export function serializeProvincialTemplateToText(template: ProvincialExamTempla
     lines.push(`QUY TẮC CHẤM ĐÚNG – SAI: ${template.tfScoringRule}`);
   }
 
+  if (template.splitSessionNote) {
+    lines.push(`PHÂN TÁCH THỜI GIAN THI: ${template.splitSessionNote}`);
+  }
+
+  if (template.noCalculatorNote) {
+    lines.push(`LƯU Ý PHÒNG THI: ${template.noCalculatorNote}`);
+  }
+
+  if (template.hsgSessions?.length) {
+    lines.push('\nTÙY CHỌN NGÀY / VÒNG THI HSG:');
+    template.hsgSessions.forEach((s) => {
+      lines.push(`- ${s.label} (${s.totalPoints},0 điểm, ${s.durationMinutes} phút, ${s.essayCount} câu): ${s.essayPointsText}`);
+    });
+  }
+
   if (template.hsgVariants?.length) {
     lines.push('\nCÁC PHƯƠNG ÁN MA TRẬN HSG:');
     template.hsgVariants.forEach((v) => {

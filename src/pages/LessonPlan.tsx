@@ -576,7 +576,7 @@ export function LessonPlan() {
       }
       return;
     }
-    exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}.doc`);
+    exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}.docx`, 'omml');
   };
 
   const handleExportWordLatex = () => {
@@ -586,7 +586,7 @@ export function LessonPlan() {
       }
       return;
     }
-    exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}_LaTeX.doc`, true);
+    exportHtmlToWord(exportRef.current, `GiaoAn_${(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName).replace(/\s+/g, '_')}_MathType.docx`, 'mathtype');
   };
 
   return (

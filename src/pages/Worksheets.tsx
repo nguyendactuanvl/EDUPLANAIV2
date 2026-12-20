@@ -6,7 +6,7 @@ import { BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveCon
 import { 
   BookOpen, Download, AlertCircle, Edit3, Eye, Printer, Share2, Copy, CheckCircle2, 
   ExternalLink, Upload, FileText, Palette, LayoutTemplate, GitFork, Sparkles, Zap, Image as ImageIcon, Sliders, Check,
-  TrendingUp, BarChart2, Plus, Box, BarChart3, School, User, Wand2, Users, BarChart, Loader2, FileSpreadsheet, Trash2, RefreshCw, X, ShieldCheck, Key, Columns2
+  TrendingUp, BarChart2, Plus, Box, BarChart3, School, User, Wand2, Users, BarChart, Loader2, FileSpreadsheet, Trash2, RefreshCw, X, ShieldCheck, Key, Columns2, Presentation
 } from "lucide-react";
 import { 
   googleSignIn, 
@@ -54,6 +54,11 @@ import { LanguageSpeechControls } from "../components/LanguageSpeechControls";
 import { FeatureQuickGuideBanner } from "../components/FeatureQuickGuideBanner";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { stripQuickAnswerSection } from "../lib/globalMath";
+import {
+  ClassroomPresentationModal,
+  PresentationSlideItem,
+  splitMarkdownIntoPresentationSlides,
+} from "../components/ClassroomPresentationModal";
 
 export type LayoutStyle = 'a4_print' | 'infographic' | 'poster' | 'mindmap';
 
@@ -548,6 +553,12 @@ export function Worksheets() {
   const [editingQuestion, setEditingQuestion] = useState<{ question: any; index: number } | null>(null);
   const [isAutoGeneratingImages, setIsAutoGeneratingImages] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Chế độ trình chiếu giảng dạy trên lớp (tương tự Giải bài tập)
+  const [isPresentationOpen, setIsPresentationOpen] = useState(false);
+  const [presentationSlides, setPresentationSlides] = useState<PresentationSlideItem[]>([]);
+  const [presentationInitialSlide, setPresentationInitialSlide] = useState(0);
+  const [presentationTitle, setPresentationTitle] = useState("Trình chiếu Phiếu học tập");
 
   // Header information (Trường học, Giáo viên, Năm học 2026-2027...)
   const [headerConfig, setHeaderConfig] = useState<HeaderConfig>(() => getHeaderConfig());
@@ -2183,6 +2194,113 @@ export function Worksheets() {
     return splitContent(mainDocContent);
   }, [layoutStyle, mainDocContent]);
 
+  const buildWorksheetQuestionSlides = (): PresentationSlideItem[] => {
+    return worksheetQuestions.map((q: any, idx: number) => {
+      const levelTag = q.level ? ` _[${q.level}]_` : "";
+      const stem = cleanQuestionStem(q.content || q.question || "", q.options, q.tfStatements);
+      const qParts: string[] = [`### Câu ${idx + 1}${levelTag}\n\n${stem}`];
+
+      if (q.type === "tf" && Array.isArray(q.tfStatements) && q.tfStatements.length > 0) {
+        const stmtLines = q.tfStatements.map(
+          (stmt: any, sIdx: number) =>
+            `**${["a)", "b)", "c)", "d)"][sIdx] || String.fromCharCode(97 + sIdx) + ")"}** ${
+              stmt.statement || stmt.text || stmt.content || ""
+            }`
+        );
+        qParts.push(stmtLines.join("\n\n"));
+      } else if (q.type === "mc" && Array.isArray(q.options) && q.options.length > 0) {
+        const optLines = q.options.map(
+          (opt: string, oIdx: number) =>
+            `**${String.fromCharCode(65 + oIdx)}.** ${cleanOptionText(opt)}`
+        );
+        qParts.push(optLines.join("\n\n"));
+      }
+
+      const solParts: string[] = [];
+      if (q.type === "mc" && q.correctOptionIndex !== undefined && q.correctOptionIndex >= 0) {
+        solParts.push(`**Đáp án đúng:** **${String.fromCharCode(65 + q.correctOptionIndex)}**`);
+      } else if (q.type === "tf" && Array.isArray(q.tfStatements) && q.tfStatements.length > 0) {
+        const tfAns = q.tfStatements
+          .map(
+            (stmt: any, sIdx: number) =>
+              `**${["a)", "b)", "c)", "d)"][sIdx] || String.fromCharCode(97 + sIdx) + ")"}** ${
+                stmt.correct ? "Đúng" : "Sai"
+              }`
+          )
+          .join(" &nbsp;•&nbsp; ");
+        solParts.push(`**Đáp án:** ${tfAns}`);
+      } else if (q.correctAnswer) {
+        solParts.push(`**Đáp án:** ${q.correctAnswer}`);
+      }
+      const detailedSol = q.solution || q.explanation || "";
+      if (detailedSol) {
+        solParts.push(detailedSol);
+      }
+
+      return {
+        label: `Câu ${idx + 1}`,
+        content: qParts.join("\n\n"),
+        solution: solParts.join("\n\n"),
+      };
+    });
+  };
+
+  const handleOpenWorksheetPresentation = (startQuestionIdx?: number) => {
+    const lessonHeading = customLessonName ? getFormattedLessonTitle(customLessonName) : "Phiếu học tập";
+
+    // Mở trực tiếp 1 câu hỏi cụ thể hoặc danh sách câu hỏi
+    if (
+      worksheetQuestions.length > 0 &&
+      (typeof startQuestionIdx === "number" || viewMode === "questions" || !mainDocContent)
+    ) {
+      const qSlides = buildWorksheetQuestionSlides();
+      setPresentationSlides(qSlides);
+      setPresentationInitialSlide(
+        typeof startQuestionIdx === "number"
+          ? Math.max(0, Math.min(qSlides.length - 1, startQuestionIdx))
+          : 0
+      );
+      setPresentationTitle(`Trình chiếu: ${lessonHeading}`);
+      setIsPresentationOpen(true);
+      return;
+    }
+
+    // Chế độ Bản in phiếu học tập (Markdown / A4)
+    const strippedDoc = (mainDocContent || "")
+      .replace(/<div[^>]*data-docx-dotted-lines[^>]*>[\s\S]*?<\/div>/gi, "")
+      .replace(/<div[^>]*class="[^"]*worksheet-dotted-line[^"]*"[^>]*\/?\s*>/gi, "")
+      .replace(/^[ \t]*(?:\.{5,}|_{5,})[ \t]*$/gm, "")
+      .trim();
+
+    if (!strippedDoc) {
+      showToast("Chưa có nội dung phiếu học tập để trình chiếu.");
+      return;
+    }
+
+    const mainChunks = splitMarkdownIntoPresentationSlides(strippedDoc);
+    const slides: PresentationSlideItem[] = mainChunks.map((chunk, i) => ({
+      label: mainChunks.length > 1 ? `Phần ${i + 1}` : undefined,
+      content: chunk,
+    }));
+
+    if (solutionDocContent && solutionDocContent.trim()) {
+      const solChunks = splitMarkdownIntoPresentationSlides(solutionDocContent);
+      solChunks.forEach((chunk, i) => {
+        slides.push({
+          label: solChunks.length > 1 ? `Lời giải ${i + 1}` : "Lời giải",
+          content: i === 0 && !/^#{1,3}\s/m.test(chunk.trim())
+            ? `## 💡 Đáp án & Hướng dẫn giải chi tiết\n\n${chunk}`
+            : chunk,
+        });
+      });
+    }
+
+    setPresentationSlides(slides);
+    setPresentationInitialSlide(0);
+    setPresentationTitle(`Trình chiếu: ${lessonHeading}`);
+    setIsPresentationOpen(true);
+  };
+
   return (
     <div className="flex flex-col lg:flex-row min-h-full bg-slate-50 lg:overflow-hidden">
       {/* Left Sidebar - Settings */}
@@ -3804,6 +3922,17 @@ export function Worksheets() {
                   </div>
                 )}
 
+                {/* Trình chiếu giảng dạy trên lớp (tương tự Giải bài tập) */}
+                <button
+                  type="button"
+                  onClick={() => handleOpenWorksheetPresentation()}
+                  className="px-3.5 py-1.5 sm:py-2 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-md transition-all bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ring-2 ring-blue-400/30"
+                  title="Trình chiếu phiếu học tập toàn màn hình để giảng dạy (hỗ trợ phóng to không giới hạn, viết/vẽ bảng trắng, laser, đổi màu nền và hiện/ẩn đáp án)"
+                >
+                  <Presentation className="w-4 h-4 text-blue-100" />
+                  <span>Trình chiếu</span>
+                </button>
+
                 {/* Export Poster Image (PNG) */}
                 <button
                   type="button"
@@ -4148,6 +4277,16 @@ export function Worksheets() {
                                 {q.level && <span className="text-xs text-emerald-600 font-medium px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">[{q.level}]</span>}
                               </div>
                               <div className="flex items-center gap-1.5 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenWorksheetPresentation(idx)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 shadow-2xs transition-colors cursor-pointer"
+                                  title="Trình chiếu câu hỏi này lên màn chiếu (kèm bảng trắng viết/vẽ và nút hiện/ẩn đáp án)"
+                                >
+                                  <Presentation className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Trình chiếu</span>
+                                </button>
+
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -5064,6 +5203,16 @@ export function Worksheets() {
           <span>{toastMessage}</span>
         </div>
       )}
+
+      {/* Full-Screen Classroom Presentation Mode (mirrors Exercise Solver) */}
+      <ClassroomPresentationModal
+        isOpen={isPresentationOpen}
+        title={presentationTitle}
+        slides={presentationSlides}
+        initialSlideIndex={presentationInitialSlide}
+        initialShowSolution={false}
+        onClose={() => setIsPresentationOpen(false)}
+      />
     </div>
   );
 }

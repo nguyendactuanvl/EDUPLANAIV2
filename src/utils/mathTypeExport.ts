@@ -13,13 +13,19 @@ export interface ElectronMathTypeExportPayload {
 }
 
 export interface ElectronMathTypeExportResult {
-  success: boolean;
+  success?: boolean;
+  fallback?: boolean;
+  message?: string;
   filePath?: string;
   error?: string;
 }
 
 export interface ElectronAPI {
   checkMathTypeAvailable?: () => Promise<boolean>;
+  exportMathType?: (
+    arrayBuffer: ArrayBuffer,
+    fileName: string
+  ) => Promise<ElectronMathTypeExportResult>;
   exportMathTypeDocx?: (
     payload: ElectronMathTypeExportPayload
   ) => Promise<ElectronMathTypeExportResult>;
@@ -37,6 +43,8 @@ export interface MathTypeExportAttemptResult {
   handled: boolean;
   mode: 'electron-mathtype' | 'fallback-omml' | 'web-latex-docx';
   success: boolean;
+  fallback?: boolean;
+  message?: string;
   filePath?: string;
   error?: string;
 }
@@ -124,7 +132,13 @@ export async function checkElectronMathTypeAvailable(
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const api = window.electronAPI;
-  if (!api || typeof api.checkMathTypeAvailable !== 'function') {
+  if (!api) {
+    return false;
+  }
+  if (typeof api.exportMathType === 'function' && typeof api.checkMathTypeAvailable !== 'function') {
+    return true;
+  }
+  if (typeof api.checkMathTypeAvailable !== 'function') {
     return false;
   }
 
@@ -357,9 +371,100 @@ const MATHTYPE_REPAIR_ENVS = [
   'align',
 ] as const;
 
+const KNOWN_CORRUPTIBLE_LATEX_COMMANDS =
+  'begin|end|frac|dfrac|tfrac|cfrac|lim|limsup|liminf|sqrt|infty|text|mathrm|textbf|textit|textrm|mbox|hbox|operatorname|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|coth|log|ln|lg|exp|max|min|sup|inf|sum|int|iint|iiint|oint|prod|cdot|times|div|pm|mp|le|ge|ne|leq|geq|neq|leqslant|geqslant|approx|equiv|sim|propto|in|notin|subset|subseteq|supset|supseteq|cup|cap|setminus|emptyset|varnothing|forall|exists|nexists|left|right|vec|overline|underline|widehat|hat|bar|tilde|angle|widehat|triangle|perp|parallel|quad|qquad|Leftrightarrow|Rightarrow|Leftarrow|iff|implies|to|rightarrow|leftarrow|dots|ldots|cdots|ddots|vdots|Delta|delta|alpha|beta|gamma|Gamma|theta|Theta|pi|Pi|lambda|Lambda|mu|sigma|Sigma|omega|Omega|varphi|phi|Phi|mathbb|mathcal|mathbf|mathit|cases';
+
+const PIPE_AS_BACKSLASH_RE = new RegExp(
+  `(?<!\\|)\\|(${KNOWN_CORRUPTIBLE_LATEX_COMMANDS})(?![a-zA-Z])`,
+  'g'
+);
+
+const DOUBLE_BACKSLASH_CMD_RE = new RegExp(
+  `\\\\\\\\(${KNOWN_CORRUPTIBLE_LATEX_COMMANDS})(?![a-zA-Z])`,
+  'g'
+);
+
+const S_WRAPPED_LATEX_RE =
+  /(^|[\s:;,.(\[>])S(\\(?:begin|frac|dfrac|tfrac|cfrac|lim|sqrt|int|sum|prod|sin|cos|tan|cot|log|ln|infty|vec|overline|widehat|left|Delta|alpha|beta|gamma|theta|pi|mathrm|text|mathbb)\b[^S$\r\n]*?)S(?=[\s:;,.!?)\]<]|$)/g;
+
+const S_LEAD_DOLLAR_TAIL_RE =
+  /(^|[\s:;,.(\[>])S(\\(?:begin|frac|dfrac|tfrac|cfrac|lim|sqrt|int|sum|prod|infty|text|mathrm)\b[^$\r\n]*?)\$/g;
+
+const DOLLAR_LEAD_S_TAIL_RE =
+  /(?<!\\)\$([^$\r\n]*?(?:\\end\{[a-zA-Z*]+\}|\\infty|\}))S(?=[\s:;,.!?)\]<]|$)/g;
+
+/**
+ * Sanitizes LaTeX content BEFORE writing into `docx` `TextRun` (MathType mode).
+ * - NEVER escapes LaTeX special characters (`\`, `_`, `{`, `}`, `^`, `$`).
+ * - Fixes corrupted tokens: `|begin{cases}`, `|frac`, `|infty`, `|text` -> `\...`,
+ *   `\\lim` -> `\lim`, `\\frac` -> `\frac`, `lfrac` -> `\frac`, `\_` -> `_`,
+ *   and `$` corrupted into `S` when wrapping clear LaTeX commands.
+ * - Strips all `\r` / `\n` inside `\begin{cases}...\end{cases}` (and aligned/matrix envs)
+ *   so formulas stay on ONE single logical line and preserve `\\` row separators.
+ * - Normalizes `$\$`, `\$` (delimiter leaks), and `$$` clusters to clean single `$`,
+ *   and trims whitespace immediately after opening `$` and before closing `$`.
+ */
+export function sanitizeLatexForMathTypeTextRun(input: string): string {
+  if (!input) return '';
+  let s = sanitizeUtf8ForDocx(input);
+
+  // 1. Repair pipe `|` corrupted in place of backslash `\` before LaTeX commands
+  s = s.replace(PIPE_AS_BACKSLASH_RE, '\\$1');
+
+  // 2. Flatten newlines inside \begin{cases}...\end{cases} (and related envs) FIRST
+  //    so `\\` row breaks always remain separated from any following command by a space
+  s = s.replace(
+    /\\begin\s*\{((?:cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?)\}([\s\S]*?)\\end\s*\{\1\}/gi,
+    (full) => full.replace(/\r?\n+/g, ' ').replace(/[ \t]{2,}/g, ' ')
+  );
+
+  // 3. Repair corrupted doubled backslashes before LaTeX commands (`\\lim` -> `\lim`, `\\frac` -> `\frac`)
+  //    (Never touches row separator `\\ ` followed by whitespace/expression!)
+  s = s.replace(DOUBLE_BACKSLASH_CMD_RE, '\\$1');
+
+  // 4. Repair OCR/render typo `lfrac` -> `\frac`
+  s = s.replace(/(?<![a-zA-Z\\])lfrac(?=\s*\{|\s+\S|\d)/g, '\\frac');
+
+  // 5. Repair escaped underscore `\_` -> `_` (only when not a literal double-backslash row break)
+  s = s.replace(/(?<!\\)\\_/g, '_');
+
+  // 6. Repair corrupted delimiters `$\$` and stray `\$` -> single `$` (preserving `\\$` if any)
+  s = s.replace(/\$\\\$/g, '$');
+  s = s.replace(/(?<!\\)\\\$/g, '$');
+
+  // 7. Repair `$` corrupted into `S` around unmistakable LaTeX command expressions
+  //    (Never touches Vietnamese words like `Số`, `Sau`, `Suy` or plain `S = ...`)
+  s = s
+    .replace(S_WRAPPED_LATEX_RE, (_m, lead: string, body: string) => `${lead}$${body}$`)
+    .replace(S_LEAD_DOLLAR_TAIL_RE, (_m, lead: string, body: string) => `${lead}$${body}$`)
+    .replace(DOLLAR_LEAD_S_TAIL_RE, (_m, body: string) => `$${body}$`);
+
+  // 8. Collapse any remaining multi-dollar clusters `$$`, `$$$`, etc. into a single clean `$`
+  //    and trim whitespace right after opening `$` and right before closing `$`
+  if (s.includes('$')) {
+    s = s.replace(/\${2,}/g, '$');
+    s = s.replace(/(?<!\\)\$([ \t\u00A0]+)(?=[^$\r\n])/g, (match, ws: string, offset: number) => {
+      // Only strip space right after an OPENING `$` (even count of preceding unescaped `$` on this line)
+      const lineStart = s.lastIndexOf('\n', offset - 1) + 1;
+      const before = s.slice(lineStart, offset);
+      return countUnescapedDollars(before) % 2 === 0 ? '$' : match;
+    });
+    s = s.replace(/([ \t\u00A0]+)(?<!\\)\$(?![$])/g, (match, ws: string, offset: number) => {
+      const lineStart = s.lastIndexOf('\n', offset) + 1;
+      const before = s.slice(lineStart, offset);
+      // Only strip space right before a CLOSING `$` (odd count of preceding unescaped `$` on this line)
+      return countUnescapedDollars(before) % 2 === 1 ? '$' : match;
+    });
+  }
+
+  return s;
+}
+
 /**
  * Auto-repairs broken LaTeX syntax that would otherwise cause MathType Toggle TeX
  * to throw a syntax error or stall automated conversion:
+ * - Fixes corrupted tokens (`\\lim`, `\\frac`, `lfrac`, `\_`, `|begin{cases}`, `|frac`, `|infty`, `|text`)
+ * - Flattens newlines inside `\begin{cases}...\end{cases}` onto a single logical line
  * - Escapes raw unescaped % and # (raw % comments out the closing $ in TeX!)
  * - Closes missing \end{cases}, \end{aligned}, etc.
  * - Balances unmatched { / } braces
@@ -367,7 +472,7 @@ const MATHTYPE_REPAIR_ENVS = [
  */
 export function repairLatexSyntaxForMathType(tex: string): string {
   if (!tex) return '';
-  let s = tex;
+  let s = sanitizeLatexForMathTypeTextRun(tex);
 
   // 1. Escape unescaped % (TeX comment char!) and # (TeX macro parameter char!)
   s = s.replace(/(?<!\\)%/g, '\\%').replace(/(?<!\\)#/g, '\\#');
@@ -459,7 +564,7 @@ export function repairLatexSyntaxForMathType(tex: string): string {
  */
 export function normalizeClassicLatexForMathType(tex: string): string {
   if (!tex) return '';
-  let out = convertUnicodeMathSymbolsToLatex(tex)
+  let out = convertUnicodeMathSymbolsToLatex(sanitizeLatexForMathTypeTextRun(tex))
     .replace(/\\(?:d|t|c)frac(?![a-zA-Z])/g, '\\frac')
     .replace(/\\geqslant(?![a-zA-Z])/g, '\\ge')
     .replace(/\\leqslant(?![a-zA-Z])/g, '\\le')
@@ -673,10 +778,11 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
   }
 
   // Fast path: pure ASCII / standard math symbols (including \Leftrightarrow, \Rightarrow, \text{cm}, etc.)
+  // Always wrap every MathType formula in EXACTLY one single tight `$...$` pair (no `$$...$$`, no inner padding).
   if (!VIETNAMESE_DIACRITIC_RE.test(inner)) {
-    const repaired = repairLatexSyntaxForMathType(inner);
+    const repaired = repairLatexSyntaxForMathType(inner).replace(/\r?\n+/g, ' ').trim();
     if (!repaired) return '';
-    return isBlock ? `$$${repaired}$$` : `$${wrapSpecialInlineMathForMathType(repaired)}$`;
+    return `$${wrapSpecialInlineMathForMathType(repaired)}$`;
   }
 
   // Step 1: Tokenize inner LaTeX into math vs. Vietnamese text segments at top-level (braceDepth === 0, envDepth === 0)
@@ -806,9 +912,9 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
 
   // If no top-level Vietnamese text was extracted (e.g., only inside nested \begin{cases}), return safely
   if (!rawSegments.some((s) => s.kind === 'text')) {
-    const repaired = repairLatexSyntaxForMathType(inner);
+    const repaired = repairLatexSyntaxForMathType(inner).replace(/\r?\n+/g, ' ').trim();
     if (!repaired) return '';
-    return isBlock ? `$$${repaired}$$` : `$${repaired}$`;
+    return `$${repaired}$`;
   }
 
   // Step 2: Merge adjacent text segments separated only by whitespace / spacing macros
@@ -962,20 +1068,15 @@ export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean 
     }
   }
 
-  // Step 4: Reassemble segments cleanly into pure ASCII math ($...$ / $$...$$) + plain Vietnamese text
-  const mathCount = cleaned.filter((s) => s.kind === 'math').length;
-  const hasText = cleaned.some((s) => s.kind === 'text' && s.value.trim().length > 0);
-  const useDisplayDelimiter = isBlock && mathCount === 1 && !hasText;
+  // Step 4: Reassemble segments cleanly into pure ASCII math (single tight `$...$`) + plain Vietnamese text
   let output = '';
 
   for (let idx = 0; idx < cleaned.length; idx++) {
     const seg = cleaned[idx];
     if (seg.kind === 'math') {
-      const cleanVal = repairLatexSyntaxForMathType(seg.value.trim());
+      const cleanVal = repairLatexSyntaxForMathType(seg.value.trim()).replace(/\r?\n+/g, ' ').trim();
       if (!cleanVal) continue;
-      const wrapped = useDisplayDelimiter
-        ? `$$${cleanVal}$$`
-        : `$${wrapSpecialInlineMathForMathType(cleanVal)}$`;
+      const wrapped = `$${wrapSpecialInlineMathForMathType(cleanVal)}$`;
       if (output && !/[\s(\[{]$/.test(output)) {
         output += ' ';
       }
@@ -1167,7 +1268,8 @@ function countUnescapedDollars(str: string, fromIdx: number = 0): number {
  */
 function collectDollarDelimiterEditsForLine(
   line: string,
-  upgradeStandaloneInline: boolean
+  upgradeStandaloneInline: boolean,
+  singleDollarOnly: boolean = true
 ): DollarDelimiterEdit[] {
   if (!line || !line.includes('$')) return [];
 
@@ -1191,7 +1293,7 @@ function collectDollarDelimiterEditsForLine(
         !innerTrimmed.includes('\\');
 
       if (!isVietnameseCurrencyLeak) {
-        const useDisplay = upgradeStandaloneInline || openCount >= 2 || closeCount >= 2;
+        const useDisplay = !singleDollarOnly && (upgradeStandaloneInline || openCount >= 2 || closeCount >= 2);
         const targetDelim = useDisplay ? '$$' : '$';
 
         const openStart = lead.length;
@@ -1347,18 +1449,21 @@ function applyStringEdits(text: string, edits: DollarDelimiterEdit[]): string {
  */
 export function normalizeExcessDollarDelimitersForMathType(
   content: string,
-  options?: { upgradeStandaloneInline?: boolean }
+  options?: { upgradeStandaloneInline?: boolean; singleDollarOnly?: boolean }
 ): string {
   if (!content || !content.includes('$')) return content || '';
-  const upgradeStandaloneInline = Boolean(options?.upgradeStandaloneInline);
+  const singleDollarOnly = options?.singleDollarOnly ?? true;
+  const upgradeStandaloneInline = singleDollarOnly ? false : Boolean(options?.upgradeStandaloneInline);
+  const blockDelim = singleDollarOnly ? '$' : '$$';
 
   // 1. Collapse multi-line stacked display delimiter blocks (e.g. "$$$\n...\n$$$" or "$ $$\n...\n$$ $")
+  //    and strip internal newlines inside `\begin{cases}...\end{cases}` so formulas stay single-line.
   let normalized = content.replace(
     /(^|\r?\n)([ \t\u00A0\u200B\uFEFF]*)(?:(?<!\\)\$[ \t\u00A0\u200B\uFEFF]*){2,}([^$]*\r?\n[^$]*?)(?:[ \t\u00A0\u200B\uFEFF]*(?<!\\)\$){2,}([ \t\u00A0\u200B\uFEFF.,;:]*)(?=\r?\n|$)/g,
     (full, lead: string, indent: string, body: string, trail: string) => {
-      const trimmedBody = body.trim();
+      const trimmedBody = body.replace(/\r?\n+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
       if (!trimmedBody) return full;
-      return `${lead}${indent}$$${trimmedBody}$$${trail}`;
+      return `${lead}${indent}${blockDelim}${trimmedBody}${blockDelim}${trail}`;
     }
   );
 
@@ -1367,7 +1472,7 @@ export function normalizeExcessDollarDelimitersForMathType(
   for (let idx = 0; idx < parts.length; idx += 2) {
     const line = parts[idx];
     if (!line || !line.includes('$')) continue;
-    const edits = collectDollarDelimiterEditsForLine(line, upgradeStandaloneInline);
+    const edits = collectDollarDelimiterEditsForLine(line, upgradeStandaloneInline, singleDollarOnly);
     if (edits.length > 0) {
       parts[idx] = applyStringEdits(line, edits);
     }
@@ -1379,21 +1484,35 @@ export function normalizeExcessDollarDelimitersForMathType(
 /**
  * Preprocesses an entire HTML or plain-text string containing LaTeX delimiters
  * ($$...$$, \[...\], \(...\), $...$) for MathType export (both Web and Electron):
- * 1. Sanitizes UTF-8 (strips U+FFFD / lone surrogates), collapses any excess $ clusters ($$$, $ $),
- *    and converts ALL Unicode math symbols (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞) to ASCII LaTeX commands FIRST.
- * 2. Keeps logical arrow chains (\Leftrightarrow, \Rightarrow, \Leftarrow) inside ONE single $...$.
- * 3. Ensures space after A. B. C. D. before opening $.
- * 4. Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$).
- * 5. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
- * 6. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
- * 7. Runs a final delimiter-normalization pass so no $$$...$$$ or "$ $" can ever leak out.
+ * 1. Repairs corrupted LaTeX tokens (`|begin{cases}`, `|frac`, `|infty`, `|text`, `\\lim`, `\\frac`, `lfrac`, `\_`, `S...S`, `$\$`, `\$`),
+ *    flattens newlines inside `\begin{cases}...\end{cases}` onto ONE logical line, and collapses `$$` -> single `$`.
+ * 2. Converts ALL Unicode math symbols (⇔, ⇒, ⇐, →, ≤, ≥, ≠, ∈, ±, ·, ×, ∞) to ASCII LaTeX commands FIRST.
+ * 3. Keeps logical arrow chains (\Leftrightarrow, \Rightarrow, \Leftarrow) inside ONE single $...$.
+ * 4. Ensures space after A. B. C. D. before opening $.
+ * 5. Wraps single numbers ($10$ -> ${10}$), data lists ($2, 4, 6$ -> ${2, 4, 6}$), and intervals ($[a; b]$ -> ${[a; b]}$).
+ * 6. Unwraps stray $...$ containing accented Vietnamese with no LaTeX command (\).
+ * 7. Separates \text{...} / \mathrm{...} containing accented Vietnamese outside $...$ & removes extra \quad/\qquad.
+ * 8. Runs a final delimiter-normalization pass guaranteeing exact single tight `$...$` wrapping with zero inner spaces.
  */
 export function preprocessLatexStringForMathType(content: string): string {
   if (!content) return '';
 
-  // Step 0: Collapse any pre-existing stacked/excess $ delimiters before arrow merging & tokenization
-  const preNormalized = normalizeExcessDollarDelimitersForMathType(sanitizeUtf8ForDocx(content), {
+  // Step 0: Repair corrupted LaTeX tokens, flatten \begin{cases} newlines, and collapse excess `$` / `$\$` / `\$` -> single `$`
+  const sanitizedInput = sanitizeLatexForMathTypeTextRun(content);
+
+  // Wrap any naked \begin{cases}...\end{cases} sitting outside $...$ so it becomes a single `$...$` formula
+  const withCasesWrapped = sanitizedInput.replace(
+    /\\begin\s*\{cases\}[\s\S]*?\\end\s*\{cases\}/g,
+    (match, offset: number) => {
+      const before = sanitizedInput.slice(0, offset);
+      const flat = match.replace(/\r?\n+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+      return countUnescapedDollars(before) % 2 === 0 ? `$${flat}$` : flat;
+    }
+  );
+
+  const preNormalized = normalizeExcessDollarDelimitersForMathType(withCasesWrapped, {
     upgradeStandaloneInline: false,
+    singleDollarOnly: true,
   });
 
   // Step 1: UTF-8 cleanup + merge arrow chains BEFORE per-token processing so ⇔ / \Leftrightarrow never splits
@@ -1404,10 +1523,10 @@ export function preprocessLatexStringForMathType(content: string): string {
   const spaced = ensureSpaceAfterChoiceLabelsBeforeMath(reMerged);
   const processed = spaced
     .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, true)
+      preprocessMathTokenForMathType(inner, false)
     )
     .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, true)
+      preprocessMathTokenForMathType(inner, false)
     )
     .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) =>
       preprocessMathTokenForMathType(inner, false)
@@ -1416,10 +1535,14 @@ export function preprocessLatexStringForMathType(content: string): string {
       preprocessMathTokenForMathType(inner, false)
     );
 
-  // Final pass: collapse any residual excess $ clusters ($$$...$$$, $ $...$ $, etc.) into exact $$...$$ or $...$
-  const finalized = normalizeExcessDollarDelimitersForMathType(processed, {
-    upgradeStandaloneInline: false,
-  });
+  // Final pass: guarantee every formula is wrapped in ONE single tight `$...$` with zero leading/trailing inner spaces
+  const finalized = normalizeExcessDollarDelimitersForMathType(
+    sanitizeLatexForMathTypeTextRun(processed),
+    {
+      upgradeStandaloneInline: false,
+      singleDollarOnly: true,
+    }
+  );
 
   return ensureSpaceAfterChoiceLabelsBeforeMath(finalized);
 }
@@ -1728,20 +1851,24 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
       let domModified = false;
 
       for (const pEl of paragraphs) {
-        const hasDrawingOrObject =
-          pEl.getElementsByTagNameNS('*', 'drawing').length > 0 ||
-          pEl.getElementsByTagNameNS('*', 'pict').length > 0 ||
-          pEl.getElementsByTagNameNS('*', 'object').length > 0;
-
         const segments = collectLineSegments(pEl);
         for (const tNodes of segments) {
           let segmentText = tNodes.map((n) => n.textContent || '').join('');
-          if (!segmentText.includes('$')) continue;
+          if (!segmentText.includes('$') && !/(\\[\\]|lfrac|\\_|\|(?:begin|end|frac|infty|text|lim|sqrt))/.test(segmentText)) {
+            continue;
+          }
 
-          // Replaces standalone line/bullet formula delimiters ($...$, $$...$$, $$$...$$$, $ $...$ $)
-          // with exact tight $$...$$ (never stacking extra $), and collapses any excess $ in inline sentences to $...$.
-          // For paragraphs containing drawings/images, keep inline $...$ (never upgrade to display $$...$$).
-          const edits = collectDollarDelimiterEditsForLine(segmentText, !hasDrawingOrObject);
+          // Final LaTeX hygiene pass inside Word XML text nodes (never escapes \, _, {, }, ^, $)
+          const sanitizedSegment = sanitizeLatexForMathTypeTextRun(segmentText);
+          if (sanitizedSegment !== segmentText) {
+            if (replaceGlobalRange(tNodes, 0, segmentText.length, sanitizedSegment)) {
+              domModified = true;
+              segmentText = tNodes.map((n) => n.textContent || '').join('');
+            }
+          }
+
+          // Collapse all delimiter clusters (`$$`, `$$$`, `$ $`, `$\$`, `\$`) down to exact single tight `$...$`
+          const edits = collectDollarDelimiterEditsForLine(segmentText, false, true);
           if (edits.length > 0) {
             let segmentChanged = false;
             for (let eIdx = edits.length - 1; eIdx >= 0; eIdx--) {
@@ -2038,8 +2165,16 @@ function triggerDirectBlobDownload(blob: Blob, filename: string): void {
 export async function sendDocxBlobToElectronMathType(
   options: SendDocxBlobToElectronOptions
 ): Promise<MathTypeExportAttemptResult> {
-  const exportFn = typeof window !== 'undefined' ? window.electronAPI?.exportMathTypeDocx : undefined;
-  if (typeof exportFn !== 'function') {
+  const modernExportFn =
+    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function'
+      ? window.electronAPI.exportMathType.bind(window.electronAPI)
+      : undefined;
+  const legacyExportFn =
+    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function'
+      ? window.electronAPI.exportMathTypeDocx.bind(window.electronAPI)
+      : undefined;
+
+  if (!modernExportFn && !legacyExportFn) {
     if (options.alreadyMarkedInFlight) {
       endMathTypeBackgroundExport(true);
     }
@@ -2063,6 +2198,8 @@ export async function sendDocxBlobToElectronMathType(
       };
     }
     beginMathTypeBackgroundExport(MATHTYPE_LOADING_MESSAGE);
+  } else {
+    showMathTypeLoadingOverlay(MATHTYPE_LOADING_MESSAGE);
   }
   options.onStatusChange?.(MATHTYPE_LOADING_MESSAGE);
 
@@ -2096,10 +2233,13 @@ export async function sendDocxBlobToElectronMathType(
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const docxBase64 = await blobToBase64(options.docxBlob);
-    const exportPromise = Promise.resolve(
-      exportFn({ docxBase64, fileName: cleanFileName })
-    );
+    const exportPromise: Promise<ElectronMathTypeExportResult> = modernExportFn
+      ? options.docxBlob.arrayBuffer().then((arrayBuffer) =>
+          Promise.resolve(modernExportFn(arrayBuffer, cleanFileName))
+        )
+      : blobToBase64(options.docxBlob).then((docxBase64) =>
+          Promise.resolve(legacyExportFn!({ docxBase64, fileName: cleanFileName }))
+        );
 
     const result =
       timeoutMs > 0
@@ -2118,6 +2258,26 @@ export async function sendDocxBlobToElectronMathType(
           ])
         : await exportPromise;
 
+    if (result?.fallback === true) {
+      hideMathTypeLoadingOverlay();
+      setMathTypeBackgroundState(false, null);
+      options.onStatusChange?.(null);
+      showMathTypeToast({
+        variant: 'info',
+        title: 'Thông báo xuất file Word (MathType)',
+        message: result.message || MATHTYPE_WEB_GUIDE_MESSAGE,
+        durationMs: 10000,
+      });
+      return {
+        handled: true,
+        mode: 'web-latex-docx',
+        success: true,
+        fallback: true,
+        message: result.message,
+        filePath: result.filePath,
+      };
+    }
+
     if (result?.success) {
       setMathTypeBackgroundState(false, null);
       options.onStatusChange?.(null);
@@ -2130,7 +2290,7 @@ export async function sendDocxBlobToElectronMathType(
       };
     }
 
-    const reason = (result?.error || 'lỗi xử lý MathType').trim();
+    const reason = (result?.error || result?.message || 'lỗi xử lý MathType').trim();
     if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
       hideMathTypeLoadingOverlay();
       setMathTypeBackgroundState(false, null);
@@ -2143,7 +2303,7 @@ export async function sendDocxBlobToElectronMathType(
       };
     }
 
-    console.warn('[MathTypeExport] Electron exportMathTypeDocx failed, falling back:', reason);
+    console.warn('[MathTypeExport] Electron MathType export failed, falling back:', reason);
     return await runSafeFallback(reason);
   } catch (err: any) {
     const reason = (err?.message || 'lỗi kết nối Electron').trim();
@@ -2158,7 +2318,7 @@ export async function sendDocxBlobToElectronMathType(
         error: reason,
       };
     }
-    console.error('[MathTypeExport] Electron exportMathTypeDocx threw, falling back:', err);
+    console.error('[MathTypeExport] Electron MathType export threw, falling back:', err);
     return await runSafeFallback(reason);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -2178,15 +2338,18 @@ export interface RunElectronMathTypeOptions {
 }
 
 /**
- * Backward-compatible orchestrator: prefers sending complete docxBase64 when docxBlob is provided.
+ * Backward-compatible orchestrator: prefers sending ArrayBuffer via exportMathType (or legacy docxBase64 via exportMathTypeDocx).
  */
 export async function runElectronMathTypeExportIfAvailable(
   options: RunElectronMathTypeOptions
 ): Promise<MathTypeExportAttemptResult> {
   const available = await checkElectronMathTypeAvailable();
-  const exportFn = typeof window !== 'undefined' ? window.electronAPI?.exportMathTypeDocx : undefined;
+  const hasModernApi =
+    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function';
+  const hasLegacyApi =
+    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function';
 
-  if (!available || typeof exportFn !== 'function') {
+  if (!available || (!hasModernApi && !hasLegacyApi)) {
     return {
       handled: false,
       mode: 'web-latex-docx',

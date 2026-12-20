@@ -1051,7 +1051,7 @@ export function CompetencyMatrixModal({
                   >
                     <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
                     <div>
-                      <div className="font-bold">Xuất chuẩn MathType (.docx)</div>
+                      <div className="font-bold">Xuất Word (MathType)</div>
                       <div className="text-[10px] text-slate-500">Tự động chuyển MathType (Electron) hoặc LaTeX Toggle TeX</div>
                     </div>
                   </button>
@@ -3564,7 +3564,7 @@ export function CompetencyMatrixInlineView({
                 >
                   <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
                   <div>
-                    <div className="font-bold">Xuất chuẩn MathType (.docx)</div>
+                    <div className="font-bold">Xuất Word (MathType)</div>
                     <div className="text-[10px] text-slate-500">Tự động convert MathType (Electron) hoặc LaTeX Toggle TeX</div>
                   </div>
                 </button>
