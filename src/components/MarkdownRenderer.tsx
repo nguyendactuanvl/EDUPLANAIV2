@@ -23,6 +23,7 @@ import { rehypeSanitizeEventHandlers, cleanProps, cleanMathAndUnwrapHeadings, fi
 import { TikzRenderer, getTikzSvg, extractLocalQuestionContext } from './TikzRenderer';
 import { convertBbtTableToSvg, unflattenMarkdownTables } from '../lib/bbtRenderer';
 import { resolveRealWorldFiguresInText } from '../lib/realWorldMathVisuals';
+import { resolveGeometryFiguresInText } from '../lib/geometryDiagramRenderer';
 import { MathView, preprocessMath, wrapRawSvgBlocks } from './MathView';
 import { 
   fixMath, 
@@ -922,7 +923,7 @@ export const MarkdownRenderer = React.memo(({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const processedContent = useMemo(() => {
-    const preResolvedInput = resolveRealWorldFiguresInText(String(content || ''), false);
+    const preResolvedInput = resolveGeometryFiguresInText(resolveRealWorldFiguresInText(String(content || ''), false), false);
     const { masked: mediaSafeInput, tokens: mediaTokens } = protectHtmlMediaTags(preResolvedInput);
     // Normalize math text without running worksheet-only section manglers when rendering lesson plans or PDF-to-Word
     let res = skipWorksheetFormatting
@@ -1034,8 +1035,8 @@ export const MarkdownRenderer = React.memo(({
       }
     });
 
-    // Resolve parametric real-world math illustration specs into exact SVG wrappers
-    res = resolveRealWorldFiguresInText(res);
+    // Resolve parametric real-world & exact geometry illustration specs into SVG wrappers
+    res = resolveGeometryFiguresInText(resolveRealWorldFiguresInText(res), false);
 
     // Wrap raw <svg> blocks safely
     res = wrapRawSvgBlocks(res);

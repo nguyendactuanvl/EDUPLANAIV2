@@ -4968,8 +4968,57 @@ ${questionSummary ? `\nVăn bản đã OCR trên trang để bạn đối chiế
   });
 });
 
-const buildSolveExercisePrompt = (isEnglish: boolean, hasCroppedImage: boolean): string =>
-  isEnglish
+const buildSolveExercisePrompt = (isEnglish: boolean, hasCroppedImage: boolean, imoMode = false): string =>
+  isEnglish && imoMode
+    ? `You are an International Mathematical Olympiad (IMO) Gold Medalist, Problem Selection Committee member, and Olympiad coach writing publication-grade official solutions in rigorous academic English.
+Below is an Olympiad / IMO-level mathematics problem (or problem set) uploaded by a teacher.
+
+REQUIREMENTS:
+1. Carefully read and transcribe EVERY problem completely and accurately in English, preserving all mathematical hypotheses, quantifiers, domains, and conditions.
+2. Format the output cleanly into 2 top-level H2 Markdown sections:
+
+## Problem Statement
+[Exact academic transcription of the problem(s) in English]
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐỀ_BÀI]' : ''}
+
+## Detailed Solution
+${hasCroppedImage ? '[HÌNH_ẢNH_ĐÁP_ÁN]\n' : ''}[For EACH problem, strictly follow the IMO Official / Shortlist publication structure below:]
+
+### 1. Answer / Main Conclusion
+- If the problem asks to find all values, functions, constants, or configurations, state the **exact final answer** clearly upfront (bolded).
+- If the problem is a proof ("Prove that..." / "Show that..."), state the core target assertion succinctly.
+
+### 2. Geometric Diagram *(MANDATORY whenever the problem involves Euclidean, projective, analytic, 3D, or combinatorial geometry; OMIT this subsection for purely non-geometric problems)*
+- Emit a single-line \`[GEOM_FIG:{...}]\` JSON tag representing the exact geometric configuration with ALL vertices, circles, tangents, auxiliary points, intersections, reflections, feet of perpendiculars, right-angle marks, and angle chases used in the proof (you may include a second \`[GEOM_FIG:{...}]\` if a secondary auxiliary view clarifies the proof).
+- Prefer exact symbolic constructions (\`midpoint\`, \`foot\`, \`centroid\`, \`intersect\`, \`circumcenter\`, \`incenter\`, \`orthocenter\`, \`parallelogram\`, \`ratio\`, \`reflect\`, \`rotate\`) so coordinates are computed to 100% precision. Use pure valid JSON (double quotes, decimals like \`1.732\`, NO trailing commas, NO \`$\` inside JSON, NO backticks wrapping the tag).
+- **2D Olympiad Geometry example**:
+  \`[GEOM_FIG:{"mode":"2d","title":"Configuration of triangle ABC with circumcircle and orthocenter H","points":[{"id":"A","x":1.2,"y":3.6},{"id":"B","x":0,"y":0},{"id":"C","x":4.8,"y":0},{"id":"H","kind":"orthocenter","of":["A","B","C"],"color":"#dc2626"},{"id":"D","kind":"foot","point":"A","line":["B","C"],"color":"#dc2626"},{"id":"O","kind":"circumcenter","of":["A","B","C"],"color":"#2563eb"}],"polygons":[{"points":["A","B","C"],"fill":"rgba(37,99,235,0.06)","stroke":"#0f172a"}],"segments":[{"from":"A","to":"D","style":"aux"},{"from":"O","to":"H","style":"highlight"}],"rightAngles":[{"vertex":"D","p1":"A","p2":"C"}],"circles":[{"circumcircleOf":["A","B","C"],"color":"#2563eb"}]}]\`
+- **3D Geometry example**: use \`"mode":"3d"\` with \`solid.kind\` (\`pyramid_sa\`, \`pyramid_regular\`, \`tetrahedron\`, \`prism_tri\`, \`box\`, \`cube\`, \`cone\`, \`cylinder\`, \`sphere\`) or explicit \`points\` + \`faces\` (engine auto-computes dashed hidden edges) or \`axes3d\`.
+- Never hand-write raw \`<svg>\` pixels when \`[GEOM_FIG:{...}]\` applies.
+
+### 3. Intuition & Key Strategy
+- Concisely explain the motivating observation behind the proof (e.g., extremal principle, invariant/monovariant, phantom point / inversion / radical axis / spiral similarity, Vieta jumping / LTE / bounding, functional equation substitution, smoothing, or construction + bound).
+
+### 4. Claims & Lemmas
+- Break the core technical steps into clean, self-contained **Claim 1**, **Claim 2**, ... (or **Lemma 1**, ...), each with a crisp bold statement followed immediately by its complete **Proof of Claim**.
+
+### 5. Complete Rigorous Proof
+- Deliver a watertight, 7/7 IMO-marking-scheme proof assembling the claims into a complete deduction:
+  * Explicitly check all base cases, boundary/degenerate cases, configuration/order issues, and **equality cases** (for inequalities) or **verification that every claimed solution actually satisfies the problem** (for functional equations, number theory, and combinatorics).
+  * Cite classical theorems accurately by name when used (e.g., *Power of a Point*, *Pascal's Theorem*, *Radical Axis Theorem*, *Lifting The Exponent (LTE)*, *Chinese Remainder Theorem*, *Jensen's / Cauchy–Schwarz / Hölder's Inequality*, *Hall's Marriage Theorem*, *Turán's Theorem*).
+  * Conclude the proof cleanly with $\\square$.
+
+### 6. Alternative Approach & Remarks
+- Briefly sketch an alternative Olympiad method (e.g., complex numbers, barycentric coordinates, projective geometry, inductive construction, or dual bound) and note 1–2 common pitfalls/edge cases to watch out for.
+
+STRICT RULES:
+- Write 100% in polished, formal academic English (ZERO Vietnamese text or labels).
+- Enclose ALL mathematical formulas, expressions, symbols, and standalone variables ($x$, $y$, $n$, $k$, $p$, $a$, $b$, $f$, $P$, $Q$) in \`$...$\` (inline) or \`$$...$$\` (display). Always use \`\\frac{a}{b}\` (never \`\\dfrac\`).
+- NEVER output scratchpad chatter ("Wait...", "Let me recheck...", "Actually that failed..."). Present only the verified, final, watertight Olympiad solution.
+${hasCroppedImage
+  ? `- An attached cropped image is provided: keep \`[HÌNH_ẢNH_ĐỀ_BÀI]\` in \`## Problem Statement\` and \`[HÌNH_ẢNH_ĐÁP_ÁN]\` at the top of \`## Detailed Solution\`.`
+  : `- If the uploaded PDF/image contains an original visual diagram (not a numeric table), preserve it in \`## Problem Statement\` via \`[CROP_FIG page=1 box_2d=[ymin,xmin,ymax,xmax] desc="Short description"]\`. Keep any \`[DOCX_IMG_N]\` tokens verbatim.`}`
+    : isEnglish
     ? `You are an expert international Mathematics & Olympiad teacher fluent in academic English. Below is a mathematics problem, competition exam paper, or study document uploaded by a teacher.
 REQUIREMENTS:
 1. Carefully read and transcribe ALL problems/questions from the uploaded file/image (if it is a multi-page or multi-question paper such as PART I Multiple Choice and PART II Write Answers, transcribe and solve EVERY SINGLE QUESTION completely—do NOT skip, summarize, or omit any question).
@@ -5000,7 +5049,17 @@ ${hasCroppedImage
    - Do NOT invent TikZ code to redraw an existing figure from the uploaded PDF/image — preserve the original figure via \`[CROP_FIG ...]\`.
    - If the input text comes from a Word (.docx) file containing \`[DOCX_IMG_N]\` tokens, keep each \`[DOCX_IMG_N]\` token verbatim in its matching question.`}
    - Analyze any geometric labels, dimensions, coordinates, vertices, or asymptotes shown in the figure accurately.
-   - For variation tables (if needed), draw a clean Markdown Table ($x$, $y'$, $y$ with arrows $\\nearrow$, $\\searrow$).`
+   - For variation tables (if needed), draw a clean Markdown Table ($x$, $y'$, $y$ with arrows $\\nearrow$, $\\searrow$).
+7. [EXACT SOLUTION GEOMETRY DIAGRAMS — MANDATORY FOR EVERY GEOMETRY PROBLEM]:
+   - Whenever ANY problem involves **plane geometry** (triangles, quadrilaterals, circles, altitudes, medians, tangents, cyclic quads, $Oxy$ coordinates) OR **solid geometry** (pyramids, tetrahedra, prisms, cubes, boxes, cones, cylinders, spheres, cross-sections, distances, angles, $Oxyz$), you **MUST** include a single-line \`[GEOM_FIG:{...}]\` JSON tag inside \`## Detailed Solution\` (right before the proof/calculation steps for that question; max 2 diagrams per problem if a second 2D cross-section view clarifies the proof).
+   - **CRITICAL**: Include ALL vertices, auxiliary construction lines, feet of perpendiculars, midpoints, intersections, cross-sections, right-angle marks, angle arcs, equal-segment ticks, and exact labels used in your solution! Prefer symbolic constructions (\`midpoint\`, \`foot\`, \`centroid\`, \`intersect\`, \`circumcenter\`, \`incenter\`, \`orthocenter\`, \`parallelogram\`, \`ratio\`, \`reflect\`) so coordinates are computed to 100% precision. Use pure valid JSON (double quotes, decimals like \`1.732\` instead of formulas, NO trailing commas, NO \`$\` inside JSON, NO backticks wrapping the tag).
+   - **2D Plane / $Oxy$ example** (exact altitude, midpoint, right angle, circumcircle):
+     \`[GEOM_FIG:{"mode":"2d","title":"Triangle ABC with altitude AH","points":[{"id":"A","x":0,"y":3},{"id":"B","x":0,"y":0},{"id":"C","x":4,"y":0},{"id":"H","kind":"foot","point":"B","line":["A","C"],"color":"#dc2626"},{"id":"M","kind":"midpoint","of":["A","C"]}],"polygons":[{"points":["A","B","C"],"fill":"rgba(37,99,235,0.08)","stroke":"#0f172a"}],"segments":[{"from":"B","to":"H","style":"aux","label":"h"}],"rightAngles":[{"vertex":"B","p1":"A","p2":"C"},{"vertex":"H","p1":"B","p2":"A"}],"circles":[{"circumcircleOf":["A","B","C"],"style":"dashed","color":"#2563eb"}]}]\`
+   - **3D Solid example** (preset solids auto-compute exact dashed hidden edges: \`pyramid_sa\`, \`pyramid_regular\`, \`pyramid_parallelogram\`, \`pyramid_trapezoid\`, \`tetrahedron\`, \`pyramid_tri_sa\`, \`pyramid_tri_regular\`, \`prism_tri\`, \`box\`, \`cube\`, \`cone\`, \`cylinder\`, \`sphere\`):
+     \`[GEOM_FIG:{"mode":"3d","title":"Pyramid S.ABCD with SA ⊥ (ABCD)","solid":{"kind":"pyramid_sa","a":4.5,"b":3.2,"h":4.5,"labels":["S","A","B","C","D"]},"points":[{"id":"M","kind":"midpoint","of":["S","C"],"color":"#dc2626"},{"id":"H","kind":"foot","point":"A","line":["S","B"],"color":"#dc2626"}],"segments":[{"from":"A","to":"H","style":"aux"},{"from":"A","to":"M","style":"dashed","color":"#dc2626"}],"polygons":[{"points":["A","M","D"],"fill":"rgba(220,38,38,0.10)","stroke":"#dc2626"}],"rightAngles":[{"vertex":"H","p1":"A","p2":"S"}]}]\`
+   - **3D $Oxyz$ example**: use \`"axes3d":{"show":true,"dropLines":true}\` with exact coordinates \`[{"id":"A","x":2,"y":3,"z":4}]\`, \`"segments"\`, \`"polygons"\`, \`"angles"\`.
+   - For \`cone\`, \`cylinder\`, \`sphere\`, pass \`"solid":{"kind":"cone","r":3,"h":4,"rLabel":"r = 3","hLabel":"h = 4"}\` (use \`"sectionRatio":0.55,"sectionLabel":"(P)"\` for sphere cutting planes).
+   - Never hand-write raw \`<svg>\` pixels for geometry when \`[GEOM_FIG:{...}]\` can represent it! Never emit \`[GEOM_FIG:{...}]\` for non-geometry algebra/calculus/statistics problems.`
     : `Bạn là một giáo viên xuất sắc. Dưới đây là bài tập hoặc tài liệu học sinh đưa ra.
 YÊU CẦU:
 1. Đọc kỹ nội dung bài tập từ file/ảnh (nếu là đề nhiều câu, hãy trích xuất và giải ĐẦY ĐỦ tất cả các câu).
@@ -5028,7 +5087,19 @@ ${hasCroppedImage
 - TUYỆT ĐỐI KHÔNG tự vẽ lại bằng TikZ hay bỏ qua hình vẽ/đồ thị đã có sẵn trong file gốc — phải dùng thẻ \`[CROP_FIG ...]\` để hệ thống cắt nguyên bản hình sắc nét từ tài liệu gốc.
 - Nếu đầu vào là văn bản Word (.docx) có sẵn thẻ \`[DOCX_IMG_1]\`, \`[DOCX_IMG_2]\`...: BẮT BUỘC giữ nguyên các thẻ này đúng vị trí câu hỏi tương ứng.`}
 - Trong lời giải: Khai thác chi tiết các tọa độ điểm đặc biệt, giao điểm, đỉnh, tiệm cận, đường nét trên đồ thị/hình ảnh.
-- BẢNG BIẾN THIÊN (BBT): BẮT BUỘC vẽ bằng Markdown Table chuẩn trực quan (hàng $x$, $y'$, $y$ kèm mũi tên $\\nearrow$, $\\searrow$, dấu $+$, $-$, $0$, cực trị, tuyệt đối không để trống).`;
+- BẢNG BIẾN THIÊN (BBT): BẮT BUỘC vẽ bằng Markdown Table chuẩn trực quan (hàng $x$, $y'$, $y$ kèm mũi tên $\\nearrow$, $\\searrow$, dấu $+$, $-$, $0$, cực trị, tuyệt đối không để trống).
+7. [HÌNH VẼ HÌNH HỌC MINH HỌA CHÍNH XÁC 100% — BẮT BUỘC CHO MỌI BÀI HÌNH HỌC]:
+- Với MỌI bài tập liên quan đến **hình học phẳng** (tam giác, tứ giác, đường tròn, tiếp tuyến, đường cao, trung tuyến, nội/ngoại tiếp, hình học $Oxy$) HOẶC **hình học không gian** (hình chóp, tứ diện, lăng trụ, lập phương, hình hộp, nón, trụ, cầu, thiết diện, khoảng cách, góc giữa đường–mặt/nhị diện, tọa độ $Oxyz$), BẮT BUỘC chèn 1 thẻ \`[GEOM_FIG:{...}]\` (trên 1 dòng JSON hợp lệ duy nhất) ở đầu phần \`## Lời giải chi tiết\` (ngay trước các bước biến đổi của câu đó; tối đa 2 hình nếu cần thêm hình cắt phẳng 2D minh họa riêng!).
+- **ĐẢM BẢO KHỚP 100% LỜI GIẢI**: Hình PHẢI thể hiện đầy đủ tên đỉnh, kích thước/nhãn cạnh, đường phụ kẻ thêm trong lời giải (màu đỏ \`"style":"aux"\`), chân đường cao, trung điểm, giao điểm, thiết diện tô màu mờ, ký hiệu góc vuông (chính xác 90° / hình bình hành phối cảnh 3D), cung góc kèm số đo, vạch bằng nhau (\`"ticks":1|2\`), và nét đứt chuẩn xác cho mọi cạnh khuất!
+- **ƯU TIÊN PHÉP DỰNG HÌNH TỰ ĐỘNG** để hệ thống tính tọa độ chính xác tuyệt đối: \`midpoint\`, \`ratio\`, \`centroid\`, \`foot\` (chân đường vuông góc lên \`line\` hoặc \`plane\`), \`intersect\`, \`circumcenter\`, \`incenter\`, \`orthocenter\`, \`parallelogram\`, \`reflect\`, \`rotate\`.
+- **QUY TẮC JSON NGHIÊM NGẶT**: Dùng dấu nháy kép \`"\`, số thực dùng dấu chấm \`.\` (VD \`1.732\` thay vì viết công thức \`sqrt(3)\`), KHÔNG dấu phẩy thừa cuối mảng/object, KHÔNG đặt \`$\` bên trong JSON, KHÔNG bọc thẻ bằng dấu backtick \` \` \`.
+- **Mẫu 1 — Hình học phẳng 2D / $Oxy$** (thêm \`"axes":{"show":true,"grid":true}\` nếu là tọa độ $Oxy$):
+  \`[GEOM_FIG:{"mode":"2d","title":"Tam giác ABC vuông tại B, đường cao BH","points":[{"id":"A","x":0,"y":3},{"id":"B","x":0,"y":0},{"id":"C","x":4,"y":0},{"id":"H","kind":"foot","point":"B","line":["A","C"],"color":"#dc2626"},{"id":"M","kind":"midpoint","of":["A","C"]}],"polygons":[{"points":["A","B","C"],"fill":"rgba(37,99,235,0.08)","stroke":"#0f172a"}],"segments":[{"from":"B","to":"H","style":"aux","label":"BH"}],"rightAngles":[{"vertex":"B","p1":"A","p2":"C"},{"vertex":"H","p1":"B","p2":"A"}],"circles":[{"circumcircleOf":["A","B","C"],"style":"dashed","color":"#2563eb"}]}]\`
+- **Mẫu 2 — Hình học không gian 3D** (hệ thống tự tính nét đứt cạnh khuất 100%! Các mẫu \`solid.kind\`: \`pyramid_sa\`, \`pyramid_regular\`, \`pyramid_parallelogram\`, \`pyramid_trapezoid\`, \`tetrahedron\`, \`pyramid_tri_sa\`, \`pyramid_tri_regular\`, \`prism_tri\`, \`box\`, \`cube\`, \`cone\`, \`cylinder\`, \`sphere\`):
+  \`[GEOM_FIG:{"mode":"3d","title":"Hình chóp S.ABCD có SA ⊥ (ABCD)","solid":{"kind":"pyramid_sa","a":4.5,"b":3.2,"h":4.5,"labels":["S","A","B","C","D"]},"points":[{"id":"M","kind":"midpoint","of":["S","C"],"color":"#dc2626"},{"id":"H","kind":"foot","point":"A","line":["S","B"],"color":"#dc2626"}],"segments":[{"from":"A","to":"H","style":"aux"},{"from":"A","to":"M","style":"dashed","color":"#dc2626"}],"polygons":[{"points":["A","M","D"],"fill":"rgba(220,38,38,0.10)","stroke":"#dc2626"}],"rightAngles":[{"vertex":"H","p1":"A","p2":"S"}]}]\`
+- **Mẫu 3 — Tọa độ $Oxyz$**: dùng \`"axes3d":{"show":true,"dropLines":true}\` kèm tọa độ thực \`[{"id":"A","x":2,"y":3,"z":4},{"id":"B","x":4,"y":1,"z":0}]\`, \`"segments"\`, \`"polygons"\`, \`"angles"\`.
+- **Mẫu 4 — Nón / Trụ / Cầu**: dùng \`"solid":{"kind":"cone","r":3,"h":4,"rLabel":"r = 3","hLabel":"h = 4"}\` (hoặc \`cylinder\`, \`sphere\` kèm \`"sectionRatio":0.55,"sectionLabel":"(P)"\` nếu có mặt phẳng cắt mặt cầu).
+- TUYỆT ĐỐI KHÔNG tự viết thẻ \`<svg>\` thủ công khi có thể dùng \`[GEOM_FIG:{...}]\`. KHÔNG chèn \`[GEOM_FIG:{...}]\` cho bài đại số/giải tích/thống kê thuần túy không liên quan hình học.`;
 
 app.all("/api/solve-exercise", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -5044,8 +5115,9 @@ app.all("/api/solve-exercise", async (req, res) => {
     return keepAliveExecute(req, res, async () => {
 
       const files = resolveFiles(req.body);
-      let { croppedImage, croppedImageFileId, language = 'vi' } = req.body || {};
+      let { croppedImage, croppedImageFileId, language = 'vi', imoMode = false } = req.body || {};
       const isEnglish = language === 'en';
+      const isImo = isEnglish && Boolean(imoMode);
       if (croppedImageFileId && chunkStore.has(croppedImageFileId)) {
         const entry = chunkStore.get(croppedImageFileId)!;
         croppedImage = entry.chunks.join('');
@@ -5068,12 +5140,12 @@ app.all("/api/solve-exercise", async (req, res) => {
         throw new Error(isEnglish ? "Please upload an exercise file or image." : "Vui lòng tải lên tệp bài tập hoặc ảnh đề bài.");
       }
 
-      const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage));
+      const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage), isImo);
 
       const response = await generateWithFallback(req, {
-        fastMode: true,
+        fastMode: !isImo,
         preferStream: true,
-        timeoutMs: 90000,
+        timeoutMs: isImo ? 120000 : 90000,
         preferredModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'],
         contents: [
           {
@@ -5086,7 +5158,11 @@ app.all("/api/solve-exercise", async (req, res) => {
             ]
           }
         ],
-        config: isEnglish ? {
+        config: isImo ? {
+          maxOutputTokens: 32768,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          systemInstruction: `You are an IMO Gold Medalist and Olympiad Problem Selection Committee member. Write 100% rigorous, publication-grade official IMO solutions in academic English following the exact requested sections. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $n$, $p$, $a$, $b$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
+        } : isEnglish ? {
           maxOutputTokens: 32768,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction: `You are an expert international Mathematics & STEM educator. You MUST solve all problems and write all explanations, headings, and final answers 100% in clear academic English. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $m$, $a$, $b$, $S$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
@@ -5145,8 +5221,9 @@ app.all("/api/solve-exercise-stream", async (req, res) => {
 
   try {
     const files = resolveFiles(req.body);
-    let { croppedImage, croppedImageFileId, language = 'vi' } = req.body || {};
+    let { croppedImage, croppedImageFileId, language = 'vi', imoMode = false } = req.body || {};
     const isEnglish = language === 'en';
+    const isImo = isEnglish && Boolean(imoMode);
     if (croppedImageFileId && chunkStore.has(croppedImageFileId)) {
       const entry = chunkStore.get(croppedImageFileId)!;
       croppedImage = entry.chunks.join('');
@@ -5169,7 +5246,7 @@ app.all("/api/solve-exercise-stream", async (req, res) => {
       return res.status(400).json({ error: isEnglish ? "Please upload an exercise file or image." : "Vui lòng tải lên tệp bài tập hoặc ảnh đề bài." });
     }
 
-    const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage));
+    const prompt = buildSolveExercisePrompt(isEnglish, Boolean(croppedImage), isImo);
 
     const parts = [
       ...(await processFilesForAI(fileList)),
@@ -5181,10 +5258,12 @@ app.all("/api/solve-exercise-stream", async (req, res) => {
       contents: [{ role: 'user', parts }],
       config: {
         maxOutputTokens: 32768,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: isEnglish
-          ? `You are an expert international Mathematics & STEM educator. Solve all problems and write all explanations, headings, and final answers 100% in clear academic English. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $m$, $a$, $b$, $S$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
-          : `Bạn là chuyên gia Toán học và Khảo thí GDPT 2018. Giải bài tập chính xác, trình bày mạch lạc theo Markdown với 2 mục "## Đề bài" và "## Lời giải chi tiết". Bọc 100% công thức, ký hiệu và biến số đơn lẻ ($x$, $y$, $m$, $a$, $b$, $S$) trong $...$ hoặc $$...$$. Luôn dùng \\frac thay cho \\dfrac.`
+        thinkingConfig: { thinkingLevel: isImo ? ThinkingLevel.HIGH : ThinkingLevel.LOW },
+        systemInstruction: isImo
+          ? `You are an IMO Gold Medalist and Olympiad Problem Selection Committee member. Write 100% rigorous, publication-grade official IMO solutions in academic English following the exact requested sections. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $n$, $p$, $a$, $b$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
+          : isEnglish
+            ? `You are an expert international Mathematics & STEM educator. Solve all problems and write all explanations, headings, and final answers 100% in clear academic English. Enclose ALL mathematical formulas, symbols, and single variables ($x$, $y$, $m$, $a$, $b$, $S$) in $...$ or $$...$$. Always use \\frac instead of \\dfrac.`
+            : `Bạn là chuyên gia Toán học và Khảo thí GDPT 2018. Giải bài tập chính xác, trình bày mạch lạc theo Markdown với 2 mục "## Đề bài" và "## Lời giải chi tiết". Bọc 100% công thức, ký hiệu và biến số đơn lẻ ($x$, $y$, $m$, $a$, $b$, $S$) trong $...$ hoặc $$...$$. Luôn dùng \\frac thay cho \\dfrac.`
       }
     });
   } catch (err: any) {

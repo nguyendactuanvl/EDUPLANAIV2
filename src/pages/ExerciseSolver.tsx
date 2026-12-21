@@ -329,6 +329,7 @@ export function ExerciseSolver() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [solveLanguage, setSolveLanguage] = useState<'vi' | 'en'>('vi');
+  const [isImoMode, setIsImoMode] = useState(false);
   const [showTextInput, setShowTextInput] = useState(false);
   const [pastedProblemText, setPastedProblemText] = useState('');
 
@@ -992,7 +993,8 @@ export function ExerciseSolver() {
       const requestBody = JSON.stringify({
         files: filesPayload,
         croppedImage: croppedImageForAi,
-        language: solveLanguage
+        language: solveLanguage,
+        imoMode: solveLanguage === 'en' && isImoMode
       });
 
       let newSolution = '';
@@ -1021,10 +1023,15 @@ export function ExerciseSolver() {
                 const now = performance.now();
                 if (now - lastPaintAt >= 180) {
                   lastPaintAt = now;
-                  const cleanPreview = accumulated.replace(
-                    /`?\\?\[CROP_FIG\b[^\r\n]*/gi,
-                    solveLanguage === 'en' ? '*(Extracting original figure...)*' : '*(Đang trích xuất hình ảnh gốc...)*'
-                  );
+                  const cleanPreview = accumulated
+                    .replace(
+                      /`?\\?\[CROP_FIG\b[^\r\n]*/gi,
+                      solveLanguage === 'en' ? '*(Extracting original figure...)*' : '*(Đang trích xuất hình ảnh gốc...)*'
+                    )
+                    .replace(
+                      /`?\[GEOM_FIG\s*:\s*\{(?![^\n]*\}\s*\]`?)[\s\S]*$/gi,
+                      solveLanguage === 'en' ? '\n\n*(Drawing exact geometry diagram...)*\n\n' : '\n\n*(Đang dựng hình vẽ hình học chính xác...)*\n\n'
+                    );
                   setSolution(cleanPreview);
                 }
               }
@@ -1106,7 +1113,7 @@ export function ExerciseSolver() {
       setPreVerifyBackup(null);
       setWasAutoCorrected(false);
       setRevealedHintCount(1);
-      const historyPrefix = solveLanguage === 'en' ? '[English Math] ' : '';
+      const historyPrefix = solveLanguage === 'en' ? (isImoMode ? '[IMO English Math] ' : '[English Math] ') : '';
       saveToHistory({
         type: "GBT",
         grade: 0,
@@ -2023,11 +2030,39 @@ export function ExerciseSolver() {
           </div>
 
           {solveLanguage === 'en' && (
-            <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5">
-              <Globe className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <p className="leading-relaxed">
-                <b>Chế độ Toán Tiếng Anh (English Math):</b> Thầy/cô tải lên đề thi hoặc bài tập Toán bằng Tiếng Anh (PDF nhiều trang, ảnh chụp, Word hoặc dán chữ). AI sẽ trích xuất đề bài và viết <b>100% lời giải chi tiết bằng Tiếng Anh học thuật chuẩn</b> kèm công thức LaTeX sắc nét.
-              </p>
+            <div className="space-y-2.5">
+              <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2.5">
+                <Globe className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <b>Chế độ Toán Tiếng Anh (English Math):</b> Thầy/cô tải lên đề thi hoặc bài tập Toán bằng Tiếng Anh (PDF nhiều trang, ảnh chụp, Word hoặc dán chữ). AI sẽ trích xuất đề bài và viết <b>100% lời giải chi tiết bằng Tiếng Anh học thuật chuẩn</b> kèm công thức LaTeX sắc nét.
+                </p>
+              </div>
+
+              <label
+                className={`flex items-start gap-3 px-4 py-3 rounded-xl border transition-all cursor-pointer select-none ${
+                  isImoMode
+                    ? 'bg-amber-50 border-amber-400 shadow-2xs ring-1 ring-amber-300/60'
+                    : 'bg-white border-slate-200 hover:border-amber-300 hover:bg-amber-50/40'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isImoMode}
+                  onChange={(e) => setIsImoMode(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-bold text-slate-900">Toán IMO (Olympic Quốc tế / Olympiad Level)</span>
+                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-amber-100 text-amber-800 border border-amber-300">
+                      Cấu trúc chuẩn IMO
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Kích hoạt suy luận chuyên sâu và trình bày lời giải theo cấu trúc chuẩn Olympic Toán học (<b>Answer / Conclusion → Hình vẽ hình học chính xác → Intuition &amp; Key Strategy → Claims &amp; Lemmas → Complete Rigorous Proof → Alternative Approach &amp; Remarks</b>).
+                  </p>
+                </div>
+              </label>
             </div>
           )}
         </div>
@@ -2452,15 +2487,21 @@ export function ExerciseSolver() {
                     <button 
                       type="button"
                       className={`px-6 py-2.5 text-white font-semibold rounded-lg flex items-center gap-2 transition-colors shadow-sm text-sm ${
-                        solveLanguage === 'en' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+                        solveLanguage === 'en'
+                          ? (isImoMode ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700')
+                          : 'bg-blue-600 hover:bg-blue-700'
                       }`}
                       onClick={handleSolve}
                       disabled={isUploading || isAnalyzingMistakes || isGeneratingCustomSimilar}
                     >
                       {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                       {isUploading
-                        ? (solveLanguage === 'en' ? 'Đang phân tích & giải bằng Tiếng Anh...' : 'Đang phân tích & giải bài...')
-                        : (solveLanguage === 'en' ? 'Giải Toán Tiếng Anh Ngay' : 'Giải Bài Tập Ngay')}
+                        ? (solveLanguage === 'en'
+                            ? (isImoMode ? 'Đang suy luận & giải chuẩn IMO...' : 'Đang phân tích & giải bằng Tiếng Anh...')
+                            : 'Đang phân tích & giải bài...')
+                        : (solveLanguage === 'en'
+                            ? (isImoMode ? 'Giải Toán IMO (Tiếng Anh)' : 'Giải Toán Tiếng Anh Ngay')
+                            : 'Giải Bài Tập Ngay')}
                     </button>
                     </div>
                   </div>
@@ -2756,10 +2797,15 @@ export function ExerciseSolver() {
                 </button>
                 <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2 flex-wrap">
                   <Sparkles className="w-5 h-5 text-blue-600" />
-                  <span>{solveLanguage === 'en' ? 'Detailed Solution (English Math)' : 'Lời giải chi tiết'}</span>
+                  <span>{solveLanguage === 'en' ? (isImoMode ? 'IMO Olympiad Solution (English)' : 'Detailed Solution (English Math)') : 'Lời giải chi tiết'}</span>
                   {solveLanguage === 'en' && (
                     <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
                       🇬🇧 English Math
+                    </span>
+                  )}
+                  {solveLanguage === 'en' && isImoMode && (
+                    <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                      🏆 Toán IMO
                     </span>
                   )}
                 </h3>

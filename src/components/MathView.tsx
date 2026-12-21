@@ -8,6 +8,7 @@ import { convertBbtTableToSvg, unflattenMarkdownTables } from '../lib/bbtRendere
 import { TikzRenderer, getTikzSvg, extractLocalQuestionContext } from './TikzRenderer';
 import { typesetMathJax, safeMarkdownUrlTransform } from './MarkdownRenderer';
 import { resolveRealWorldFiguresInText, isEmptyCoordinateAxesSvg } from '../lib/realWorldMathVisuals';
+import { resolveGeometryFiguresInText } from '../lib/geometryDiagramRenderer';
 
 interface MathViewProps {
   content?: string | null;
@@ -58,15 +59,15 @@ export function preprocessMath(
   options?: { preserveOriginalNumbering?: boolean; disableAutoBbtSvg?: boolean }
 ): string {
   if (!raw) return '';
-  // 0. Chuyển đổi các khối [REALWORLD_FIG:{...}] và fenced ```svg``` thành <svg-wrapper> TRƯỚC khi bảo vệ thẻ media và tiền xử lý toán học
-  const preResolved = resolveRealWorldFiguresInText(String(raw), false);
+  // 0. Chuyển đổi các khối [GEOM_FIG:{...}], [REALWORLD_FIG:{...}] và fenced ```svg``` thành <svg-wrapper> TRƯỚC khi bảo vệ thẻ media và tiền xử lý toán học
+  const preResolved = resolveGeometryFiguresInText(resolveRealWorldFiguresInText(String(raw), false), false);
   const { masked: mediaSafeRaw, tokens: mediaTokens } = protectHtmlMediaTags(preResolved);
   let s = preprocessMathText(mediaSafeRaw, {
     preserveOriginalNumbering: options?.preserveOriginalNumbering,
   });
 
-  // 0b. Chạy lại một lượt dự phòng nếu bước trên sinh thêm thẻ [REALWORLD_FIG:{...}]
-  s = resolveRealWorldFiguresInText(s, false);
+  // 0b. Chạy lại một lượt dự phòng nếu bước trên sinh thêm thẻ [GEOM_FIG:{...}] hoặc [REALWORLD_FIG:{...}]
+  s = resolveGeometryFiguresInText(resolveRealWorldFiguresInText(s, false), false);
 
   // 1. Chuyển đổi trực tiếp các BẢNG BIẾN THIÊN (BBT) Markdown table sang <svg-wrapper>
   s = unflattenMarkdownTables(s);

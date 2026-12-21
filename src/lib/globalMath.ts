@@ -169,7 +169,7 @@ const decodePuaIndex = (encoded: string): number =>
 export function protectHtmlMediaTags(text: string): { masked: string; tokens: string[] } {
   const tokens: string[] = [];
   if (!text) return { masked: text, tokens };
-  const hasRealWorldFig = /REALWORLD_FIG\s*:/i.test(text);
+  const hasRealWorldFig = /(?:REALWORLD_FIG|GEOM_FIG)\s*:/i.test(text);
   const hasMediaTag = text.includes('<img') || text.includes('<svg-wrapper') || text.includes('<tikz-diagram') || text.includes('<IMG');
   if (!hasRealWorldFig && !hasMediaTag) {
     return { masked: text, tokens };
@@ -177,9 +177,9 @@ export function protectHtmlMediaTags(text: string): { masked: string; tokens: st
 
   let working = text;
 
-  // Mask balanced [REALWORLD_FIG:{...}] tags (including optional backticks or stray $ wrappers)
+  // Mask balanced [REALWORLD_FIG:{...}] and [GEOM_FIG:{...}] tags (including optional backticks or stray $ wrappers)
   if (hasRealWorldFig) {
-    const markerRe = /`?\[REALWORLD_FIG\s*:\s*/gi;
+    const markerRe = /`?\[(?:REALWORLD_FIG|GEOM_FIG)\s*:\s*/gi;
     let out = '';
     let cursor = 0;
     while (cursor < working.length) {
