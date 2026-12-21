@@ -1,13 +1,19 @@
 import { apiFetch, getActiveApiKeyPool } from '../lib/apiFetch';
 import { exportHtmlToWord, exportToLatexTexFile } from '../lib/exportUtils';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Upload, X, FileText, Loader2, Download, AlertCircle, 
   Clipboard, CheckCircle2, Clock, Layers, Sliders, Sparkles, Zap, Wand2,
   Image as ImageIcon, Scissors, FileCode, Palette, TrendingUp,
-  Plus, Trash2, ChevronLeft, ChevronRight, Columns2
+  Plus, Trash2, ChevronLeft, ChevronRight, Columns2, Maximize2, RotateCcw,
+  ZoomIn, ZoomOut, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
+import {
+  ClassroomPresentationModal,
+  PresentationSlideItem,
+  splitMarkdownIntoPresentationSlides,
+} from '../components/ClassroomPresentationModal';
 import { parseApiResponse, normalizeOcrChoicesAndFormatting, normalizeMathText } from '../lib/utils';
 import { run1ClickMathFix } from '../components/math-tools/MathFormulaFixer';
 import {
@@ -347,6 +353,143 @@ interface QueuedImage {
   source: 'clipboard' | 'upload';
 }
 
+interface EmbeddedImageItem {
+  index: number;
+  src: string;
+  alt: string;
+  page: number;
+  width: number;
+  height: number;
+  origWidth: number;
+  origHeight: number;
+  isUserResized: boolean;
+}
+
+const IMG_TAG_GLOBAL_RE = /<img\b[^>]*>/gi;
+
+const readHtmlAttr = (tag: string, name: string): string => {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const m = tag.match(re);
+  return (m?.[1] ?? m?.[2] ?? '').trim();
+};
+
+const upsertHtmlAttr = (tag: string, name: string, value: string): string => {
+  const re = new RegExp(`(\\s+)${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, 'i');
+  const safeVal = value.replace(/"/g, '&quot;');
+  if (re.test(tag)) {
+    return tag.replace(re, `$1${name}="${safeVal}"`);
+  }
+  return tag.replace(/\s*\/?>$/, (end) => ` ${name}="${safeVal}"${end}`);
+};
+
+const removeHtmlAttr = (tag: string, name: string): string => {
+  const re = new RegExp(`\\s+${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, 'gi');
+  return tag.replace(re, '');
+};
+
+const extractEmbeddedImages = (markdown: string): EmbeddedImageItem[] => {
+  if (!markdown || !markdown.includes('<img')) return [];
+  const items: EmbeddedImageItem[] = [];
+  let idx = 0;
+  for (const match of markdown.matchAll(IMG_TAG_GLOBAL_RE)) {
+    const tag = match[0];
+    const src = readHtmlAttr(tag, 'src');
+    if (!src) {
+      idx += 1;
+      continue;
+    }
+    const alt = readHtmlAttr(tag, 'alt') || `Hình ảnh ${items.length + 1}`;
+    const page = Math.max(1, parseInt(readHtmlAttr(tag, 'data-page') || '1', 10) || 1);
+    const width = parseInt(readHtmlAttr(tag, 'data-width') || readHtmlAttr(tag, 'width') || '420', 10) || 420;
+    const height = parseInt(readHtmlAttr(tag, 'data-height') || readHtmlAttr(tag, 'height') || '280', 10) || 280;
+    const origWidth = parseInt(readHtmlAttr(tag, 'data-orig-width') || String(width), 10) || width;
+    const origHeight = parseInt(readHtmlAttr(tag, 'data-orig-height') || String(height), 10) || height;
+    const isUserResized = readHtmlAttr(tag, 'data-user-resized') === 'true';
+    items.push({ index: idx, src, alt, page, width, height, origWidth, origHeight, isUserResized });
+    idx += 1;
+  }
+  return items;
+};
+
+const updateEmbeddedImageTagAt = (
+  markdown: string,
+  targetIndex: number,
+  updater: (tag: string) => string
+): string => {
+  let idx = 0;
+  return markdown.replace(IMG_TAG_GLOBAL_RE, (tag) => {
+    const cur = idx++;
+    if (cur !== targetIndex) return tag;
+    return updater(tag);
+  });
+};
+
+const applyWidthToImgTag = (tag: string, nextWidthRaw: number): string => {
+  const nextWidth = Math.max(80, Math.min(640, Math.round(nextWidthRaw)));
+  const curW = parseInt(readHtmlAttr(tag, 'data-width') || readHtmlAttr(tag, 'width') || '420', 10) || 420;
+  const curH = parseInt(readHtmlAttr(tag, 'data-height') || readHtmlAttr(tag, 'height') || '280', 10) || 280;
+  const origW = parseInt(readHtmlAttr(tag, 'data-orig-width') || String(curW), 10) || curW;
+  const origH = parseInt(readHtmlAttr(tag, 'data-orig-height') || String(curH), 10) || curH;
+  const ratio = origH > 0 && origW > 0 ? origH / origW : (curH / Math.max(1, curW));
+  const nextHeight = Math.max(40, Math.round(nextWidth * ratio));
+
+  let updated = tag;
+  if (!readHtmlAttr(updated, 'data-orig-width')) {
+    updated = upsertHtmlAttr(updated, 'data-orig-width', String(origW));
+    updated = upsertHtmlAttr(updated, 'data-orig-height', String(origH));
+  }
+  updated = upsertHtmlAttr(updated, 'data-width', String(nextWidth));
+  updated = upsertHtmlAttr(updated, 'data-height', String(nextHeight));
+  updated = upsertHtmlAttr(updated, 'width', String(nextWidth));
+  updated = upsertHtmlAttr(updated, 'data-user-resized', 'true');
+  updated = upsertHtmlAttr(updated, 'style', `width: ${nextWidth}px; max-width: 100%; height: auto;`);
+  return updated;
+};
+
+const resetImgTagSize = (tag: string): string => {
+  const origW = readHtmlAttr(tag, 'data-orig-width');
+  const origH = readHtmlAttr(tag, 'data-orig-height');
+  let updated = tag;
+  if (origW) updated = upsertHtmlAttr(updated, 'data-width', origW);
+  if (origH) updated = upsertHtmlAttr(updated, 'data-height', origH);
+  updated = removeHtmlAttr(updated, 'width');
+  updated = removeHtmlAttr(updated, 'data-user-resized');
+  updated = removeHtmlAttr(updated, 'style');
+  return updated;
+};
+
+const buildPdfToWordPresentationSlides = (markdown: string): PresentationSlideItem[] => {
+  const raw = String(markdown || '').trim();
+  if (!raw) return [];
+  const pageBreakRe = /\n*---\s*\[Hết Trang\s+(\d+)\s*\/\s*Sang Trang\s+(\d+)\]\s*---\n*/gi;
+  if (pageBreakRe.test(raw)) {
+    pageBreakRe.lastIndex = 0;
+    const slides: PresentationSlideItem[] = [];
+    let lastEnd = 0;
+    let currentPageLabel = 'Trang 1';
+    let match: RegExpExecArray | null;
+    while ((match = pageBreakRe.exec(raw)) !== null) {
+      const chunk = raw.slice(lastEnd, match.index).trim();
+      if (chunk) {
+        slides.push({ label: `Trang ${match[1]}`, content: chunk });
+      }
+      currentPageLabel = `Trang ${match[2]}`;
+      lastEnd = match.index + match[0].length;
+    }
+    const tail = raw.slice(lastEnd).trim();
+    if (tail) {
+      slides.push({ label: currentPageLabel, content: tail });
+    }
+    if (slides.length > 0) return slides;
+  }
+
+  const parts = splitMarkdownIntoPresentationSlides(raw);
+  return parts.map((content, idx) => ({
+    label: parts.length > 1 ? `Phần ${idx + 1}` : 'Tài liệu trình chiếu',
+    content,
+  }));
+};
+
 export function PdfToWord() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [imageFiles, setImageFiles] = useState<QueuedImage[]>([]);
@@ -378,6 +521,11 @@ export function PdfToWord() {
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [cropperSourceImage, setCropperSourceImage] = useState<string>('');
   const [targetReplacePlaceholder, setTargetReplacePlaceholder] = useState<string | null>(null);
+  const [targetReplaceImageIndex, setTargetReplaceImageIndex] = useState<number | null>(null);
+  const [showImageAdjustPanel, setShowImageAdjustPanel] = useState(false);
+
+  // Classroom Presentation Mode (mirrors Exercise Solver)
+  const [isPresentationOpen, setIsPresentationOpen] = useState(false);
   
   // Interactive Visualizer Panel Modal
   const [isVisualizerOpen, setIsVisualizerOpen] = useState(false);
@@ -1470,22 +1618,65 @@ export function PdfToWord() {
     }
   };
 
-  const handleOpenCropper = (pageNum: number, placeholderTag?: string) => {
+  const embeddedImages = useMemo(() => extractEmbeddedImages(resultText), [resultText]);
+  const presentationSlides = useMemo(() => buildPdfToWordPresentationSlides(resultText), [resultText]);
+
+  const handleResizeEmbeddedImage = (imageIndex: number, nextWidth: number) => {
+    setResultText((prev) => updateEmbeddedImageTagAt(prev, imageIndex, (tag) => applyWidthToImgTag(tag, nextWidth)));
+  };
+
+  const handleResetEmbeddedImage = (imageIndex: number) => {
+    setResultText((prev) => updateEmbeddedImageTagAt(prev, imageIndex, (tag) => resetImgTagSize(tag)));
+  };
+
+  const handleDeleteEmbeddedImage = (imageIndex: number) => {
+    setResultText((prev) =>
+      updateEmbeddedImageTagAt(prev, imageIndex, () => '').replace(/\n{3,}/g, '\n\n')
+    );
+  };
+
+  const handleResizeAllEmbeddedImages = (nextWidth: number | 'reset') => {
+    setResultText((prev) =>
+      prev.replace(IMG_TAG_GLOBAL_RE, (tag) =>
+        nextWidth === 'reset' ? resetImgTagSize(tag) : applyWidthToImgTag(tag, nextWidth)
+      )
+    );
+  };
+
+  const handleOpenCropper = (pageNum: number, placeholderTag?: string, replaceImageIndex?: number) => {
     const map = pdfPageImagesRef.current;
     const fallbackSrc = Object.values(map)[0] || '';
     const src = map[pageNum] || fallbackSrc;
     if (src) {
       setCropperSourceImage(src);
       setTargetReplacePlaceholder(placeholderTag || null);
+      setTargetReplaceImageIndex(typeof replaceImageIndex === 'number' ? replaceImageIndex : null);
       setIsCropperOpen(true);
     }
   };
 
   const handleCropComplete = async (croppedDataUrl: string) => {
     setIsCropperOpen(false);
-    if (!croppedDataUrl) return;
+    if (!croppedDataUrl) {
+      setTargetReplaceImageIndex(null);
+      return;
+    }
 
     const { displayW, displayH } = await measureImageDisplaySize(croppedDataUrl);
+    if (targetReplaceImageIndex !== null) {
+      const replaceIdx = targetReplaceImageIndex;
+      setResultText((prev) =>
+        updateEmbeddedImageTagAt(prev, replaceIdx, (oldTag) => {
+          const oldAlt = readHtmlAttr(oldTag, 'alt') || 'Hình vẽ minh họa đề thi';
+          const oldPage = Math.max(1, parseInt(readHtmlAttr(oldTag, 'data-page') || '1', 10) || 1);
+          return `<img src="${croppedDataUrl}" alt="${oldAlt.replace(/"/g, '&quot;')}" data-cropped-figure="true" data-page="${oldPage}" class="max-w-[540px] mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block" data-width="${displayW}" data-height="${displayH}" />`;
+        })
+      );
+      setTargetReplaceImageIndex(null);
+      setTargetReplacePlaceholder(null);
+      return;
+    }
+
     const imgTag = `\n\n<img src="${croppedDataUrl}" alt="Hình vẽ minh họa đề thi" data-cropped-figure="true" class="max-w-[540px] mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block" data-width="${displayW}" data-height="${displayH}" />\n\n`;
 
     if (targetReplacePlaceholder && resultTextRef.current.includes(targetReplacePlaceholder)) {
@@ -2219,9 +2410,199 @@ export function PdfToWord() {
                 >
                   <FileCode className="w-4 h-4 text-purple-200" /> Tải mã LaTeX (.tex)
                 </button>
+                {embeddedImages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowImageAdjustPanel((prev) => !prev)}
+                    disabled={isUploading}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition-all shadow-sm font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      showImageAdjustPanel
+                        ? 'bg-blue-700 text-white ring-2 ring-blue-300'
+                        : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-300'
+                    }`}
+                    title="Chỉnh độ rộng, thu nhỏ hoặc cắt lại các hình ảnh trước khi xuất Word hoặc trình chiếu"
+                  >
+                    <Sliders className="w-4 h-4" />
+                    <span>Chỉnh cỡ ảnh ({embeddedImages.length})</span>
+                    {showImageAdjustPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsPresentationOpen(true)}
+                  disabled={isUploading || presentationSlides.length === 0}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-all shadow-sm font-bold text-xs cursor-pointer active:scale-95"
+                  title="Trình chiếu tài liệu toàn màn hình lên bảng cho học sinh (hỗ trợ phóng to, bút viết/vẽ bảng trắng, laser và đổi màu nền)"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  <span>Trình chiếu</span>
+                </button>
               </div>
             </div>
           </div>
+
+          {/* Embedded Image Size & Width Adjustment Panel */}
+          {embeddedImages.length > 0 && showImageAdjustPanel && (
+            <div className="mb-6 p-4 bg-blue-50/60 border border-blue-200 rounded-xl space-y-3.5 animate-in fade-in">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-blue-200/70">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-blue-600 text-white rounded-lg">
+                    <Sliders className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-bold text-slate-800">
+                      Chỉnh độ rộng / thu nhỏ hình ảnh ({embeddedImages.length} ảnh)
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Thay đổi kích thước sẽ áp dụng ngay cho bản xem trước, chế độ <b>Trình chiếu</b> và khi <b>Xuất Word</b>.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-semibold text-slate-600 mr-1">Áp dụng tất cả:</span>
+                  {[
+                    { label: 'Nhỏ (220px)', w: 220 },
+                    { label: 'Vừa (320px)', w: 320 },
+                    { label: 'Chuẩn (440px)', w: 440 },
+                    { label: 'Rộng (560px)', w: 560 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.w}
+                      type="button"
+                      onClick={() => handleResizeAllEmbeddedImages(preset.w)}
+                      className="px-2.5 py-1 bg-white hover:bg-blue-600 hover:text-white text-blue-700 border border-blue-200 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleResizeAllEmbeddedImages('reset')}
+                    className="px-2.5 py-1 bg-white hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Khôi phục kích thước gốc của tất cả ảnh"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Gốc</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[360px] overflow-y-auto pr-1">
+                {embeddedImages.map((img, listIdx) => {
+                  const canRecrop = Object.keys(pdfPageImages).length > 0;
+                  const scalePct = Math.round((img.width / Math.max(1, img.origWidth)) * 100);
+                  return (
+                    <div
+                      key={`${img.index}_${listIdx}`}
+                      className="bg-white border border-slate-200 rounded-xl p-3 flex items-start gap-3 shadow-2xs"
+                    >
+                      <div className="w-20 h-20 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                        <img
+                          src={img.src}
+                          alt={img.alt}
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate" title={img.alt}>
+                              Hình {listIdx + 1}: {img.alt}
+                            </p>
+                            <p className="text-[11px] text-slate-500 tabular-nums">
+                              Trang {img.page} · <b>{img.width} × {img.height} px</b> ({scalePct}%)
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {canRecrop && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCropper(img.page, undefined, img.index)}
+                                className="px-2 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 border border-amber-300 rounded text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                title={`Cắt lại Hình ${listIdx + 1} trực tiếp từ Trang ${img.page}`}
+                              >
+                                <Scissors className="w-3 h-3" />
+                                <span>Cắt lại</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteEmbeddedImage(img.index)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                              title="Xóa hình ảnh này khỏi tài liệu"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleResizeEmbeddedImage(img.index, img.width - 30)}
+                            className="p-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            title="Thu nhỏ (-30px)"
+                          >
+                            <ZoomOut className="w-3.5 h-3.5" />
+                          </button>
+                          <input
+                            type="range"
+                            min={100}
+                            max={620}
+                            step={10}
+                            value={Math.max(100, Math.min(620, img.width))}
+                            onChange={(e) => handleResizeEmbeddedImage(img.index, Number(e.target.value))}
+                            className="flex-1 accent-blue-600 cursor-pointer h-1.5"
+                            aria-label={`Chỉnh độ rộng Hình ${listIdx + 1}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleResizeEmbeddedImage(img.index, img.width + 30)}
+                            className="p-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            title="Phóng rộng (+30px)"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {[
+                            { label: 'Nhỏ', w: 200 },
+                            { label: 'Vừa', w: 320 },
+                            { label: 'Chuẩn', w: 440 },
+                            { label: 'Rộng', w: 560 },
+                          ].map((p) => (
+                            <button
+                              key={p.w}
+                              type="button"
+                              onClick={() => handleResizeEmbeddedImage(img.index, p.w)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                                Math.abs(img.width - p.w) <= 15
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                          {img.isUserResized && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetEmbeddedImage(img.index)}
+                              className="ml-auto px-2 py-0.5 rounded text-[10px] font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" /> Khôi phục
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Detected Figure Placeholders Manager */}
           {(() => {
@@ -2326,7 +2707,20 @@ export function PdfToWord() {
         isOpen={isCropperOpen}
         imageSrc={cropperSourceImage}
         onCrop={handleCropComplete}
-        onClose={() => setIsCropperOpen(false)}
+        onClose={() => {
+          setIsCropperOpen(false);
+          setTargetReplaceImageIndex(null);
+        }}
+      />
+
+      {/* Full-Screen Classroom Presentation Mode (mirrors Exercise Solver) */}
+      <ClassroomPresentationModal
+        isOpen={isPresentationOpen}
+        title={`Trình chiếu: ${getResolvedExportBaseName()}`}
+        slides={presentationSlides}
+        initialSlideIndex={0}
+        initialShowSolution={false}
+        onClose={() => setIsPresentationOpen(false)}
       />
 
       {/* Question Visualizer Modal for interactive BBT & Graph redraw */}

@@ -2003,6 +2003,7 @@ function parseInlineContent(
             return [];
           }
           const isCroppedFigure = img.getAttribute('data-cropped-figure') === 'true' || img.hasAttribute('data-page');
+          const isUserResized = img.getAttribute('data-user-resized') === 'true';
           const parsedW =
             parseInt(img.getAttribute('data-width') || '', 10) ||
             parseInt(img.getAttribute('width') || '', 10) ||
@@ -2017,15 +2018,17 @@ function parseInlineContent(
           const rawH = Number.isFinite(parsedH) && parsedH > 0 ? Math.min(4000, parsedH) : 280;
 
           // Keep cropped PDF/exam figures crisp & never overflowing narrow 2-column print width (~91mm = ~344px)
-          const minW = options.isTwoColumn
-            ? Math.min(rawW, isCroppedFigure ? 145 : 230)
-            : (isCroppedFigure ? 200 : 420);
+          const minW = isUserResized
+            ? 48
+            : options.isTwoColumn
+              ? Math.min(rawW, isCroppedFigure ? 145 : 230)
+              : (isCroppedFigure ? 200 : 420);
           const maxW = options.isTwoColumn
-            ? 305
-            : (isCroppedFigure ? 520 : 620);
+            ? (isUserResized ? 320 : 305)
+            : (isUserResized ? 620 : (isCroppedFigure ? 520 : 620));
           const maxH = options.isTwoColumn
-            ? 250
-            : (isCroppedFigure ? 400 : 460);
+            ? (isUserResized ? 380 : 250)
+            : (isUserResized ? 640 : (isCroppedFigure ? 400 : 460));
 
           let finalW = Math.min(maxW, Math.max(rawW, minW));
           let finalH = Math.round(rawH * (finalW / Math.max(1, rawW)));
@@ -2033,7 +2036,7 @@ function parseInlineContent(
           if (finalH > maxH) {
             const hScale = maxH / Math.max(1, finalH);
             finalH = maxH;
-            finalW = Math.max(options.isTwoColumn ? 110 : 140, Math.round(finalW * hScale));
+            finalW = Math.max(isUserResized ? 48 : (options.isTwoColumn ? 110 : 140), Math.round(finalW * hScale));
           }
 
           finalW = Number.isFinite(finalW) ? Math.max(24, Math.min(maxW, Math.round(finalW))) : 320;

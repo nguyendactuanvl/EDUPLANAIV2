@@ -307,15 +307,25 @@ const REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSaniti
       if (!cleanSrc || cleanSrc === '#' || cleanSrc === 'about:blank' || cleanSrc === 'undefined' || cleanSrc === 'null') {
         return null;
       }
+      const cleanedImgProps = cleanProps(props);
+      const isUserResized = cleanedImgProps['data-user-resized'] === 'true';
+      const userW = isUserResized ? Number(cleanedImgProps['data-width']) : NaN;
+      const hasExplicitWidth = Number.isFinite(userW) && userW > 0;
+      const mergedStyle = hasExplicitWidth
+        ? { ...(cleanedImgProps.style || {}), width: `${Math.round(userW)}px`, maxWidth: '100%', height: 'auto' }
+        : cleanedImgProps.style;
       return (
         <img
-          {...cleanProps(props)}
+          {...cleanedImgProps}
           src={cleanSrc}
           alt={alt || 'Hình vẽ minh họa bài toán'}
           loading="eager"
+          style={mergedStyle}
           className={
-            className ||
-            'max-w-full sm:max-w-[520px] w-auto h-auto mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block object-contain cursor-zoom-in'
+            hasExplicitWidth
+              ? 'max-w-full h-auto mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block object-contain cursor-zoom-in'
+              : (className ||
+                'max-w-full sm:max-w-[520px] w-auto h-auto mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block object-contain cursor-zoom-in')
           }
           onClick={() => window.dispatchEvent(new CustomEvent('open-fullscreen-image', { detail: cleanSrc }))}
         />

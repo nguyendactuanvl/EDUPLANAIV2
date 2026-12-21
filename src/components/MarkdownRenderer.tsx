@@ -383,17 +383,33 @@ const CustomImageRenderer: React.FC<{ cleanSrc: string; alt?: string; [key: stri
             <span>📸 Tải ảnh</span>
           </button>
         </div>
-        <img
-          {...cleanProps(props)}
-          src={imgSrc || undefined}
-          alt={altText}
-          loading="eager"
-          className="max-w-full sm:max-w-[560px] w-auto h-auto rounded-lg mx-auto pt-1 sm:pt-2 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all object-contain block"
-          onClick={() => window.dispatchEvent(new CustomEvent('open-fullscreen-image', { detail: imgSrc }))}
-          onError={() => {
-            setHasError(true);
-          }}
-        />
+        {(() => {
+          const cleanedImgProps = cleanProps(props);
+          const isUserResized = cleanedImgProps['data-user-resized'] === 'true';
+          const userW = isUserResized ? Number(cleanedImgProps['data-width']) : NaN;
+          const hasExplicitWidth = Number.isFinite(userW) && userW > 0;
+          const mergedStyle = hasExplicitWidth
+            ? { ...(cleanedImgProps.style || {}), width: `${Math.round(userW)}px`, maxWidth: '100%', height: 'auto' }
+            : cleanedImgProps.style;
+          return (
+            <img
+              {...cleanedImgProps}
+              src={imgSrc || undefined}
+              alt={altText}
+              loading="eager"
+              style={mergedStyle}
+              className={
+                hasExplicitWidth
+                  ? 'max-w-full h-auto rounded-lg mx-auto pt-1 sm:pt-2 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all object-contain block'
+                  : 'max-w-full sm:max-w-[560px] w-auto h-auto rounded-lg mx-auto pt-1 sm:pt-2 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all object-contain block'
+              }
+              onClick={() => window.dispatchEvent(new CustomEvent('open-fullscreen-image', { detail: imgSrc }))}
+              onError={() => {
+                setHasError(true);
+              }}
+            />
+          );
+        })()}
       </div>
     </div>
   );
