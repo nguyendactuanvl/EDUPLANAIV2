@@ -4509,13 +4509,11 @@ export async function exportHtmlToWord(
   let canUseElectronMathType = false;
   let handedOffToElectron = false;
   if (isMathTypeMode && !skipDownload) {
-    const hasModernElectronExportApi =
-      typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function';
-    const hasLegacyElectronExportApi =
-      typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function';
-    if (hasModernElectronExportApi) {
-      canUseElectronMathType = true;
-    } else if (hasLegacyElectronExportApi) {
+    const hasElectronExportApi =
+      typeof window !== 'undefined' &&
+      (typeof window.electronAPI?.exportMathTypeDocx === 'function' ||
+        typeof window.electronAPI?.exportMathType === 'function');
+    if (hasElectronExportApi) {
       canUseElectronMathType = await checkElectronMathTypeAvailable();
     }
     if (canUseElectronMathType) {
@@ -5507,25 +5505,9 @@ export async function exportHtmlToWord(
     const deliverDocxBlob = async (blobToDeliver: Blob): Promise<Blob> => {
       if (!skipDownload) {
         if (isMathTypeMode) {
-          if (
-            typeof window !== 'undefined' &&
-            typeof window.electronAPI?.exportMathType === 'function'
-          ) {
-            // Desktop (Electron): chuyển blob sang ArrayBuffer, hiện trạng thái loading
-            // và gọi trực tiếp window.electronAPI.exportMathType(arrayBuffer, fileName)
-            handedOffToElectron = true;
-            await sendDocxBlobToElectronMathType({
-              docxBlob: blobToDeliver,
-              fileName: finalFilename,
-              alreadyMarkedInFlight: canUseElectronMathType,
-              fallbackToOmml: () =>
-                exportHtmlToWord(element, finalFilename, 'omml', false, {
-                  ...layoutOptions,
-                  mathMode: 'omml',
-                }),
-            });
-          } else if (canUseElectronMathType) {
-            // Tương thích vỏ Electron cũ (exportMathTypeDocx Base64)
+          if (canUseElectronMathType) {
+            // Desktop (Electron): tự động ưu tiên exportMathTypeDocx (Base64) và fallback sang exportMathType (ArrayBuffer)
+            // trước khi rơi về OMML/LaTeX để đảm bảo xuất đúng đối tượng MathType thật.
             handedOffToElectron = true;
             await sendDocxBlobToElectronMathType({
               docxBlob: blobToDeliver,
@@ -5581,17 +5563,12 @@ export async function exportHtmlToWord(
       const recoveryBlob = await buildSafeFallbackDocxBlob(element, isMathTypeMode);
       if (recoveryBlob && recoveryBlob.size > 0) {
         if (!skipDownload) {
-          if (
-            isMathTypeMode &&
-            (canUseElectronMathType ||
-              (typeof window !== 'undefined' &&
-                typeof window.electronAPI?.exportMathType === 'function'))
-          ) {
+          if (isMathTypeMode && canUseElectronMathType) {
             handedOffToElectron = true;
             await sendDocxBlobToElectronMathType({
               docxBlob: recoveryBlob,
               fileName: finalFilename,
-              alreadyMarkedInFlight: canUseElectronMathType,
+              alreadyMarkedInFlight: true,
               fallbackToOmml: () =>
                 buildSafeFallbackDocxBlob(element, false).then((b) => {
                   saveAs(b, finalFilename);

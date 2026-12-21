@@ -54,7 +54,7 @@ export const MATHTYPE_SUCCESS_MESSAGE = 'Đã xuất xong file Word chuẩn Math
 export const MATHTYPE_WEB_GUIDE_MESSAGE =
   'Mở file trong Word -> Nhấn Ctrl + A -> Tab MathType -> Toggle TeX để chuyển toàn bộ sang MathType';
 
-const DEFAULT_CHECK_TIMEOUT_MS = 2500;
+const DEFAULT_CHECK_TIMEOUT_MS = 6000;
 const DEFAULT_EXPORT_TIMEOUT_MS = 180000; // 3 phút (bao gồm cả thời gian người dùng chọn thư mục trên Save Dialog)
 
 type MathTypeBgListener = (state: { isExporting: boolean; message: string | null }) => void;
@@ -135,7 +135,9 @@ export async function checkElectronMathTypeAvailable(
   if (!api) {
     return false;
   }
-  if (typeof api.exportMathType === 'function' && typeof api.checkMathTypeAvailable !== 'function') {
+  const hasAnyExportFn =
+    typeof api.exportMathTypeDocx === 'function' || typeof api.exportMathType === 'function';
+  if (hasAnyExportFn && typeof api.checkMathTypeAvailable !== 'function') {
     return true;
   }
   if (typeof api.checkMathTypeAvailable !== 'function') {
@@ -404,8 +406,12 @@ const DOLLAR_LEAD_S_TAIL_RE =
  * - Normalizes `$\$`, `\$` (delimiter leaks), and `$$` clusters to clean single `$`,
  *   and trims whitespace immediately after opening `$` and before closing `$`.
  */
-export function sanitizeLatexForMathTypeTextRun(input: string): string {
+export function sanitizeLatexForMathTypeTextRun(
+  input: string,
+  options?: { trimDollarSpaces?: boolean }
+): string {
   if (!input) return '';
+  const trimDollarSpaces = options?.trimDollarSpaces ?? true;
   let s = sanitizeUtf8ForDocx(input);
 
   // 1. Repair pipe `|` corrupted in place of backslash `\` before LaTeX commands
@@ -428,9 +434,14 @@ export function sanitizeLatexForMathTypeTextRun(input: string): string {
   // 5. Repair escaped underscore `\_` -> `_` (only when not a literal double-backslash row break)
   s = s.replace(/(?<!\\)\\_/g, '_');
 
-  // 6. Repair corrupted delimiters `$\$` and stray `\$` -> single `$` (preserving `\\$` if any)
+  // 6. Repair corrupted delimiters `$\$` and paired `\$...\$` -> single `$`
+  //    (Never turn an isolated currency `50\$` into an orphan odd `$`!)
   s = s.replace(/\$\\\$/g, '$');
-  s = s.replace(/(?<!\\)\\\$/g, '$');
+  s = s.replace(/(?<!\\)\\\$([^$\r\n]+?)(?<!\\)\\\$/g, (_m, inner: string) => `$${inner.trim()}$`);
+  s = s.replace(
+    /(?<!\\)\\\$(\\(?:begin|frac|dfrac|tfrac|cfrac|lim|sqrt|int|sum|prod|sin|cos|tan|cot|log|ln|infty|vec|overline|widehat|left|Delta|alpha|beta|gamma|theta|pi|mathrm|text|mathbb)\b[^$\r\n]*?)(?<!\\)\$/g,
+    (_m, inner: string) => `$${inner.trim()}$`
+  );
 
   // 7. Repair `$` corrupted into `S` around unmistakable LaTeX command expressions
   //    (Never touches Vietnamese words like `Số`, `Sau`, `Suy` or plain `S = ...`)
@@ -439,20 +450,35 @@ export function sanitizeLatexForMathTypeTextRun(input: string): string {
     .replace(S_LEAD_DOLLAR_TAIL_RE, (_m, lead: string, body: string) => `${lead}$${body}$`)
     .replace(DOLLAR_LEAD_S_TAIL_RE, (_m, body: string) => `$${body}$`);
 
-  // 8. Collapse any remaining multi-dollar clusters `$$`, `$$$`, etc. into a single clean `$`
-  //    and trim whitespace right after opening `$` and right before closing `$`
-  if (s.includes('$')) {
+  // 8. Parity-safe collapse of multi-dollar clusters (`$$`, `$$$`) into clean single `$`
+  //    and optional trimming of whitespace right after opening `$` and before closing `$`
+  if (trimDollarSpaces && s.includes('$')) {
+    // Protect back-to-back inline formulas `$a=1$$b=2$` so `$$` becomes `$ $` instead of corrupting parity!
+    s = s.replace(/(?<!\\)\$\$/g, (match, offset: number) => {
+      const lineStart = s.lastIndexOf('\n', offset - 1) + 1;
+      const before = s.slice(lineStart, offset);
+      const after = s.slice(offset + 2);
+      const prevChar = offset > lineStart ? s[offset - 1] : '';
+      const nextChar = after.length > 0 ? after[0] : '';
+      const isAdjacentInlineBoundary =
+        Boolean(prevChar) &&
+        !/\s/.test(prevChar) &&
+        Boolean(nextChar) &&
+        !/\s/.test(nextChar) &&
+        countUnescapedDollars(before) % 2 === 1 &&
+        countUnescapedDollars(after) >= 1;
+      return isAdjacentInlineBoundary ? '$ $' : match;
+    });
+
     s = s.replace(/\${2,}/g, '$');
-    s = s.replace(/(?<!\\)\$([ \t\u00A0]+)(?=[^$\r\n])/g, (match, ws: string, offset: number) => {
-      // Only strip space right after an OPENING `$` (even count of preceding unescaped `$` on this line)
+    s = s.replace(/(?<!\\)\$([ \t\u00A0]+)(?=[^$\r\n])/g, (match, _ws: string, offset: number) => {
       const lineStart = s.lastIndexOf('\n', offset - 1) + 1;
       const before = s.slice(lineStart, offset);
       return countUnescapedDollars(before) % 2 === 0 ? '$' : match;
     });
-    s = s.replace(/([ \t\u00A0]+)(?<!\\)\$(?![$])/g, (match, ws: string, offset: number) => {
+    s = s.replace(/([ \t\u00A0]+)(?<!\\)\$(?![$])/g, (match, _ws: string, offset: number) => {
       const lineStart = s.lastIndexOf('\n', offset) + 1;
       const before = s.slice(lineStart, offset);
-      // Only strip space right before a CLOSING `$` (odd count of preceding unescaped `$` on this line)
       return countUnescapedDollars(before) % 2 === 1 ? '$' : match;
     });
   }
@@ -1520,20 +1546,44 @@ export function preprocessLatexStringForMathType(content: string): string {
   const asciiOutside = convertOutsideUnicodeMathToLatex(merged);
   const reMerged = mergeMathArrowChainsForMathType(asciiOutside);
 
+  const replaceInlineMathTokens = (input: string): string => {
+    let out = '';
+    let i = 0;
+    while (i < input.length) {
+      if (isUnescapedDollarAt(input, i) && input[i + 1] !== '$') {
+        let j = i + 1;
+        while (j < input.length && input[j] !== '\r' && input[j] !== '\n') {
+          if (isUnescapedDollarAt(input, j)) break;
+          j++;
+        }
+        if (j < input.length && isUnescapedDollarAt(input, j) && input[j + 1] !== '$') {
+          const inner = input.slice(i + 1, j);
+          if (inner.length > 0) {
+            out += preprocessMathTokenForMathType(inner, false);
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+      out += input[i];
+      i++;
+    }
+    return out;
+  };
+
   const spaced = ensureSpaceAfterChoiceLabelsBeforeMath(reMerged);
-  const processed = spaced
-    .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, false)
-    )
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, false)
-    )
-    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, false)
-    )
-    .replace(/(?<!\$)\$(?!\$)([^$\r\n]+?)(?<!\$)\$(?!\$)/g, (_m, inner: string) =>
-      preprocessMathTokenForMathType(inner, false)
-    );
+  const processed = replaceInlineMathTokens(
+    spaced
+      .replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) =>
+        preprocessMathTokenForMathType(inner, false)
+      )
+      .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) =>
+        preprocessMathTokenForMathType(inner, false)
+      )
+      .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) =>
+        preprocessMathTokenForMathType(inner, false)
+      )
+  );
 
   // Final pass: guarantee every formula is wrapped in ONE single tight `$...$` with zero leading/trailing inner spaces
   const finalized = normalizeExcessDollarDelimitersForMathType(
@@ -1858,16 +1908,26 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             continue;
           }
 
-          // Final LaTeX hygiene pass inside Word XML text nodes (never escapes \, _, {, }, ^, $)
-          const sanitizedSegment = sanitizeLatexForMathTypeTextRun(segmentText);
-          if (sanitizedSegment !== segmentText) {
-            if (replaceGlobalRange(tNodes, 0, segmentText.length, sanitizedSegment)) {
+          // Per-node LaTeX hygiene pass: fixes corrupted commands WITHOUT collapsing `<w:r>` runs
+          // (preserves bold/italic/color runs and inline image positions 100%!)
+          for (const tNode of tNodes) {
+            const origNodeText = tNode.textContent || '';
+            if (!origNodeText) continue;
+            const cleanedNodeText = sanitizeLatexForMathTypeTextRun(origNodeText, {
+              trimDollarSpaces: false,
+            });
+            if (cleanedNodeText !== origNodeText) {
+              tNode.textContent = cleanedNodeText;
+              if (/^\s|\s$/.test(cleanedNodeText)) {
+                tNode.setAttribute('xml:space', 'preserve');
+              }
               domModified = true;
-              segmentText = tNodes.map((n) => n.textContent || '').join('');
             }
           }
+          segmentText = tNodes.map((n) => n.textContent || '').join('');
 
           // Collapse all delimiter clusters (`$$`, `$$$`, `$ $`, `$\$`, `\$`) down to exact single tight `$...$`
+          // using surgical non-overlapping range edits across `<w:t>` nodes (preserving run formatting)
           const edits = collectDollarDelimiterEditsForLine(segmentText, false, true);
           if (edits.length > 0) {
             let segmentChanged = false;
@@ -2165,16 +2225,16 @@ function triggerDirectBlobDownload(blob: Blob, filename: string): void {
 export async function sendDocxBlobToElectronMathType(
   options: SendDocxBlobToElectronOptions
 ): Promise<MathTypeExportAttemptResult> {
-  const modernExportFn =
-    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function'
-      ? window.electronAPI.exportMathType.bind(window.electronAPI)
-      : undefined;
   const legacyExportFn =
     typeof window !== 'undefined' && typeof window.electronAPI?.exportMathTypeDocx === 'function'
       ? window.electronAPI.exportMathTypeDocx.bind(window.electronAPI)
       : undefined;
+  const modernExportFn =
+    typeof window !== 'undefined' && typeof window.electronAPI?.exportMathType === 'function'
+      ? window.electronAPI.exportMathType.bind(window.electronAPI)
+      : undefined;
 
-  if (!modernExportFn && !legacyExportFn) {
+  if (!legacyExportFn && !modernExportFn) {
     if (options.alreadyMarkedInFlight) {
       endMathTypeBackgroundExport(true);
     }
@@ -2231,41 +2291,125 @@ export async function sendDocxBlobToElectronMathType(
     };
   };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const invokeWithTimeout = async (
+    promise: Promise<ElectronMathTypeExportResult>
+  ): Promise<ElectronMathTypeExportResult> => {
+    if (timeoutMs <= 0) return await promise;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race<ElectronMathTypeExportResult>([
+        promise,
+        new Promise<ElectronMathTypeExportResult>((resolve) => {
+          t = setTimeout(
+            () =>
+              resolve({
+                success: false,
+                error: 'quá thời gian phản hồi',
+              }),
+            timeoutMs
+          );
+        }),
+      ]);
+    } finally {
+      if (t !== undefined) clearTimeout(t);
+    }
+  };
+
+  // Ordered Electron bridges: prefer proven `exportMathTypeDocx` (Base64) first,
+  // then `exportMathType` (ArrayBuffer) so we NEVER skip a working MathType bridge!
+  const bridges: Array<{
+    name: string;
+    invoke: () => Promise<ElectronMathTypeExportResult>;
+  }> = [];
+
+  if (legacyExportFn) {
+    bridges.push({
+      name: 'exportMathTypeDocx',
+      invoke: async () => {
+        const docxBase64 = await blobToBase64(options.docxBlob);
+        return await Promise.resolve(legacyExportFn({ docxBase64, fileName: cleanFileName }));
+      },
+    });
+  }
+  if (modernExportFn) {
+    bridges.push({
+      name: 'exportMathType',
+      invoke: async () => {
+        const arrayBuffer = await options.docxBlob.arrayBuffer();
+        return await Promise.resolve(modernExportFn(arrayBuffer, cleanFileName));
+      },
+    });
+  }
+
+  let lastReason = 'lỗi xử lý MathType';
+  let lastFallbackResult: ElectronMathTypeExportResult | null = null;
+
   try {
-    const exportPromise: Promise<ElectronMathTypeExportResult> = modernExportFn
-      ? options.docxBlob.arrayBuffer().then((arrayBuffer) =>
-          Promise.resolve(modernExportFn(arrayBuffer, cleanFileName))
-        )
-      : blobToBase64(options.docxBlob).then((docxBase64) =>
-          Promise.resolve(legacyExportFn!({ docxBase64, fileName: cleanFileName }))
-        );
+    for (const bridge of bridges) {
+      try {
+        const result = await invokeWithTimeout(bridge.invoke());
 
-    const result =
-      timeoutMs > 0
-        ? await Promise.race<ElectronMathTypeExportResult>([
-            exportPromise,
-            new Promise<ElectronMathTypeExportResult>((resolve) => {
-              timer = setTimeout(
-                () =>
-                  resolve({
-                    success: false,
-                    error: 'quá thời gian phản hồi',
-                  }),
-                timeoutMs
-              );
-            }),
-          ])
-        : await exportPromise;
+        if (result?.success && result?.fallback !== true) {
+          setMathTypeBackgroundState(false, null);
+          options.onStatusChange?.(null);
+          showMathTypeElectronSuccessToast(result.filePath);
+          return {
+            handled: true,
+            mode: 'electron-mathtype',
+            success: true,
+            filePath: result.filePath,
+          };
+        }
 
-    if (result?.fallback === true) {
+        const reason = (result?.error || result?.message || 'lỗi xử lý MathType').trim();
+        if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
+          hideMathTypeLoadingOverlay();
+          setMathTypeBackgroundState(false, null);
+          options.onStatusChange?.(null);
+          return {
+            handled: true,
+            mode: 'electron-mathtype',
+            success: false,
+            error: reason,
+          };
+        }
+
+        if (result?.fallback === true) {
+          lastFallbackResult = result;
+          lastReason = reason;
+          console.warn(`[MathTypeExport] ${bridge.name} returned fallback:`, reason);
+          continue;
+        }
+
+        lastReason = reason;
+        console.warn(`[MathTypeExport] ${bridge.name} failed:`, reason);
+      } catch (err: any) {
+        const reason = (err?.message || 'lỗi kết nối Electron').trim();
+        if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
+          hideMathTypeLoadingOverlay();
+          setMathTypeBackgroundState(false, null);
+          options.onStatusChange?.(null);
+          return {
+            handled: true,
+            mode: 'electron-mathtype',
+            success: false,
+            error: reason,
+          };
+        }
+        lastReason = reason;
+        console.error(`[MathTypeExport] ${bridge.name} threw:`, err);
+      }
+    }
+
+    // If Electron explicitly handled fallback saving itself, show its gentle message without double-downloading OMML
+    if (lastFallbackResult) {
       hideMathTypeLoadingOverlay();
       setMathTypeBackgroundState(false, null);
       options.onStatusChange?.(null);
       showMathTypeToast({
         variant: 'info',
         title: 'Thông báo xuất file Word (MathType)',
-        message: result.message || MATHTYPE_WEB_GUIDE_MESSAGE,
+        message: lastFallbackResult.message || MATHTYPE_WEB_GUIDE_MESSAGE,
         durationMs: 10000,
       });
       return {
@@ -2273,55 +2417,13 @@ export async function sendDocxBlobToElectronMathType(
         mode: 'web-latex-docx',
         success: true,
         fallback: true,
-        message: result.message,
-        filePath: result.filePath,
+        message: lastFallbackResult.message,
+        filePath: lastFallbackResult.filePath,
       };
     }
 
-    if (result?.success) {
-      setMathTypeBackgroundState(false, null);
-      options.onStatusChange?.(null);
-      showMathTypeElectronSuccessToast(result.filePath);
-      return {
-        handled: true,
-        mode: 'electron-mathtype',
-        success: true,
-        filePath: result.filePath,
-      };
-    }
-
-    const reason = (result?.error || result?.message || 'lỗi xử lý MathType').trim();
-    if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
-      hideMathTypeLoadingOverlay();
-      setMathTypeBackgroundState(false, null);
-      options.onStatusChange?.(null);
-      return {
-        handled: true,
-        mode: 'electron-mathtype',
-        success: false,
-        error: reason,
-      };
-    }
-
-    console.warn('[MathTypeExport] Electron MathType export failed, falling back:', reason);
-    return await runSafeFallback(reason);
-  } catch (err: any) {
-    const reason = (err?.message || 'lỗi kết nối Electron').trim();
-    if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
-      hideMathTypeLoadingOverlay();
-      setMathTypeBackgroundState(false, null);
-      options.onStatusChange?.(null);
-      return {
-        handled: true,
-        mode: 'electron-mathtype',
-        success: false,
-        error: reason,
-      };
-    }
-    console.error('[MathTypeExport] Electron MathType export threw, falling back:', err);
-    return await runSafeFallback(reason);
+    return await runSafeFallback(lastReason);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
     setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
   }
