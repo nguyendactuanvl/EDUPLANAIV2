@@ -5516,6 +5516,7 @@ export async function exportHtmlToWord(
               docxBlob: blobToDeliver,
               fileName: finalFilename,
               alreadyMarkedInFlight: true,
+              alreadyNormalized: true,
               fallbackToOmml: () =>
                 exportHtmlToWord(element, finalFilename, 'omml', false, {
                   ...layoutOptions,
@@ -5537,7 +5538,7 @@ export async function exportHtmlToWord(
               showMathTypeWebGuideToast();
             }
           } else {
-            // Trình duyệt Web thường: tải trực tiếp file .docx đã làm sạch LaTeX ($...$) + toast hướng dẫn
+            // Trình duyệt Web thường: tải trực tiếp file .docx đã chuẩn hóa LaTeX ($...$ / $$...$$) + toast hướng dẫn
             saveAs(blobToDeliver, finalFilename);
             showMathTypeWebGuideToast();
           }
@@ -5554,7 +5555,8 @@ export async function exportHtmlToWord(
       throw new Error('Generated .docx blob is empty');
     }
     if (isMathTypeMode) {
-      // Chuẩn hóa XML 1.0, làm sạch mọi ký tự LaTeX lỗi và đảm bảo mỗi công thức bọc đúng 1 cặp `$...$` đơn sạch sẽ
+      // Chuẩn hóa XML 1.0, làm sạch LaTeX, nâng cấp dòng/ô bảng chỉ có 1 công thức lên $$...$$ và giữ công thức nội dòng là $...$
+      // giúp MathType Toggle TeX chạy mượt 100%, không hiện hộp thoại "Convert To Display Style?" / "Convert To Inline Style?"
       docBlob = await upgradeStandaloneInlineMathInDocxBlob(docBlob);
     }
     await yieldToMain(0);
@@ -5572,6 +5574,7 @@ export async function exportHtmlToWord(
               docxBlob: recoveryBlob,
               fileName: finalFilename,
               alreadyMarkedInFlight: true,
+              alreadyNormalized: true,
               fallbackToOmml: () =>
                 buildSafeFallbackDocxBlob(element, false).then((b) => {
                   saveAs(b, finalFilename);

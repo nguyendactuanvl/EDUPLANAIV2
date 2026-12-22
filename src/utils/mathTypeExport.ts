@@ -55,7 +55,7 @@ export const MATHTYPE_WEB_GUIDE_MESSAGE =
   'Mở file trong Word -> Nhấn Ctrl + A -> Tab MathType -> Toggle TeX để chuyển toàn bộ sang MathType';
 
 const DEFAULT_CHECK_TIMEOUT_MS = 6000;
-const DEFAULT_EXPORT_TIMEOUT_MS = 180000; // 3 phút (bao gồm cả thời gian người dùng chọn thư mục trên Save Dialog)
+const DEFAULT_EXPORT_TIMEOUT_MS = 420000; // 7 phút (đủ cho đề dài nhiều công thức + thời gian chọn thư mục lưu file)
 
 type MathTypeBgListener = (state: { isExporting: boolean; message: string | null }) => void;
 let mathTypeExportInFlight = false;
@@ -1306,6 +1306,7 @@ function collectDollarDelimiterEditsForLine(
     const openCluster = standaloneMatch[2];
     const innerRaw = standaloneMatch[3];
     const closeCluster = standaloneMatch[4];
+    const trail = standaloneMatch[5] || '';
     const innerTrimmed = innerRaw.trim();
 
     if (innerTrimmed && countUnescapedDollars(innerRaw) === 0) {
@@ -1314,30 +1315,42 @@ function collectDollarDelimiterEditsForLine(
       const isVietnameseCurrencyLeak =
         openCount === 1 &&
         closeCount === 1 &&
-        !upgradeStandaloneInline &&
         VIETNAMESE_DIACRITIC_RE.test(innerTrimmed) &&
         !innerTrimmed.includes('\\');
 
-      if (!isVietnameseCurrencyLeak) {
-        const useDisplay = !singleDollarOnly && (upgradeStandaloneInline || openCount >= 2 || closeCount >= 2);
-        const targetDelim = useDisplay ? '$$' : '$';
+      const openStart = lead.length;
+      const innerLeadWsLen = innerRaw.length - innerRaw.trimStart().length;
+      const innerTrailWsLen = innerRaw.length - innerRaw.trimEnd().length;
+      const openEnd = openStart + openCluster.length + innerLeadWsLen;
+      const closeStart = openStart + openCluster.length + innerRaw.length - innerTrailWsLen;
+      const closeEnd = openStart + openCluster.length + innerRaw.length + closeCluster.length;
 
-        const openStart = lead.length;
-        const innerLeadWsLen = innerRaw.length - innerRaw.trimStart().length;
-        const innerTrailWsLen = innerRaw.length - innerRaw.trimEnd().length;
-        const openEnd = openStart + openCluster.length + innerLeadWsLen;
-        const closeStart = openStart + openCluster.length + innerRaw.length - innerTrailWsLen;
-        const closeEnd = openStart + openCluster.length + innerRaw.length + closeCluster.length;
-
-        const edits: DollarDelimiterEdit[] = [];
-        if (line.slice(openStart, openEnd) !== targetDelim) {
-          edits.push({ start: openStart, end: openEnd, replacement: targetDelim });
-        }
-        if (line.slice(closeStart, closeEnd) !== targetDelim) {
-          edits.push({ start: closeStart, end: closeEnd, replacement: targetDelim });
-        }
-        return edits;
+      if (isVietnameseCurrencyLeak) {
+        // Unwrap stray $...$ around pure Vietnamese text (no LaTeX command) so MathType never stalls
+        return [
+          { start: openStart, end: openEnd, replacement: '' },
+          { start: closeStart, end: closeEnd, replacement: '' },
+        ];
       }
+
+      const useDisplay = !singleDollarOnly && (upgradeStandaloneInline || openCount >= 2 || closeCount >= 2);
+      const targetDelim = useDisplay ? '$$' : '$';
+
+      // When upgrading a standalone paragraph to Display Style ($$...$$), absorb any lone trailing
+      // punctuation (.,;:) right before closing $$ so ZERO non-whitespace characters sit outside $$
+      // (prevents MathType from popping up "Convert To Inline Style?" on lines like "$$x = 1$$.").
+      const trailPunct = useDisplay ? trail.replace(/[\s\u00A0\u200B\uFEFF]+/g, '') : '';
+      const effectiveCloseEnd = trailPunct ? closeEnd + trail.length : closeEnd;
+      const effectiveCloseReplacement = trailPunct ? `${trailPunct}${targetDelim}` : targetDelim;
+
+      const edits: DollarDelimiterEdit[] = [];
+      if (line.slice(openStart, openEnd) !== targetDelim) {
+        edits.push({ start: openStart, end: openEnd, replacement: targetDelim });
+      }
+      if (line.slice(closeStart, effectiveCloseEnd) !== effectiveCloseReplacement) {
+        edits.push({ start: closeStart, end: effectiveCloseEnd, replacement: effectiveCloseReplacement });
+      }
+      return edits;
     }
   }
 
@@ -1897,19 +1910,46 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
         continue;
       }
 
+      const hasInlineMediaInParagraph = (pEl: Element): boolean => {
+        let found = false;
+        const inspect = (node: Node) => {
+          if (found || node.nodeType !== Node.ELEMENT_NODE) return;
+          const el = node as Element;
+          const local = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase();
+          if (local === 'p' && el !== pEl) return;
+          if (
+            local === 'drawing' ||
+            local === 'pict' ||
+            local === 'object' ||
+            local === 'omath' ||
+            local === 'omathpara'
+          ) {
+            found = true;
+            return;
+          }
+          const children = el.childNodes;
+          for (let i = 0; i < children.length; i++) {
+            inspect(children[i]);
+          }
+        };
+        inspect(pEl);
+        return found;
+      };
+
       const paragraphs = Array.from(xmlDoc.getElementsByTagNameNS('*', 'p'));
       let domModified = false;
 
       for (const pEl of paragraphs) {
         const segments = collectLineSegments(pEl);
+        if (segments.length === 0) continue;
+
+        // First pass per paragraph: run per-node LaTeX hygiene WITHOUT collapsing `<w:r>` runs
+        // (preserves bold/italic/color runs and inline image positions 100%!)
         for (const tNodes of segments) {
-          let segmentText = tNodes.map((n) => n.textContent || '').join('');
-          if (!segmentText.includes('$') && !/(\\[\\]|lfrac|\\_|\|(?:begin|end|frac|infty|text|lim|sqrt))/.test(segmentText)) {
+          const rawSegText = tNodes.map((n) => n.textContent || '').join('');
+          if (!rawSegText.includes('$') && !/(\\[\\]|lfrac|\\_|\|(?:begin|end|frac|infty|text|lim|sqrt))/.test(rawSegText)) {
             continue;
           }
-
-          // Per-node LaTeX hygiene pass: fixes corrupted commands WITHOUT collapsing `<w:r>` runs
-          // (preserves bold/italic/color runs and inline image positions 100%!)
           for (const tNode of tNodes) {
             const origNodeText = tNode.textContent || '';
             if (!origNodeText) continue;
@@ -1924,11 +1964,40 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
               domModified = true;
             }
           }
-          segmentText = tNodes.map((n) => n.textContent || '').join('');
+        }
 
-          // Collapse all delimiter clusters (`$$`, `$$$`, `$ $`, `$\$`, `\$`) down to exact single tight `$...$`
-          // using surgical non-overlapping range edits across `<w:t>` nodes (preserving run formatting)
-          const edits = collectDollarDelimiterEditsForLine(segmentText, false, true);
+        // Determine whether this `<w:p>` paragraph (body OR table cell `<w:tc><w:p>`) has ONLY ONE
+        // non-empty text segment and NO inline images/drawings:
+        // - YES + single standalone formula -> MUST use tight `$$...$$` so MathType Toggle TeX NEVER
+        //   pops up the blocking "Convert To Display Style?" dialog in Microsoft Word / Electron!
+        // - NO (surrounding text, 2+ formulas, `<w:br/>` lines, or inline image) -> MUST use single
+        //   tight `$...$` so MathType NEVER pops up the blocking "Convert To Inline Style?" dialog!
+        const nonEmptySegmentCount = segments.reduce((acc, tNodes) => {
+          const txt = tNodes.map((n) => n.textContent || '').join('').trim();
+          return acc + (txt.length > 0 ? 1 : 0);
+        }, 0);
+        const allowStandaloneDisplayUpgrade =
+          nonEmptySegmentCount === 1 && !hasInlineMediaInParagraph(pEl);
+
+        for (const tNodes of segments) {
+          let segmentText = tNodes.map((n) => n.textContent || '').join('');
+          if (!segmentText.includes('$')) {
+            continue;
+          }
+
+          // Clear pure-empty delimiter junk like `$$` or `$ $` (zero formula content)
+          if (/^[\s\u00A0\u200B\uFEFF$]+$/.test(segmentText)) {
+            if (replaceGlobalRange(tNodes, 0, segmentText.length, '')) {
+              domModified = true;
+            }
+            continue;
+          }
+
+          const edits = collectDollarDelimiterEditsForLine(
+            segmentText,
+            allowStandaloneDisplayUpgrade,
+            !allowStandaloneDisplayUpgrade
+          );
           if (edits.length > 0) {
             let segmentChanged = false;
             for (let eIdx = edits.length - 1; eIdx >= 0; eIdx--) {
@@ -2191,6 +2260,7 @@ export interface SendDocxBlobToElectronOptions {
   fileName: string;
   timeoutMs?: number;
   alreadyMarkedInFlight?: boolean;
+  alreadyNormalized?: boolean;
   fallbackToOmml: () => Promise<unknown>;
   onStatusChange?: (status: string | null) => void;
 }
@@ -2315,8 +2385,16 @@ export async function sendDocxBlobToElectronMathType(
     }
   };
 
+  // Guarantee every .docx sent to Electron Word/MathType has standalone paragraphs & table cells
+  // upgraded to tight $$...$$ (and inline formulas normalized to tight $...$) to eliminate
+  // MathType's blocking "Convert To Display Style?" / "Convert To Inline Style?" popups.
+  const preparedDocxBlob = options.alreadyNormalized
+    ? options.docxBlob
+    : await upgradeStandaloneInlineMathInDocxBlob(options.docxBlob);
+
   // Ordered Electron bridges: prefer proven `exportMathTypeDocx` (Base64) first,
-  // then `exportMathType` (ArrayBuffer) so we NEVER skip a working MathType bridge!
+  // then `exportMathType` (ArrayBuffer). Never spawn a second concurrent Word COM automation
+  // when the first bridge already ran and timed out!
   const bridges: Array<{
     name: string;
     invoke: () => Promise<ElectronMathTypeExportResult>;
@@ -2326,7 +2404,7 @@ export async function sendDocxBlobToElectronMathType(
     bridges.push({
       name: 'exportMathTypeDocx',
       invoke: async () => {
-        const docxBase64 = await blobToBase64(options.docxBlob);
+        const docxBase64 = await blobToBase64(preparedDocxBlob);
         return await Promise.resolve(legacyExportFn({ docxBase64, fileName: cleanFileName }));
       },
     });
@@ -2335,7 +2413,7 @@ export async function sendDocxBlobToElectronMathType(
     bridges.push({
       name: 'exportMathType',
       invoke: async () => {
-        const arrayBuffer = await options.docxBlob.arrayBuffer();
+        const arrayBuffer = await preparedDocxBlob.arrayBuffer();
         return await Promise.resolve(modernExportFn(arrayBuffer, cleanFileName));
       },
     });
@@ -2343,9 +2421,12 @@ export async function sendDocxBlobToElectronMathType(
 
   let lastReason = 'lỗi xử lý MathType';
   let lastFallbackResult: ElectronMathTypeExportResult | null = null;
+  const isMissingIpcHandlerError = (msg: string): boolean =>
+    /no handler registered|not a function|is not supported|invalid ipc|not implemented/i.test(msg);
 
   try {
-    for (const bridge of bridges) {
+    for (let bIdx = 0; bIdx < bridges.length; bIdx++) {
+      const bridge = bridges[bIdx];
       try {
         const result = await invokeWithTimeout(bridge.invoke());
 
@@ -2383,6 +2464,10 @@ export async function sendDocxBlobToElectronMathType(
 
         lastReason = reason;
         console.warn(`[MathTypeExport] ${bridge.name} failed:`, reason);
+        // Do NOT launch a second Word COM automation on top of a timed-out or active Word session
+        if (!isMissingIpcHandlerError(reason)) {
+          break;
+        }
       } catch (err: any) {
         const reason = (err?.message || 'lỗi kết nối Electron').trim();
         if (/đã\s*hủy\s*lưu\s*file/i.test(reason)) {
@@ -2398,6 +2483,9 @@ export async function sendDocxBlobToElectronMathType(
         }
         lastReason = reason;
         console.error(`[MathTypeExport] ${bridge.name} threw:`, err);
+        if (!isMissingIpcHandlerError(reason)) {
+          break;
+        }
       }
     }
 
