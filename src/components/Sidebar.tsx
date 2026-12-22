@@ -25,6 +25,7 @@ interface NavItem {
 
 interface NavGroup {
   title: string;
+  iconAccent: string;
   items: NavItem[];
 }
 
@@ -38,6 +39,7 @@ export function Sidebar({
   const navGroups: NavGroup[] = [
     {
       title: "Chuyên môn & Soạn giảng",
+      iconAccent: "text-sky-300/90 group-hover:text-sky-200",
       items: [
         { id: "edu_ai_assistant", code: "00", label: "Trợ lí Giáo dục AI THPT", icon: Bot },
         { id: "worksheets", code: "01", label: "Phiếu học tập", icon: ClipboardList },
@@ -57,6 +59,7 @@ export function Sidebar({
     },
     {
       title: "Bộ môn THPT (GDPT 2018)",
+      iconAccent: "text-amber-300/90 group-hover:text-amber-200",
       items: [
         { id: "physics", label: "Vật lý (Physics Toolkit)", icon: Zap },
         { id: "chemistry", label: "Hóa học (Chemistry Toolkit)", icon: FlaskConical },
@@ -66,6 +69,7 @@ export function Sidebar({
     },
     {
       title: "Nghiệp vụ & Hồ sơ",
+      iconAccent: "text-rose-300/90 group-hover:text-rose-200",
       items: [
         { id: "gamification", label: "Thi đua & Gọi tên", icon: Trophy },
         { id: "history", label: "Lịch sử đã tạo", icon: Clock },
@@ -76,42 +80,42 @@ export function Sidebar({
   ];
 
   return (
-    <aside className="sidebar-ui w-[284px] shrink-0 bg-slate-950 text-slate-100 h-full flex flex-col border-r border-slate-800/80 select-none">
+    <aside className="sidebar-ui w-[284px] shrink-0 bg-gradient-to-b from-[#132c56] via-[#10254a] to-[#0b1b38] dark:from-[#0f2244] dark:via-[#0d1c38] dark:to-[#09152b] text-white h-full flex flex-col border-r border-sky-200/15 shadow-lg shadow-slate-950/20 select-none">
       {/* Brand Header */}
-      <div className="px-5 py-4 border-b border-slate-800/80">
+      <div className="px-5 py-4 bg-gradient-to-r from-sky-400/12 via-blue-400/6 to-transparent border-b border-white/10">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-lg bg-slate-800/90 border border-slate-700/80 flex items-center justify-center text-white shrink-0">
+          <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-600 ring-1 ring-white/30 shadow-md shadow-blue-950/40 flex items-center justify-center text-white shrink-0">
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <h1 className="text-[16px] font-bold tracking-tight text-white leading-tight">
               EduPlan AI
             </h1>
-            <p className="text-[11px] text-slate-400 mt-0.5 leading-tight">
+            <p className="text-[11px] text-sky-100/75 mt-0.5 leading-tight">
               Ứng dụng đa năng cho Giáo viên
             </p>
           </div>
         </div>
-        <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center gap-2 text-[11px] text-slate-400">
-          <Phone className="h-3.5 w-3.5 text-slate-500 dark:text-slate-500 shrink-0" />
+        <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center gap-2 text-[11px] text-sky-100/75">
+          <Phone className="h-3.5 w-3.5 text-amber-300 shrink-0" />
           <span>Hỗ trợ kỹ thuật:</span>
-          <span className="font-semibold text-slate-200 tabular-nums tracking-wide">
+          <span className="font-semibold text-white tabular-nums tracking-wide">
             0835606162
           </span>
         </div>
       </div>
 
       {/* Navigation Groups */}
-      <nav className="flex-1 px-3 py-3.5 overflow-y-auto custom-scrollbar space-y-5">
+      <nav className="flex-1 px-3 py-3.5 overflow-y-auto sidebar-scrollbar space-y-5">
         {navGroups.map((group, groupIdx) => (
           <div
             key={group.title}
-            className={cn(groupIdx > 0 && "pt-4 border-t border-slate-800/70")}
+            className={cn(groupIdx > 0 && "pt-4 border-t border-white/10")}
           >
-            <h3 className="px-2.5 mb-2 text-[10px] font-semibold text-slate-500 dark:text-slate-500 uppercase tracking-[0.08em]">
+            <h3 className="px-2.5 mb-2 text-[11px] font-semibold text-sky-200/75 tracking-[0.03em]">
               {group.title}
             </h3>
-            <ul className="space-y-0.5">
+            <ul className="space-y-1">
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const isActive = !item.isAction && activeTab === item.id;
@@ -127,31 +131,25 @@ export function Sidebar({
                         }
                       }}
                       className={cn(
-                        "group relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer text-left",
+                        "group relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-all duration-150 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/80",
                         isActive
-                          ? "bg-slate-800/95 text-white font-semibold ring-1 ring-slate-700/80 shadow-2xs"
-                          : "text-slate-300 font-medium hover:bg-slate-900 hover:text-white"
+                          ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white font-semibold shadow-sm shadow-blue-950/40 ring-1 ring-sky-300/40"
+                          : "text-slate-100/90 font-medium hover:bg-white/10 hover:text-white"
                       )}
                     >
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-white"
-                        />
-                      )}
                       <Icon
                         className={cn(
                           "h-4 w-4 shrink-0 transition-colors",
-                          isActive
-                            ? "text-white"
-                            : "text-slate-400 group-hover:text-slate-200"
+                          isActive ? "text-white" : group.iconAccent
                         )}
                       />
                       {item.code && (
                         <span
                           className={cn(
-                            "w-5 shrink-0 text-[11px] font-mono tabular-nums text-right",
-                            isActive ? "text-slate-300" : "text-slate-500 dark:text-slate-500 group-hover:text-slate-400"
+                            "w-5 shrink-0 text-[11px] font-mono tabular-nums text-right transition-colors",
+                            isActive
+                              ? "text-sky-100"
+                              : "text-sky-200/55 group-hover:text-sky-100/85"
                           )}
                         >
                           {item.code}
@@ -170,20 +168,20 @@ export function Sidebar({
       </nav>
 
       {/* Footer Theme Switch */}
-      <div className="px-3.5 py-3 border-t border-slate-800/80">
+      <div className="px-3.5 py-3 border-t border-white/10 bg-[#0a1933]/40">
         <button
           type="button"
           onClick={onToggleTheme}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800/90 text-slate-200 border border-slate-800 transition-colors cursor-pointer group"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 text-white border border-white/12 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/80"
           title="Chuyển đổi giao diện Sáng / Tối"
         >
           <div className="flex items-center gap-2.5">
             {isDarkMode ? (
-              <Moon className="w-4 h-4 text-slate-300 transition-transform group-hover:rotate-12" />
+              <Moon className="w-4 h-4 text-sky-300 transition-transform group-hover:rotate-12" />
             ) : (
-              <Sun className="w-4 h-4 text-slate-300 transition-transform group-hover:rotate-45" />
+              <Sun className="w-4 h-4 text-amber-300 transition-transform group-hover:rotate-45" />
             )}
-            <span className="text-xs font-medium text-slate-200">
+            <span className="text-xs font-medium text-white">
               Giao diện: {isDarkMode ? "Tối" : "Sáng"}
             </span>
           </div>
@@ -191,10 +189,10 @@ export function Sidebar({
           <div
             className={cn(
               "w-8 h-4 rounded-full p-0.5 transition-colors flex items-center",
-              isDarkMode ? "bg-slate-600 justify-end" : "bg-slate-700 justify-start"
+              isDarkMode ? "bg-sky-500 justify-end" : "bg-white/25 justify-start"
             )}
           >
-            <div className="w-3 h-3 rounded-full bg-white shadow-xs" />
+            <div className="w-3 h-3 rounded-full bg-white dark:bg-white shadow-xs" />
           </div>
         </button>
       </div>

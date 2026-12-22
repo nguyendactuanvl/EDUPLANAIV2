@@ -14,7 +14,6 @@ import { VariationTableGenerator } from "../components/math-tools/VariationTable
 import { GeoGebraDrawer } from "../components/math-tools/GeoGebraDrawer";
 import { ScientificCalculatorModal } from "../components/math-tools/ScientificCalculatorModal";
 import { SvgAiIllustrator } from "../components/math-tools/SvgAiIllustrator";
-import { Advanced3DSimulator } from "../components/math-tools/Advanced3DSimulator";
 import { MathFormulaFixer } from "../components/math-tools/MathFormulaFixer";
 import { MathImageReproducerAnd3D } from "../components/math-tools/MathImageReproducerAnd3D";
 import { VectorChapterTools } from "../components/math-tools/VectorChapterTools";
@@ -111,7 +110,7 @@ export function MathTools() {
   const [showCalculator, setShowCalculator] = useState(false);
   const [showGeoGebra, setShowGeoGebra] = useState(false);
 
-  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "sim_3d" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors" | "integral_calculus" | "probability_tree" | "limits_continuity">("probability_tree");
+  const [mainSubsystem, setMainSubsystem] = useState<"graphing" | "svg_ai" | "bbt_ai" | "math_fixer" | "statistics" | "reproduce_image" | "vectors" | "integral_calculus" | "probability_tree" | "limits_continuity">("probability_tree");
 
   // Main module view: Grade 10 (Ungrouped) or Grade 11-12 (Grouped)
   const [activeModule, setActiveModule] = useState<"grade10" | "grade11_12">("grade10");
@@ -943,19 +942,6 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             </button>
 
             <button
-              onClick={() => setMainSubsystem("sim_3d")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
-                mainSubsystem === "sim_3d"
-                  ? "bg-white text-teal-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              )}
-            >
-              <Layers className="w-4 h-4 text-teal-600 shrink-0" />
-              <span>9. Kho Mô Phỏng 3D Cắt Ghép & Tối Ưu</span>
-            </button>
-
-            <button
               onClick={() => setMainSubsystem("math_fixer")}
               className={cn(
                 "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
@@ -965,7 +951,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Wand2 className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>10. ⚡ Sửa lỗi Toán 1-Click</span>
+              <span>9. ⚡ Sửa lỗi Toán 1-Click</span>
             </button>
 
             <button
@@ -978,7 +964,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
               )}
             >
               <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>11. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
+              <span>10. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
             </button>
           </div>
         </div>
@@ -1099,13 +1085,6 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
       {mainSubsystem === "graphing" && (
         <div className="flex-1 flex flex-col">
           <GraphingAndAnalysisMain />
-        </div>
-      )}
-
-      {/* RENDER PHÂN HỆ 2: KHO MÔ PHỎNG 3D CẮT GHÉP & TỐI ƯU TOÁN THỰC TẾ */}
-      {mainSubsystem === "sim_3d" && (
-        <div className="flex-1 flex flex-col p-4 max-w-7xl mx-auto w-full">
-          <Advanced3DSimulator />
         </div>
       )}
 

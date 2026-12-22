@@ -586,21 +586,53 @@ export function repairLatexSyntaxForMathType(tex: string): string {
 
 /**
  * Normalizes Unicode math symbols and KaTeX/MathJax-only commands into classic ASCII LaTeX
- * commands fully supported by MathType Toggle TeX.
+ * commands fully supported by MathType Toggle TeX (6.9 / 7.x) so MathType NEVER pops up a
+ * blocking "Translator Error" dialog inside Microsoft Word / Electron.
  */
 export function normalizeClassicLatexForMathType(tex: string): string {
   if (!tex) return '';
   let out = convertUnicodeMathSymbolsToLatex(sanitizeLatexForMathTypeTextRun(tex))
+    // Unicode primes, degree, dashes, ellipsis, and common superscripts inside math
+    .replace(/″/g, "''")
+    .replace(/′/g, "'")
+    .replace(/°/g, '^{\\circ}')
+    .replace(/[–—]/g, '-')
+    .replace(/…/g, '\\ldots ')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    // Classic LaTeX command aliases unsupported or flaky in MathType 6.9/7.x
     .replace(/\\(?:d|t|c)frac(?![a-zA-Z])/g, '\\frac')
+    .replace(/\\(?:d|t)binom(?![a-zA-Z])/g, '\\binom')
     .replace(/\\geqslant(?![a-zA-Z])/g, '\\ge')
     .replace(/\\leqslant(?![a-zA-Z])/g, '\\le')
     .replace(/\\ge\s+slant(?![a-zA-Z])/g, '\\ge')
     .replace(/\\le\s+slant(?![a-zA-Z])/g, '\\le')
-    .replace(/\\LeftRightArrow(?![a-zA-Z])/gi, '\\Leftrightarrow')
-    .replace(/\\RightArrow(?![a-zA-Z])/g, '\\Rightarrow')
-    .replace(/\\LeftArrow(?![a-zA-Z])/g, '\\Leftarrow')
-    .replace(/\\iff(?![a-zA-Z])/g, '\\Leftrightarrow')
-    .replace(/\\implies(?![a-zA-Z])/g, '\\Rightarrow')
+    .replace(/\\(?:LeftRightArrow|Longleftrightarrow|iff)(?![a-zA-Z])/gi, '\\Leftrightarrow')
+    .replace(/\\(?:RightArrow|Longrightarrow|implies)(?![a-zA-Z])/g, '\\Rightarrow')
+    .replace(/\\(?:LeftArrow|Longleftarrow|impliedby)(?![a-zA-Z])/g, '\\Leftarrow')
+    .replace(/\\longrightarrow(?![a-zA-Z])/g, '\\to')
+    .replace(/\\longleftarrow(?![a-zA-Z])/g, '\\leftarrow')
+    .replace(/\\longleftrightarrow(?![a-zA-Z])/g, '\\leftrightarrow')
+    .replace(/\\(?:lvert|rvert)(?![a-zA-Z])/g, '|')
+    .replace(/\\(?:lVert|rVert)(?![a-zA-Z])/g, '\\|')
+    .replace(/\\degree(?![a-zA-Z])/g, '^{\\circ}')
+    .replace(/\\(?:textcelsius|celsius)(?![a-zA-Z])/g, '^{\\circ}\\mathrm{C}')
+    .replace(/\\coloneqq(?![a-zA-Z])/g, ':=')
+    .replace(/\\overset(?![a-zA-Z])/g, '\\stackrel')
+    .replace(/\\mathscr(?![a-zA-Z])/g, '\\mathcal')
+    .replace(/\\var(Delta|Omega|Gamma|Phi|Psi|Sigma|Theta|Lambda|Pi|Xi)(?![a-zA-Z])/g, '\\$1')
+    .replace(/\\(big|Big|bigg|Bigg)[lrm](?![a-zA-Z])/g, '\\$1')
+    .replace(/\\xrightarrow\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/g, (_m, top: string) =>
+      top.trim() ? `\\stackrel{${top.trim()}}{\\to}` : '\\to'
+    )
+    .replace(/\\xleftarrow\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/g, (_m, top: string) =>
+      top.trim() ? `\\stackrel{${top.trim()}}{\\leftarrow}` : '\\leftarrow'
+    )
+    // Environments unsupported in MathType Toggle TeX
+    .replace(/\\(begin|end)\s*\{(?:d|r)cases\*?\}/g, '\\$1{cases}')
+    .replace(/\\(begin|end)\s*\{(?:align|flalign|alignat)\*?\}/g, '\\$1{aligned}')
+    .replace(/\\(begin|end)\s*\{(?:gather|multline|eqnarray)\*?\}/g, '\\$1{aligned}')
+    .replace(/\\(?:begin|end)\s*\{equation\*?\}/g, '')
     .replace(/\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle|mathstrut)(?![a-zA-Z])/g, '')
     .replace(/\\(?:bm|boldsymbol)(?![a-zA-Z])/g, '\\mathbf')
     .replace(/\\operatorname(?![a-zA-Z])/g, '\\mathrm');
@@ -608,6 +640,10 @@ export function normalizeClassicLatexForMathType(tex: string): string {
   out = stripColorMacrosForMathType(out);
   out = unwrapOneArgLatexMacro(out, 'boxed');
   out = unwrapOneArgLatexMacro(out, 'cancel');
+  out = unwrapOneArgLatexMacro(out, 'hl');
+  out = unwrapOneArgLatexMacro(out, 'fbox');
+  out = unwrapOneArgLatexMacro(out, 'textnormal');
+  out = unwrapOneArgLatexMacro(out, 'emph');
   return out.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
@@ -1854,6 +1890,71 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
       return segments.filter((seg) => seg.length > 0);
     };
 
+    const setXmlSpacePreserve = (el: Element) => {
+      try {
+        el.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+      } catch {
+        el.setAttribute('xml:space', 'preserve');
+      }
+    };
+
+    const collectMathSpanRepairEdits = (line: string): DollarDelimiterEdit[] => {
+      if (!line || !line.includes('$')) return [];
+      const edits: DollarDelimiterEdit[] = [];
+      let i = 0;
+      while (i < line.length) {
+        if (!isUnescapedDollarAt(line, i)) {
+          i++;
+          continue;
+        }
+        const isDisplay = isUnescapedDollarAt(line, i + 1);
+        const delimLen = isDisplay ? 2 : 1;
+        const bodyStart = i + delimLen;
+        let closeStart = -1;
+        for (let k = bodyStart; k < line.length; k++) {
+          if (isUnescapedDollarAt(line, k)) {
+            if (isDisplay) {
+              if (isUnescapedDollarAt(line, k + 1)) {
+                closeStart = k;
+                break;
+              }
+            } else {
+              closeStart = k;
+              break;
+            }
+          }
+        }
+        if (closeStart < 0) break;
+
+        const rawBody = line.slice(bodyStart, closeStart);
+        if (!rawBody.trim()) {
+          // Empty math pair like `$ $` or `$$` with nothing inside -> remove safely
+          edits.push({ start: i, end: closeStart + delimLen, replacement: '' });
+          i = closeStart + delimLen;
+          continue;
+        }
+
+        // Only mutate formula body when it actually contains unsafe tokens for MathType 6.9/7.x
+        const needsRepair =
+          /(?<!\\)[%#]/.test(rawBody) ||
+          /\\(?:dfrac|tfrac|cfrac|dbinom|tbinom|geqslant|leqslant|lvert|rvert|lVert|rVert|impliedby|Longleftrightarrow|Longrightarrow|Longleftarrow|longrightarrow|longleftarrow|longleftrightarrow|overset|xrightarrow|xleftarrow|mathscr|degree|textcelsius|celsius|coloneqq|boxed|cancel|color|textcolor|displaystyle|textstyle|bm|boldsymbol|operatorname|hl|fbox|textnormal|emph|var(?:Delta|Omega|Gamma|Phi|Psi|Sigma|Theta|Lambda|Pi|Xi)|(?:big|Big|bigg|Bigg)[lrm])(?![a-zA-Z])/.test(
+            rawBody
+          ) ||
+          /\\(?:begin|end)\s*\{(?:d|r)cases|align|gather|multline|eqnarray|equation/.test(rawBody) ||
+          /[′″°–—…²³⇔⇒⇐→≤≥≠∈±·×∞]/.test(rawBody) ||
+          /[{}]|\\left\b|\\right\b|\\begin\b/.test(rawBody);
+
+        if (needsRepair) {
+          const repaired = repairLatexSyntaxForMathType(normalizeClassicLatexForMathType(rawBody));
+          if (repaired && repaired !== rawBody) {
+            edits.push({ start: bodyStart, end: closeStart, replacement: repaired });
+          }
+        }
+        i = closeStart + delimLen;
+      }
+      return edits;
+    };
+
     const replaceGlobalRange = (
       tNodes: Element[],
       start: number,
@@ -1879,7 +1980,7 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
         const nextText = placed ? before + after : before + replacement + after;
         tNode.textContent = nextText;
         if (/^\s|\s$/.test(nextText)) {
-          tNode.setAttribute('xml:space', 'preserve');
+          setXmlSpacePreserve(tNode);
         }
         placed = true;
       }
@@ -1922,7 +2023,10 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             local === 'pict' ||
             local === 'object' ||
             local === 'omath' ||
-            local === 'omathpara'
+            local === 'omathpara' ||
+            local === 'fldchar' ||
+            local === 'fldsimple' ||
+            local === 'instrtext'
           ) {
             found = true;
             return;
@@ -1959,7 +2063,7 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             if (cleanedNodeText !== origNodeText) {
               tNode.textContent = cleanedNodeText;
               if (/^\s|\s$/.test(cleanedNodeText)) {
-                tNode.setAttribute('xml:space', 'preserve');
+                setXmlSpacePreserve(tNode);
               }
               domModified = true;
             }
@@ -2025,6 +2129,23 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             }
             if (orphanChanged) {
               domModified = true;
+              segmentText = tNodes.map((n) => n.textContent || '').join('');
+            }
+          }
+
+          // Final per-formula MathType syntax safety guard: ensures zero unescaped %/#, unbalanced braces,
+          // empty `$ $` pairs, or unsupported KaTeX commands inside `$...$` / `$$...$$` before Word opens.
+          const repairEdits = collectMathSpanRepairEdits(segmentText);
+          if (repairEdits.length > 0) {
+            let repairChanged = false;
+            for (let eIdx = repairEdits.length - 1; eIdx >= 0; eIdx--) {
+              const { start, end, replacement } = repairEdits[eIdx];
+              if (replaceGlobalRange(tNodes, start, end, replacement)) {
+                repairChanged = true;
+              }
+            }
+            if (repairChanged) {
+              domModified = true;
             }
           }
         }
@@ -2072,8 +2193,18 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
  * Displays a compact, non-blocking floating toast/badge at the bottom-right corner
  * so teachers can continue scrolling, clicking, and working freely while Word processes in background.
  */
+let mathTypeLoadingTimerId: ReturnType<typeof setInterval> | null = null;
+
+function clearMathTypeLoadingTimer(): void {
+  if (mathTypeLoadingTimerId !== null) {
+    clearInterval(mathTypeLoadingTimerId);
+    mathTypeLoadingTimerId = null;
+  }
+}
+
 export function showMathTypeLoadingOverlay(message: string = MATHTYPE_LOADING_MESSAGE): void {
   if (typeof document === 'undefined') return;
+  clearMathTypeLoadingTimer();
 
   // Remove any legacy fullscreen overlay if present
   const legacyOverlay = document.getElementById('mathtype-electron-loading-overlay');
@@ -2091,7 +2222,7 @@ export function showMathTypeLoadingOverlay(message: string = MATHTYPE_LOADING_ME
     'right: 20px',
     'bottom: 20px',
     'z-index: 1000020',
-    'max-width: 400px',
+    'max-width: 420px',
     'width: auto',
     'background: #eef2ff',
     'border: 1px solid #a5b4fc',
@@ -2109,13 +2240,32 @@ export function showMathTypeLoadingOverlay(message: string = MATHTYPE_LOADING_ME
   toast.innerHTML = `
     <style>@keyframes mtBgSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
     <div style="width: 18px; height: 18px; border: 2.5px solid #4f46e5; border-bottom-color: transparent; border-radius: 50%; flex-shrink: 0; animation: mtBgSpin 0.85s linear infinite;"></div>
-    <div style="font-size: 13px; font-weight: 700; color: #312e81; line-height: 1.4;">${escapeHtml(message)}</div>
+    <div style="min-width: 0;">
+      <div id="mathtype-toast-msg" style="font-size: 13px; font-weight: 700; color: #312e81; line-height: 1.4;">${escapeHtml(message)}</div>
+      <div id="mathtype-toast-sub" style="font-size: 11.5px; color: #4338ca; line-height: 1.35; margin-top: 2px;">Đang xử lý tự động trong Word + MathType (0s)...</div>
+    </div>
   `;
 
   document.body.appendChild(toast);
+
+  const startedAt = Date.now();
+  mathTypeLoadingTimerId = setInterval(() => {
+    const subEl = document.getElementById('mathtype-toast-sub');
+    if (!subEl || !document.body.contains(toast)) {
+      clearMathTypeLoadingTimer();
+      return;
+    }
+    const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+    if (elapsedSec >= 20) {
+      subEl.textContent = `Đề có nhiều công thức nên Word đang chuyển lần lượt (${elapsedSec}s)...`;
+    } else {
+      subEl.textContent = `Đang xử lý tự động trong Word + MathType (${elapsedSec}s)...`;
+    }
+  }, 1000);
 }
 
 export function hideMathTypeLoadingOverlay(): void {
+  clearMathTypeLoadingTimer();
   if (typeof document === 'undefined') return;
   const legacyOverlay = document.getElementById('mathtype-electron-loading-overlay');
   if (legacyOverlay) legacyOverlay.remove();
@@ -2147,6 +2297,7 @@ export function showMathTypeToast({
   message,
   durationMs = 10000,
 }: MathTypeToastOptions): void {
+  clearMathTypeLoadingTimer();
   if (typeof document === 'undefined') return;
 
   const existing = document.getElementById('mathtype-export-toast');
@@ -2333,6 +2484,13 @@ export async function sendDocxBlobToElectronMathType(
   }
   options.onStatusChange?.(MATHTYPE_LOADING_MESSAGE);
 
+  // Guarantee every .docx sent to Electron Word/MathType has standalone paragraphs & table cells
+  // upgraded to tight $$...$$ (and inline formulas normalized to tight $...$) to eliminate
+  // MathType's blocking "Convert To Display Style?" / "Convert To Inline Style?" popups.
+  const preparedDocxBlob = options.alreadyNormalized
+    ? options.docxBlob
+    : await upgradeStandaloneInlineMathInDocxBlob(options.docxBlob);
+
   const runSafeFallback = async (reason: string): Promise<MathTypeExportAttemptResult> => {
     setMathTypeBackgroundState(false, null);
     options.onStatusChange?.(null);
@@ -2351,7 +2509,7 @@ export async function sendDocxBlobToElectronMathType(
       console.warn('[MathTypeExport] OMML fallback failed, delivering clean LaTeX .docx directly:', fallbackErr);
     }
     // Guaranteed last-resort delivery: download the already-validated MathType-ready LaTeX .docx
-    triggerDirectBlobDownload(options.docxBlob, cleanFileName);
+    triggerDirectBlobDownload(preparedDocxBlob, cleanFileName);
     showMathTypeWebGuideToast();
     return {
       handled: true,
@@ -2384,13 +2542,6 @@ export async function sendDocxBlobToElectronMathType(
       if (t !== undefined) clearTimeout(t);
     }
   };
-
-  // Guarantee every .docx sent to Electron Word/MathType has standalone paragraphs & table cells
-  // upgraded to tight $$...$$ (and inline formulas normalized to tight $...$) to eliminate
-  // MathType's blocking "Convert To Display Style?" / "Convert To Inline Style?" popups.
-  const preparedDocxBlob = options.alreadyNormalized
-    ? options.docxBlob
-    : await upgradeStandaloneInlineMathInDocxBlob(options.docxBlob);
 
   // Ordered Electron bridges: prefer proven `exportMathTypeDocx` (Base64) first,
   // then `exportMathType` (ArrayBuffer). Never spawn a second concurrent Word COM automation

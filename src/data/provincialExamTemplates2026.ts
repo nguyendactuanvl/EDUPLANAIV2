@@ -29,6 +29,7 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH22_LD12 } from "./provincialExamTem
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2 } from "./provincialExamTemplates2026_batch23_hsg2";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH24_GL9 } from "./provincialExamTemplates2026_batch24_gl9";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2 } from "./provincialExamTemplates2026_batch25_ld_hsg2";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH26_SONLA } from "./provincialExamTemplates2026_batch26_sonla";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -110,7 +111,13 @@ export type ProvincialTemplateId =
   | "prov_gl_2026_toan12_hsg"
   | "prov_kh_2026_toan12_hsg"
   | "prov_gl_2026_toan9_ck1"
-  | "prov_ld_2026_toan12_hsg_hk1";
+  | "prov_ld_2026_toan12_hsg_hk1"
+  | "prov_sl_2026_toan5_ck1"
+  | "prov_sl_2026_tv5_ck1"
+  | "prov_sl_2026_toan9_ck1"
+  | "prov_sl_2026_van9_ck1"
+  | "prov_sl_2026_toan12_ck1"
+  | "prov_sl_2026_van12_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -361,7 +368,8 @@ export interface ProvincialExamTemplate {
     | "Tỉnh Lâm Đồng"
     | "Tỉnh Bình Phước"
     | "Tỉnh Bắc Ninh"
-    | "Tỉnh Thanh Hóa";
+    | "Tỉnh Thanh Hóa"
+    | "Tỉnh Sơn La";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -452,32 +460,33 @@ export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   { code: "08", provinceShort: "Tỉnh Tuyên Quang", region: "Miền Bắc", northToSouthOrder: 2 },
   { code: "10", provinceShort: "Tỉnh Lào Cai", region: "Miền Bắc", northToSouthOrder: 3 },
   { code: "11", provinceShort: "Tỉnh Điện Biên", region: "Miền Bắc", northToSouthOrder: 4 },
-  { code: "20", provinceShort: "Tỉnh Lạng Sơn", region: "Miền Bắc", northToSouthOrder: 5 },
-  { code: "22", provinceShort: "TP. Quảng Ninh", region: "Miền Bắc", northToSouthOrder: 6 },
-  { code: "25", provinceShort: "Tỉnh Phú Thọ", region: "Miền Bắc", northToSouthOrder: 7 },
-  { code: "27", provinceShort: "Tỉnh Bắc Ninh", region: "Miền Bắc", northToSouthOrder: 8 },
-  { code: "31", provinceShort: "TP. Hải Phòng", region: "Miền Bắc", northToSouthOrder: 9 },
-  { code: "33", provinceShort: "Tỉnh Hưng Yên", region: "Miền Bắc", northToSouthOrder: 10 },
+  { code: "14", provinceShort: "Tỉnh Sơn La", region: "Miền Bắc", northToSouthOrder: 5 },
+  { code: "20", provinceShort: "Tỉnh Lạng Sơn", region: "Miền Bắc", northToSouthOrder: 6 },
+  { code: "22", provinceShort: "TP. Quảng Ninh", region: "Miền Bắc", northToSouthOrder: 7 },
+  { code: "25", provinceShort: "Tỉnh Phú Thọ", region: "Miền Bắc", northToSouthOrder: 8 },
+  { code: "27", provinceShort: "Tỉnh Bắc Ninh", region: "Miền Bắc", northToSouthOrder: 9 },
+  { code: "31", provinceShort: "TP. Hải Phòng", region: "Miền Bắc", northToSouthOrder: 10 },
+  { code: "33", provinceShort: "Tỉnh Hưng Yên", region: "Miền Bắc", northToSouthOrder: 11 },
   // MIỀN TRUNG
-  { code: "38", provinceShort: "Tỉnh Thanh Hóa", region: "Miền Trung", northToSouthOrder: 11 },
-  { code: "40", provinceShort: "Tỉnh Nghệ An", region: "Miền Trung", northToSouthOrder: 12 },
-  { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 13 },
-  { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 14 },
-  { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 15 },
-  { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 16 },
-  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 17 },
-  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 18 },
-  { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 19 },
-  { code: "68", provinceShort: "Tỉnh Lâm Đồng", region: "Miền Trung", northToSouthOrder: 20 },
+  { code: "38", provinceShort: "Tỉnh Thanh Hóa", region: "Miền Trung", northToSouthOrder: 12 },
+  { code: "40", provinceShort: "Tỉnh Nghệ An", region: "Miền Trung", northToSouthOrder: 13 },
+  { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 14 },
+  { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 15 },
+  { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 16 },
+  { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 17 },
+  { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 18 },
+  { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 19 },
+  { code: "64", provinceShort: "Tỉnh Gia Lai", region: "Miền Trung", northToSouthOrder: 20 },
+  { code: "68", provinceShort: "Tỉnh Lâm Đồng", region: "Miền Trung", northToSouthOrder: 21 },
   // MIỀN NAM
-  { code: "70", provinceShort: "Tỉnh Bình Phước", region: "Miền Nam", northToSouthOrder: 21 },
-  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 22 },
-  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 23 },
-  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 24 },
-  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 25 },
-  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 26 },
-  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 27 },
-  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 28 },
+  { code: "70", provinceShort: "Tỉnh Bình Phước", region: "Miền Nam", northToSouthOrder: 22 },
+  { code: "72", provinceShort: "Tỉnh Tây Ninh", region: "Miền Nam", northToSouthOrder: 23 },
+  { code: "75", provinceShort: "Tỉnh Đồng Nai", region: "Miền Nam", northToSouthOrder: 24 },
+  { code: "79", provinceShort: "TP. Hồ Chí Minh", region: "Miền Nam", northToSouthOrder: 25 },
+  { code: "87", provinceShort: "Tỉnh Đồng Tháp", region: "Miền Nam", northToSouthOrder: 26 },
+  { code: "89", provinceShort: "Tỉnh An Giang", region: "Miền Nam", northToSouthOrder: 27 },
+  { code: "92", provinceShort: "TP. Cần Thơ", region: "Miền Nam", northToSouthOrder: 28 },
+  { code: "96", provinceShort: "Tỉnh Cà Mau", region: "Miền Nam", northToSouthOrder: 29 },
 ];
 
 const PROVINCE_META_MAP = new Map<ProvincialProvinceShort, ProvinceDirectoryEntry>(
@@ -2546,6 +2555,7 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH24_GL9,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH26_SONLA,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
