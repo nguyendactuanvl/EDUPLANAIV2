@@ -33,6 +33,15 @@ import {
   EXACT_MATH_VISUAL_DIRECTIVE,
   resolveRealWorldFiguresInText
 } from "../lib/realWorldMathVisuals";
+import {
+  ALLOWED_ANSWER_KEY_MIME_TYPES,
+  buildExtractOrSolveAnswersPrompt,
+  buildVerifyPdfAnswersPrompt,
+  normalizeExtractedPayload,
+  runDeterministicAnswerAudit,
+  sanitizeAiVerifyResponse,
+  mergeDeterministicAndAiIssues
+} from "../lib/onlinePdfAnswerAudit";
 
 let mammothPromise: Promise<any> | null = null;
 async function getMammoth() {
@@ -7875,90 +7884,77 @@ app.post("/api/extract-answers-pdf", async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   return keepAliveExecute(req, res, async () => {
-    const { file, type } = resolveSingleFile(req.body);
-    if (!file) {
-      throw new Error("Không tìm thấy tệp tin PDF nào được tải lên.");
+    const { file } = resolveSingleFile(req.body);
+    const answerKeyFile = typeof req.body?.answerKeyFile === "string" ? req.body.answerKeyFile.trim() : "";
+    const rawKeyMime = typeof req.body?.answerKeyMimeType === "string" ? req.body.answerKeyMimeType.trim().toLowerCase() : "";
+    const answerKeyMimeType = rawKeyMime === "image/jpg" ? "image/jpeg" : rawKeyMime;
+    const answerKeyText = typeof req.body?.answerKeyText === "string" ? req.body.answerKeyText.slice(0, 40000) : "";
+    const examCode = String(req.body?.examCode || "101").trim().slice(0, 24) || "101";
+
+    const requestedMode = req.body?.mode === "extract_key_file" ? "extract_key_file" : (answerKeyFile || answerKeyText ? "extract_key_file" : "solve_exam");
+
+    if (requestedMode === "extract_key_file" && !answerKeyFile && !answerKeyText.trim()) {
+      throw new Error("Không tìm thấy tệp bảng đáp án nào được tải lên.");
+    }
+    if (requestedMode === "solve_exam" && !file) {
+      throw new Error("Không tìm thấy tệp tin PDF đề thi nào được tải lên.");
+    }
+    if (answerKeyFile && (!answerKeyMimeType || !ALLOWED_ANSWER_KEY_MIME_TYPES.has(answerKeyMimeType))) {
+      throw new Error("Định dạng tệp bảng đáp án không được hỗ trợ. Vui lòng dùng PDF, Word, Excel, Ảnh hoặc TXT.");
     }
 
-    const pdfBuffer = Buffer.from(file, 'base64');
-    let pdfText = "";
-    try {
-      pdfText = await extractTextFromPdf(pdfBuffer);
-    } catch (e) {
-      console.warn("Lỗi trích xuất văn bản thô PDF (chuyển sang đọc multimodal):", e);
+    const reqP1 = Number.isFinite(Number(req.body?.numPart1)) && Number(req.body?.numPart1) >= 0 ? Math.min(100, Math.floor(Number(req.body.numPart1))) : 12;
+    const reqP2 = Number.isFinite(Number(req.body?.numPart2)) && Number(req.body?.numPart2) >= 0 ? Math.min(50, Math.floor(Number(req.body.numPart2))) : 4;
+    const reqP3 = Number.isFinite(Number(req.body?.numPart3)) && Number(req.body?.numPart3) >= 0 ? Math.min(50, Math.floor(Number(req.body.numPart3))) : 6;
+
+    let examPdfText = "";
+    if (file) {
+      try {
+        examPdfText = await extractTextFromPdf(Buffer.from(file, 'base64'));
+      } catch (e) {
+        console.warn("Lỗi trích xuất văn bản thô PDF đề thi (chuyển sang đọc multimodal):", e);
+      }
     }
 
-    const promptText = `Bạn là chuyên gia phân tích đề thi và khảo thí Toán học xuất sắc hàng đầu.
-Hãy đọc và phân tích kỹ tệp đề thi PDF được đính kèm (và văn bản trích xuất đối chiếu dưới đây nếu có). Nhiệm vụ của bạn là trích xuất hoặc tự giải đề thi để đưa ra Bảng đáp án chính xác 100%.
-
-THẦY CÔ CÓ THỂ CUNG CẤP FILE ĐỀ THEO 2 DẠNG:
-Dạng 1: Đề thi có đính kèm bảng đáp án sẵn ở cuối hoặc trang nào đó. Bảng đáp án có thể chia làm nhiều cột tương ứng với các Mã đề thi khác nhau (ví dụ: 1201, 1202, 1203, 1204,...).
-   - Bạn BẮT BUỘC phải tìm cột Mã đề đầu tiên (ví dụ mã đề 1201 hoặc mã đề nhỏ nhất nằm ở cột đầu tiên từ bên trái qua trong bảng).
-   - Trích xuất toàn bộ đáp án của Mã đề đó và đối chiếu khớp số câu hỏi.
-   - Đối với Phần II (Trắc nghiệm Đúng/Sai): Bảng đáp án có thể ghi dạng chữ viết tắt 'Đ Đ S S', 'S Đ S Đ', 'Đ, S, Đ, S', 'D S D S', 'TTFF', 'T F T F', 'Đ-S-Đ-S', 'a-S, b-Đ, c-S, d-Đ' hoặc chia thành các cột con Đúng / Sai. Bạn hãy ánh xạ chuẩn xác ý 1, 2, 3, 4 tương ứng với a, b, c, d của câu đó:
-     * Ký hiệu đại diện cho ĐÚNG (true): "Đ", "D", "T", "Đúng", "True", "✓", "X" (nếu đánh dấu X ở cột Đúng).
-     * Ký hiệu đại diện cho SAI (false): "S", "F", "Sai", "False", "✗", "X" (nếu đánh dấu X ở cột Sai).
-   - Đối với Phần III (Trả lời ngắn): Trích xuất chính xác đáp số số cụ thể, ví dụ: "4", "30", "2026", "0.5" hoặc "0,5" (giữ nguyên độ dài số, tối đa 5 ký tự).
-
-Dạng 2: Đề thi CHỈ có câu hỏi và KHÔNG có sẵn bảng đáp án.
-   - Bạn phải đóng vai trò là một AI Giải Toán xuất sắc, tự đọc kỹ từng câu hỏi trong đề thi PDF và giải chính xác 100% để tìm ra đáp số chuẩn xác nhất cho từng phần:
-     * Phần I: Chọn phương án đúng A, B, C hoặc D.
-     * Phần II (Đúng/Sai): Xác định tính Đúng (true) hoặc Sai (false) cho từng ý a, b, c, d của từng câu.
-     * Phần III (Trả lời ngắn): Giải và tính toán ra đáp số số cụ thể (ví dụ: 4, 30, 2026, 0.5, 12, 124).
-
-QUY ĐỊNH CẤU TRÚC PHẦN ĐỀ VÀ SỐ CÂU:
-- Phần I (part1): Gồm 12 câu trắc nghiệm 4 lựa chọn (tương ứng từ Câu 1 đến Câu 12).
-- Phần II (part2): Gồm 4 câu trắc nghiệm Đúng/Sai (tương ứng từ Câu 13 đến Câu 16, hoặc Câu 1 đến Câu 4 của Phần II). Mỗi câu gồm 4 ý a, b, c, d. Bạn hãy gán đúng kết quả cho từng ý {"a": true/false, "b": true/false, "c": true/false, "d": true/false}.
-- Phần III (part3): Gồm 6 câu trắc nghiệm trả lời ngắn (tương ứng từ Câu 17 đến Câu 22, hoặc Câu 1 đến Câu 6 của Phần III). Mỗi câu có đáp án là một số cụ thể.
-
-${pdfText ? `VĂN BẢN TRÍCH XUẤT ĐỐI CHIẾU THÔ:\n${pdfText.substring(0, 30000)}` : ""}
-
-YÊU CẦU TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI CẤU TRÚC SAU (TUYỆT ĐỐI KHÔNG VIẾT CHỮ HAY GIẢI THÍCH NGOÀI LỀ):
-{
-  "part1": [
-    {"question": 1, "correct": "A"},
-    {"question": 2, "correct": "B"},
-    {"question": 3, "correct": "C"},
-    {"question": 4, "correct": "D"},
-    {"question": 5, "correct": "A"},
-    {"question": 6, "correct": "B"},
-    {"question": 7, "correct": "C"},
-    {"question": 8, "correct": "D"},
-    {"question": 9, "correct": "A"},
-    {"question": 10, "correct": "B"},
-    {"question": 11, "correct": "C"},
-    {"question": 12, "correct": "D"}
-  ],
-  "part2": [
-    {
-      "question": 1,
-      "statements": {"a": true, "b": false, "c": true, "d": false}
-    },
-    {
-      "question": 2,
-      "statements": {"a": false, "b": true, "c": false, "d": true}
-    },
-    {
-      "question": 3,
-      "statements": {"a": true, "b": true, "c": false, "d": false}
-    },
-    {
-      "question": 4,
-      "statements": {"a": false, "b": false, "c": true, "d": true}
+    let combinedAnswerKeyText = answerKeyText;
+    if (answerKeyFile && answerKeyMimeType === "application/pdf") {
+      try {
+        const extractedKeyPdf = await extractTextFromPdf(Buffer.from(answerKeyFile, 'base64'));
+        if (extractedKeyPdf) {
+          combinedAnswerKeyText = combinedAnswerKeyText
+            ? `${combinedAnswerKeyText}\n\n${extractedKeyPdf}`
+            : extractedKeyPdf;
+        }
+      } catch (e) {
+        console.warn("Lỗi trích xuất văn bản thô PDF bảng đáp án (đọc trực tiếp multimodal):", e);
+      }
     }
-  ],
-  "part3": [
-    {"question": 1, "correct": "25"},
-    {"question": 2, "correct": "-3.5"},
-    {"question": 3, "correct": "102"},
-    {"question": 4, "correct": "0.5"},
-    {"question": 5, "correct": "1"},
-    {"question": 6, "correct": "12"}
-  ]
-}`;
+
+    const promptText = buildExtractOrSolveAnswersPrompt({
+      mode: requestedMode,
+      examCode,
+      numPart1: reqP1,
+      numPart2: reqP2,
+      numPart3: reqP3,
+      examText: examPdfText,
+      answerKeyText: combinedAnswerKeyText,
+      hasExamPdf: Boolean(file),
+    });
 
     const userParts: any[] = [];
+    if (requestedMode === "extract_key_file" && answerKeyFile) {
+      userParts.push({ text: `--- TỆP BẢNG ĐÁP ÁN CÓ SẴN (Cần lấy đúng Mã đề ${examCode}) ---` });
+      userParts.push({
+        inlineData: {
+          mimeType: answerKeyMimeType,
+          data: answerKeyFile
+        }
+      });
+    }
     if (file) {
+      if (requestedMode === "extract_key_file") {
+        userParts.push({ text: `--- TỆP PDF ĐỀ THI THAM CHIẾU (Mã đề ${examCode}) ---` });
+      }
       userParts.push({
         inlineData: {
           mimeType: "application/pdf",
@@ -7975,17 +7971,151 @@ YÊU CẦU TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON HỢP LỆ VỚI C�
           parts: userParts
         }
       ],
+      preferStream: true,
       config: {
         responseMimeType: "application/json",
-        temperature: 0.1
+        temperature: 0.05,
+        thinkingConfig: {
+          thinkingLevel: requestedMode === "extract_key_file" ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM
+        }
       }
     });
 
     if (!response || !response.text) {
-      throw new Error("Không nhận được phản hồi từ AI trích xuất đáp án.");
+      throw new Error("Không nhận được phản hồi từ AI trích xuất/giải đáp án.");
     }
 
-    return safeJsonParse(response.text.trim(), {});
+    const parsed = safeJsonParse(response.text.trim(), {});
+    return normalizeExtractedPayload(parsed, reqP1, reqP2, reqP3);
+  });
+});
+
+app.post("/api/verify-pdf-answers", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+
+  return keepAliveExecute(req, res, async () => {
+    const { file } = resolveSingleFile(req.body);
+    const answerKeyFile = typeof req.body?.answerKeyFile === "string" ? req.body.answerKeyFile.trim() : "";
+    const rawKeyMime = typeof req.body?.answerKeyMimeType === "string" ? req.body.answerKeyMimeType.trim().toLowerCase() : "";
+    const answerKeyMimeType = rawKeyMime === "image/jpg" ? "image/jpeg" : rawKeyMime;
+    const answerKeyText = typeof req.body?.answerKeyText === "string" ? req.body.answerKeyText.slice(0, 40000) : "";
+    const examCode = String(req.body?.examCode || "101").trim().slice(0, 24) || "101";
+
+    const part1Keys = Array.isArray(req.body?.part1Keys) ? req.body.part1Keys.slice(0, 100) : [];
+    const part2Keys = Array.isArray(req.body?.part2Keys) ? req.body.part2Keys.slice(0, 50) : [];
+    const part3Keys = Array.isArray(req.body?.part3Keys) ? req.body.part3Keys.slice(0, 50) : [];
+
+    const hasAnswerKeySource = Boolean(answerKeyFile || answerKeyText.trim());
+    if (!file && !hasAnswerKeySource) {
+      throw new Error("Cần có tệp PDF đề thi hoặc tệp bảng đáp án để AI thực hiện rà soát chéo.");
+    }
+    if (answerKeyFile && (!answerKeyMimeType || !ALLOWED_ANSWER_KEY_MIME_TYPES.has(answerKeyMimeType))) {
+      throw new Error("Định dạng tệp bảng đáp án không được hỗ trợ.");
+    }
+
+    const detAudit = runDeterministicAnswerAudit(part1Keys, part2Keys, part3Keys);
+
+    let examPdfText = "";
+    if (file) {
+      try {
+        examPdfText = await extractTextFromPdf(Buffer.from(file, 'base64'));
+      } catch (e) {
+        console.warn("Lỗi trích xuất văn bản thô PDF đề thi khi rà soát:", e);
+      }
+    }
+
+    let combinedAnswerKeyText = answerKeyText;
+    if (answerKeyFile && answerKeyMimeType === "application/pdf") {
+      try {
+        const extractedKeyPdf = await extractTextFromPdf(Buffer.from(answerKeyFile, 'base64'));
+        if (extractedKeyPdf) {
+          combinedAnswerKeyText = combinedAnswerKeyText
+            ? `${combinedAnswerKeyText}\n\n${extractedKeyPdf}`
+            : extractedKeyPdf;
+        }
+      } catch (e) {
+        console.warn("Lỗi trích xuất văn bản thô PDF bảng đáp án khi rà soát:", e);
+      }
+    }
+
+    const promptText = buildVerifyPdfAnswersPrompt({
+      examCode,
+      part1Keys,
+      part2Keys,
+      part3Keys,
+      hasExamPdf: Boolean(file),
+      hasAnswerKeyFile: hasAnswerKeySource,
+      examText: examPdfText,
+      answerKeyText: combinedAnswerKeyText,
+    });
+
+    const userParts: any[] = [];
+    if (answerKeyFile) {
+      userParts.push({ text: `--- FILE BẢNG ĐÁP ÁN GỐC (Mã đề ${examCode}) ---` });
+      userParts.push({
+        inlineData: {
+          mimeType: answerKeyMimeType,
+          data: answerKeyFile
+        }
+      });
+    }
+    if (file) {
+      userParts.push({ text: `--- FILE PDF ĐỀ THI GỐC (Mã đề ${examCode}) ---` });
+      userParts.push({
+        inlineData: {
+          mimeType: "application/pdf",
+          data: file
+        }
+      });
+    }
+    userParts.push({ text: promptText });
+
+    const response = await generateWithFallback(req, {
+      contents: [
+        {
+          role: "user",
+          parts: userParts
+        }
+      ],
+      preferStream: true,
+      config: {
+        responseMimeType: "application/json",
+        temperature: 0.05,
+        thinkingConfig: {
+          thinkingLevel: hasAnswerKeySource ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM
+        }
+      }
+    });
+
+    if (!response || !response.text) {
+      throw new Error("Không nhận được phản hồi từ hệ thống AI rà soát đáp án.");
+    }
+
+    const parsed = safeJsonParse(response.text.trim(), {});
+    const { aiIssues, examPdfContainsAnswerKey, summary } = sanitizeAiVerifyResponse(
+      parsed,
+      part1Keys,
+      part2Keys,
+      part3Keys
+    );
+    const mergedIssues = mergeDeterministicAndAiIssues(detAudit.issues, aiIssues);
+
+    return {
+      verifiedClean: mergedIssues.filter((i) => i.severity === "error").length === 0,
+      examPdfContainsAnswerKey,
+      summary:
+        mergedIssues.length === 0
+          ? summary
+          : `Phát hiện ${mergedIssues.filter((i) => i.severity === "error").length} lỗi cần hiệu chỉnh${mergedIssues.filter((i) => i.severity === "warning").length > 0 ? ` và ${mergedIssues.filter((i) => i.severity === "warning").length} cảnh báo cần kiểm tra` : ""}.`,
+      totalSlots: detAudit.totalSlots,
+      completedSlots: detAudit.completedSlots,
+      missingCount: detAudit.missingCount,
+      issues: mergedIssues,
+    };
   });
 });
 

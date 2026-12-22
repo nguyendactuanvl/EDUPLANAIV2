@@ -8,6 +8,16 @@ body, html, #root, .font-serif, .markdown-body, .prose, .choice-label {
   font-family: 'Times New Roman', 'Tinos', 'Liberation Serif', Georgia, serif;
 }
 
+/* Font giao diện hiện đại, sắc nét riêng cho thanh điều hướng Sidebar */
+.sidebar-ui,
+.sidebar-ui button,
+.sidebar-ui h1,
+.sidebar-ui h3,
+.sidebar-ui p,
+.sidebar-ui span:not(.font-mono) {
+  font-family: 'Be Vietnam Pro', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
 .custom-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: #334155 transparent;

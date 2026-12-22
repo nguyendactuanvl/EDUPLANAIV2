@@ -996,6 +996,7 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/generate-similar-exams',
   '/api/fix-question',
   '/api/extract-answers-pdf',
+  '/api/verify-pdf-answers',
   '/api/generate-math-simulation',
   '/api/reproduce-math-image',
   '/api/suggest-exam-matrix',

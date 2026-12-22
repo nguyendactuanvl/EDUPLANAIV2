@@ -19,27 +19,39 @@ import { saveExamToCloud, fetchExamFromCloud, appendExamSubmissionLocal, deleteE
 import { registerExamUrlMapping } from "../lib/smartRouter";
 import { safePrompt, getPublicAppUrl } from "../lib/utils";
 import { apiFetch } from "../lib/apiFetch";
+import {
+  ExamScoringConfig,
+  Part2LadderMode,
+  Part1KeyItem,
+  Part2KeyItem,
+  Part3KeyItem,
+  DEFAULT_SCORING_CONFIG,
+  normalizeScoringConfig,
+  getQuestionPoints,
+  getPart2LadderPoints,
+  formatPart2LadderSummary,
+  computeExamMaxScores,
+  gradePdfExam,
+  roundScore,
+  formatScore,
+  parseNonNegativeNumber,
+} from "../lib/onlinePdfScoring";
+import {
+  AnswerSource,
+  AnswerAuditIssue,
+  AnswerAuditReport,
+  ALLOWED_ANSWER_KEY_MIME_TYPES,
+  normalizeExtractedPayload,
+  runDeterministicAnswerAudit,
+  applyAuditIssueToKeys,
+  applyAllFixableIssuesToKeys,
+  formatIssueSlotLabel,
+} from "../lib/onlinePdfAnswerAudit";
 
 // Types for Exam Configuration
-interface Part1Key {
-  question: number;
-  correct: "A" | "B" | "C" | "D" | "";
-}
-
-interface Part2Key {
-  question: number;
-  statements: {
-    a: boolean | null;
-    b: boolean | null;
-    c: boolean | null;
-    d: boolean | null;
-  };
-}
-
-interface Part3Key {
-  question: number;
-  correct: string;
-}
+type Part1Key = Part1KeyItem;
+type Part2Key = Part2KeyItem;
+type Part3Key = Part3KeyItem;
 
 const loadPdfJS = async () => {
   if ((window as any).pdfjsLib) {
@@ -80,6 +92,9 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
   const [duration, setDuration] = useState(90); // minutes
   const [configMode, setConfigMode] = useState<"standard" | "free">("standard");
   const [numMcq, setNumMcq] = useState(12);
+  const [scoringConfig, setScoringConfig] = useState<ExamScoringConfig>(() =>
+    normalizeScoringConfig(DEFAULT_SCORING_CONFIG)
+  );
 
   const [scriptUrl, setScriptUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -194,10 +209,49 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     }
   };
 
-  // Cập nhật số câu khi thay đổi
-  const handleNumMcqChange = (count: number) => {
+  // Cập nhật số câu khi thay đổi (đồng bộ tất cả mã đề, giữ nguyên đáp án & điểm từng câu đã cấu hình)
+  const handleNumPart1Change = (rawCount: number) => {
+    const count = Math.max(0, Math.min(100, Number.isFinite(rawCount) ? Math.floor(rawCount) : 0));
+    setNumPart1(count);
     setNumMcq(count);
-    setPart1Keys(Array.from({ length: count }, (_, i) => ({ question: i + 1, correct: "" })));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part1Keys: Array.from({ length: count }, (_, i) => ({
+        question: i + 1,
+        correct: v.part1Keys[i]?.correct || "",
+        ...(v.part1Keys[i]?.points !== undefined ? { points: v.part1Keys[i].points } : {})
+      }))
+    })));
+  };
+
+  const handleNumPart2Change = (rawCount: number) => {
+    const count = Math.max(0, Math.min(50, Number.isFinite(rawCount) ? Math.floor(rawCount) : 0));
+    setNumPart2(count);
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part2Keys: Array.from({ length: count }, (_, i) => ({
+        question: i + 1,
+        statements: v.part2Keys[i]?.statements || { a: null, b: null, c: null, d: null },
+        ...(v.part2Keys[i]?.points !== undefined ? { points: v.part2Keys[i].points } : {})
+      }))
+    })));
+  };
+
+  const handleNumPart3Change = (rawCount: number) => {
+    const count = Math.max(0, Math.min(50, Number.isFinite(rawCount) ? Math.floor(rawCount) : 0));
+    setNumPart3(count);
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part3Keys: Array.from({ length: count }, (_, i) => ({
+        question: i + 1,
+        correct: v.part3Keys[i]?.correct || "",
+        ...(v.part3Keys[i]?.points !== undefined ? { points: v.part3Keys[i].points } : {})
+      }))
+    })));
+  };
+
+  const handleNumMcqChange = (count: number) => {
+    handleNumPart1Change(count);
   };
 
   // Student Info (Form)
@@ -254,6 +308,15 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     part2Keys: Part2Key[];
     part3Keys: Part3Key[];
     isExtracting?: boolean;
+    extractStageText?: string;
+    answerKeyFile?: File | null;
+    answerKeyFileName?: string;
+    answerKeyMimeType?: string;
+    answerKeyBase64?: string;
+    answerKeyText?: string;
+    answerSource?: AnswerSource;
+    isVerifying?: boolean;
+    auditReport?: AnswerAuditReport | null;
   }>>(() => [
     {
       id: "ver_1",
@@ -263,9 +326,20 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
       pdfBase64: "",
       part1Keys: Array.from({ length: 12 }, (_, i) => ({ question: i + 1, correct: "" })),
       part2Keys: Array.from({ length: 4 }, (_, i) => ({ question: i + 1, statements: { a: null, b: null, c: null, d: null } })),
-      part3Keys: Array.from({ length: 6 }, (_, i) => ({ question: i + 1, correct: "" }))
+      part3Keys: Array.from({ length: 6 }, (_, i) => ({ question: i + 1, correct: "" })),
+      answerSource: "manual",
+      auditReport: null,
     }
   ]);
+
+  // Inline notification banner for AI solve / answer-key extraction / verification (non-blocking)
+  const [aiActionBanner, setAiActionBanner] = useState<{
+    type: "success" | "warning" | "error" | "info";
+    title: string;
+    message: string;
+  } | null>(null);
+  const [showPrePublishModal, setShowPrePublishModal] = useState<boolean>(false);
+  const [isBatchVerifying, setIsBatchVerifying] = useState<boolean>(false);
 
   // Answer Keys Configuration (Teacher)
   const [numPart1, setNumPart1] = useState(12);
@@ -277,11 +351,19 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
   const part2Keys = activeVersion?.part2Keys || [];
   const part3Keys = activeVersion?.part3Keys || [];
 
+  const markAuditStaleIfNeeded = (report?: AnswerAuditReport | null): AnswerAuditReport | null | undefined => {
+    if (!report) return report;
+    if (report.status === "verified_clean" || report.status === "issues_found") {
+      return { ...report, status: "stale" };
+    }
+    return report;
+  };
+
   const setPart1Keys = (keys: Part1Key[] | ((prev: Part1Key[]) => Part1Key[])) => {
     setCodeVersions(prev => prev.map((v, idx) => {
       if (idx === activeCodeIndex) {
         const nextVal = typeof keys === 'function' ? keys(v.part1Keys) : keys;
-        return { ...v, part1Keys: nextVal };
+        return { ...v, part1Keys: nextVal, auditReport: markAuditStaleIfNeeded(v.auditReport) };
       }
       return v;
     }));
@@ -291,7 +373,7 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     setCodeVersions(prev => prev.map((v, idx) => {
       if (idx === activeCodeIndex) {
         const nextVal = typeof keys === 'function' ? keys(v.part2Keys) : keys;
-        return { ...v, part2Keys: nextVal };
+        return { ...v, part2Keys: nextVal, auditReport: markAuditStaleIfNeeded(v.auditReport) };
       }
       return v;
     }));
@@ -301,16 +383,179 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     setCodeVersions(prev => prev.map((v, idx) => {
       if (idx === activeCodeIndex) {
         const nextVal = typeof keys === 'function' ? keys(v.part3Keys) : keys;
-        return { ...v, part3Keys: nextVal };
+        return { ...v, part3Keys: nextVal, auditReport: markAuditStaleIfNeeded(v.auditReport) };
       }
       return v;
     }));
+  };
+
+  const examMaxScores = computeExamMaxScores(part1Keys, part2Keys, part3Keys, scoringConfig);
+
+  // Scoring update handlers (per-part & per-question)
+  const handlePart1DefaultPointsChange = (rawVal: string) => {
+    const pts = parseNonNegativeNumber(rawVal, scoringConfig.part1DefaultPoints);
+    setScoringConfig(prev => ({ ...prev, part1DefaultPoints: pts }));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part1Keys: v.part1Keys.map(({ points: _old, ...rest }) => rest)
+    })));
+  };
+
+  const handlePart1TotalPointsChange = (rawVal: string) => {
+    if (part1Keys.length <= 0) return;
+    const totalPts = parseNonNegativeNumber(rawVal, examMaxScores.maxPart1);
+    const perQ = roundScore(totalPts / part1Keys.length, 4);
+    setScoringConfig(prev => ({ ...prev, part1DefaultPoints: perQ }));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part1Keys: v.part1Keys.map(({ points: _old, ...rest }) => rest)
+    })));
+  };
+
+  const handlePart2DefaultPointsChange = (rawVal: string) => {
+    const pts = parseNonNegativeNumber(rawVal, scoringConfig.part2DefaultPoints);
+    setScoringConfig(prev => {
+      const prevMax = prev.part2DefaultPoints > 0 ? prev.part2DefaultPoints : 1;
+      const scale = pts / prevMax;
+      const nextTiers: [number, number, number, number] =
+        prev.part2LadderMode === "custom"
+          ? [
+              roundScore(prev.part2CustomTiers[0] * scale, 4),
+              roundScore(prev.part2CustomTiers[1] * scale, 4),
+              roundScore(prev.part2CustomTiers[2] * scale, 4),
+              pts,
+            ]
+          : prev.part2CustomTiers;
+      return { ...prev, part2DefaultPoints: pts, part2CustomTiers: nextTiers };
+    });
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part2Keys: v.part2Keys.map(({ points: _old, ...rest }) => rest)
+    })));
+  };
+
+  const handlePart2TotalPointsChange = (rawVal: string) => {
+    if (part2Keys.length <= 0) return;
+    const totalPts = parseNonNegativeNumber(rawVal, examMaxScores.maxPart2);
+    const perQ = roundScore(totalPts / part2Keys.length, 4);
+    handlePart2DefaultPointsChange(String(perQ));
+  };
+
+  const handlePart2LadderModeChange = (mode: Part2LadderMode) => {
+    setScoringConfig(prev => {
+      const nextTiers =
+        mode === "custom"
+          ? getPart2LadderPoints(prev.part2DefaultPoints, prev)
+          : prev.part2CustomTiers;
+      return { ...prev, part2LadderMode: mode, part2CustomTiers: nextTiers };
+    });
+  };
+
+  const handlePart2CustomTierChange = (tierIdx: 0 | 1 | 2 | 3, rawVal: string) => {
+    setScoringConfig(prev => {
+      const nextTiers = [...prev.part2CustomTiers] as [number, number, number, number];
+      nextTiers[tierIdx] = parseNonNegativeNumber(rawVal, prev.part2CustomTiers[tierIdx]);
+      const nextDefault = tierIdx === 3 ? nextTiers[3] : prev.part2DefaultPoints;
+      return { ...prev, part2CustomTiers: nextTiers, part2DefaultPoints: nextDefault };
+    });
+  };
+
+  const handlePart3DefaultPointsChange = (rawVal: string) => {
+    const pts = parseNonNegativeNumber(rawVal, scoringConfig.part3DefaultPoints);
+    setScoringConfig(prev => ({ ...prev, part3DefaultPoints: pts }));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part3Keys: v.part3Keys.map(({ points: _old, ...rest }) => rest)
+    })));
+  };
+
+  const handlePart3TotalPointsChange = (rawVal: string) => {
+    if (part3Keys.length <= 0) return;
+    const totalPts = parseNonNegativeNumber(rawVal, examMaxScores.maxPart3);
+    const perQ = roundScore(totalPts / part3Keys.length, 4);
+    setScoringConfig(prev => ({ ...prev, part3DefaultPoints: perQ }));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part3Keys: v.part3Keys.map(({ points: _old, ...rest }) => rest)
+    })));
+  };
+
+  const handleSetQuestionPoints = (part: 1 | 2 | 3, idx: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    if (part === 1) {
+      const val = trimmed === "" ? undefined : parseNonNegativeNumber(trimmed, scoringConfig.part1DefaultPoints);
+      setPart1Keys(prev => prev.map((item, i) => (i === idx ? { ...item, points: val } : item)));
+    } else if (part === 2) {
+      const val = trimmed === "" ? undefined : parseNonNegativeNumber(trimmed, scoringConfig.part2DefaultPoints);
+      setPart2Keys(prev => prev.map((item, i) => (i === idx ? { ...item, points: val } : item)));
+    } else {
+      const val = trimmed === "" ? undefined : parseNonNegativeNumber(trimmed, scoringConfig.part3DefaultPoints);
+      setPart3Keys(prev => prev.map((item, i) => (i === idx ? { ...item, points: val } : item)));
+    }
+  };
+
+  const handleApplyStandard2025Preset = () => {
+    setConfigMode("standard");
+    handleNumPart1Change(12);
+    handleNumPart2Change(4);
+    handleNumPart3Change(6);
+    setScoringConfig(normalizeScoringConfig(DEFAULT_SCORING_CONFIG));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part1Keys: v.part1Keys.map(({ points: _p, ...rest }) => rest),
+      part2Keys: v.part2Keys.map(({ points: _p, ...rest }) => rest),
+      part3Keys: v.part3Keys.map(({ points: _p, ...rest }) => rest),
+    })));
+  };
+
+  const handleScaleTotalToTarget = (targetTotal: number) => {
+    const currentTotal = examMaxScores.maxTotal;
+    const totalQuestions = part1Keys.length + part2Keys.length + part3Keys.length;
+    if (totalQuestions <= 0) return;
+
+    if (currentTotal <= 0) {
+      const evenPts = roundScore(targetTotal / totalQuestions, 4);
+      setScoringConfig(prev => ({
+        ...prev,
+        part1DefaultPoints: evenPts,
+        part2DefaultPoints: evenPts,
+        part3DefaultPoints: evenPts,
+      }));
+      setCodeVersions(prev => prev.map(v => ({
+        ...v,
+        part1Keys: v.part1Keys.map(({ points: _p, ...rest }) => rest),
+        part2Keys: v.part2Keys.map(({ points: _p, ...rest }) => rest),
+        part3Keys: v.part3Keys.map(({ points: _p, ...rest }) => rest),
+      })));
+      return;
+    }
+
+    const ratio = targetTotal / currentTotal;
+    setScoringConfig(prev => ({
+      ...prev,
+      part1DefaultPoints: roundScore(prev.part1DefaultPoints * ratio, 4),
+      part2DefaultPoints: roundScore(prev.part2DefaultPoints * ratio, 4),
+      part2CustomTiers: [
+        roundScore(prev.part2CustomTiers[0] * ratio, 4),
+        roundScore(prev.part2CustomTiers[1] * ratio, 4),
+        roundScore(prev.part2CustomTiers[2] * ratio, 4),
+        roundScore(prev.part2CustomTiers[3] * ratio, 4),
+      ],
+      part3DefaultPoints: roundScore(prev.part3DefaultPoints * ratio, 4),
+    }));
+    setCodeVersions(prev => prev.map(v => ({
+      ...v,
+      part1Keys: v.part1Keys.map(k => (k.points !== undefined ? { ...k, points: roundScore(k.points * ratio, 4) } : k)),
+      part2Keys: v.part2Keys.map(k => (k.points !== undefined ? { ...k, points: roundScore(k.points * ratio, 4) } : k)),
+      part3Keys: v.part3Keys.map(k => (k.points !== undefined ? { ...k, points: roundScore(k.points * ratio, 4) } : k)),
+    })));
   };
 
   const handleNumberOfCodesChange = (count: number) => {
     setNumberOfCodes(count);
     setCodeVersions(prev => {
       const defaultCodes = ["101", "102", "103", "104"];
+      const baseVersion = prev[0];
       const updated = [...prev];
       while (updated.length < count) {
         const newIdx = updated.length;
@@ -320,9 +565,21 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
           file: null,
           pdfUrl: null,
           pdfBase64: "",
-          part1Keys: Array.from({ length: numPart1 }, (_, i) => ({ question: i + 1, correct: "" })),
-          part2Keys: Array.from({ length: numPart2 }, (_, i) => ({ question: i + 1, statements: { a: null, b: null, c: null, d: null } })),
-          part3Keys: Array.from({ length: numPart3 }, (_, i) => ({ question: i + 1, correct: "" }))
+          part1Keys: Array.from({ length: numPart1 }, (_, i) => ({
+            question: i + 1,
+            correct: "",
+            ...(baseVersion?.part1Keys[i]?.points !== undefined ? { points: baseVersion.part1Keys[i].points } : {})
+          })),
+          part2Keys: Array.from({ length: numPart2 }, (_, i) => ({
+            question: i + 1,
+            statements: { a: null, b: null, c: null, d: null },
+            ...(baseVersion?.part2Keys[i]?.points !== undefined ? { points: baseVersion.part2Keys[i].points } : {})
+          })),
+          part3Keys: Array.from({ length: numPart3 }, (_, i) => ({
+            question: i + 1,
+            correct: "",
+            ...(baseVersion?.part3Keys[i]?.points !== undefined ? { points: baseVersion.part3Keys[i].points } : {})
+          }))
         });
       }
       return updated.slice(0, count);
@@ -365,135 +622,820 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     reader.readAsDataURL(file);
   };
 
-  const handleExtractAnswersByAiForVersion = async (index: number) => {
-    const version = codeVersions[index];
-    if (!version || (!version.file && !version.pdfBase64 && !selectedFile)) {
-      alert(`Vui lòng tải lên file PDF đề cho Mã ${version?.code || index + 1} trước khi trích xuất!`);
+  const readFileAsBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => {
+        const raw = typeof reader.result === "string" ? reader.result : "";
+        resolve(raw.includes(",") ? raw.split(",")[1] : raw);
+      };
+      reader.onerror = (error) => reject(error);
+    });
+
+  const handleAnswerKeyFileChangeForVersion = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    index: number
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const maxBytes = 20 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setAiActionBanner({
+        type: "error",
+        title: "Tệp bảng đáp án quá lớn",
+        message: "Vui lòng chọn tệp bảng đáp án có dung lượng tối đa 20MB.",
+      });
       return;
     }
 
-    setCodeVersions(prev => prev.map((v, idx) => idx === index ? { ...v, isExtracting: true } : v));
+    const lowerName = file.name.toLowerCase();
     try {
-      let base64 = version.pdfBase64;
-      if (!base64 && version.file) {
-        base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.readAsDataURL(version.file!);
-          reader.onload = () => resolve((reader.result as string).split(',')[1]);
-          reader.onerror = error => reject(error);
+      let answerKeyBase64 = "";
+      let answerKeyMimeType = "";
+      let answerKeyText = "";
+
+      if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
+        const data = await file.arrayBuffer();
+        const workbook = XLSX.read(data, { type: "array" });
+        const sheetBlocks: string[] = [];
+        workbook.SheetNames.forEach((sheetName) => {
+          const ws = workbook.Sheets[sheetName];
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as any[][];
+          const nonEmptyRows = rows
+            .map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "").trim()) : []))
+            .filter((row) => row.some((c) => c.length > 0));
+          if (nonEmptyRows.length > 0) {
+            const lines = nonEmptyRows.map((r) => `| ${r.join(" | ")} |`).join("\n");
+            sheetBlocks.push(`=== SHEET: ${sheetName} ===\n${lines}`);
+          }
         });
-      }
-      if (!base64 && selectedFile) {
-        base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.readAsDataURL(selectedFile);
-          reader.onload = () => resolve((reader.result as string).split(',')[1]);
-          reader.onerror = error => reject(error);
-        });
+        answerKeyText = sheetBlocks.join("\n\n");
+        if (!answerKeyText.trim()) {
+          throw new Error("Tệp Excel bảng đáp án không có dữ liệu.");
+        }
+      } else if (lowerName.endsWith(".docx")) {
+        const arrayBuffer = await file.arrayBuffer();
+        const res = await mammoth.extractRawText({ arrayBuffer });
+        answerKeyText = (res.value || "").trim();
+        if (!answerKeyText) {
+          throw new Error("Không đọc được nội dung văn bản từ tệp Word (.docx).");
+        }
+      } else if (lowerName.endsWith(".txt") || lowerName.endsWith(".csv")) {
+        answerKeyText = (await file.text()).trim();
+        if (!answerKeyText) {
+          throw new Error("Tệp văn bản bảng đáp án đang rỗng.");
+        }
+      } else if (
+        file.type === "application/pdf" ||
+        lowerName.endsWith(".pdf") ||
+        ALLOWED_ANSWER_KEY_MIME_TYPES.has(file.type.toLowerCase()) ||
+        /\.(png|jpe?g|webp)$/i.test(lowerName)
+      ) {
+        answerKeyBase64 = await readFileAsBase64(file);
+        if (file.type === "application/pdf" || lowerName.endsWith(".pdf")) {
+          answerKeyMimeType = "application/pdf";
+        } else if (lowerName.endsWith(".png") || file.type === "image/png") {
+          answerKeyMimeType = "image/png";
+        } else if (lowerName.endsWith(".webp") || file.type === "image/webp") {
+          answerKeyMimeType = "image/webp";
+        } else {
+          answerKeyMimeType = "image/jpeg";
+        }
+      } else {
+        throw new Error("Định dạng tệp không hỗ trợ. Vui lòng tải PDF, Word (.docx), Excel (.xlsx/.xls), Ảnh (PNG/JPG/WEBP) hoặc TXT.");
       }
 
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index
+            ? {
+                ...v,
+                answerKeyFile: file,
+                answerKeyFileName: file.name,
+                answerKeyMimeType,
+                answerKeyBase64,
+                answerKeyText,
+              }
+            : v
+        )
+      );
+
+      setAiActionBanner({
+        type: "info",
+        title: `Đã nạp file bảng đáp án cho Mã ${codeVersions[index]?.code || index + 1}`,
+        message: `Tệp "${file.name}" đã sẵn sàng. Nhấn nút "Trích xuất & Rà soát đáp án từ File bảng đáp án" để tự động điền và kiểm tra 100% không lỗi.`,
+      });
+    } catch (err: any) {
+      console.error("Lỗi đọc tệp bảng đáp án:", err);
+      setAiActionBanner({
+        type: "error",
+        title: "Không thể đọc tệp bảng đáp án",
+        message: err?.message || "Vui lòng kiểm tra định dạng tệp và thử lại.",
+      });
+    }
+  };
+
+  const handleCopyAnswerKeyFileFromVersion = (fromIndex: number, toIndex: number) => {
+    const src = codeVersions[fromIndex];
+    if (!src || (!src.answerKeyBase64 && !src.answerKeyText)) return;
+    setCodeVersions((prev) =>
+      prev.map((v, idx) =>
+        idx === toIndex
+          ? {
+              ...v,
+              answerKeyFile: src.answerKeyFile || null,
+              answerKeyFileName: src.answerKeyFileName,
+              answerKeyMimeType: src.answerKeyMimeType,
+              answerKeyBase64: src.answerKeyBase64,
+              answerKeyText: src.answerKeyText,
+            }
+          : v
+      )
+    );
+    setAiActionBanner({
+      type: "info",
+      title: `Đã dùng chung bảng đáp án cho Mã ${codeVersions[toIndex]?.code || toIndex + 1}`,
+      message: `Đang dùng tệp "${src.answerKeyFileName || "Bảng đáp án"}" — AI sẽ tự tìm đúng cột của Mã ${codeVersions[toIndex]?.code || toIndex + 1} khi trích xuất.`,
+    });
+  };
+
+  const handleClearAnswerKeyFileForVersion = (index: number) => {
+    setCodeVersions((prev) =>
+      prev.map((v, idx) =>
+        idx === index
+          ? {
+              ...v,
+              answerKeyFile: null,
+              answerKeyFileName: undefined,
+              answerKeyMimeType: undefined,
+              answerKeyBase64: undefined,
+              answerKeyText: undefined,
+            }
+          : v
+      )
+    );
+  };
+
+  const getExamBase64ForVersion = async (version: (typeof codeVersions)[number]): Promise<string> => {
+    if (version.pdfBase64) return version.pdfBase64;
+    if (version.file) return readFileAsBase64(version.file);
+    if (selectedFile && codeVersions.length === 1) return readFileAsBase64(selectedFile);
+    return "";
+  };
+
+  const callVerifyPdfAnswersApi = async (params: {
+    examCode: string;
+    examBase64?: string;
+    answerKeyBase64?: string;
+    answerKeyMimeType?: string;
+    answerKeyText?: string;
+    part1Keys: Part1Key[];
+    part2Keys: Part2Key[];
+    part3Keys: Part3Key[];
+  }) => {
+    const response = await apiFetch("/api/verify-pdf-answers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        examCode: params.examCode,
+        file: params.examBase64 || "",
+        type: "application/pdf",
+        answerKeyFile: params.answerKeyBase64 || "",
+        answerKeyMimeType: params.answerKeyMimeType || "",
+        answerKeyText: params.answerKeyText || "",
+        part1Keys: params.part1Keys,
+        part2Keys: params.part2Keys,
+        part3Keys: params.part3Keys,
+      }),
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || "Không thể thực hiện rà soát chéo đáp án bằng AI.");
+    }
+    return response.json();
+  };
+
+  // Upgraded 2-Step AI Auto-Solve + Automatic Independent Verification (0% error target)
+  const handleExtractAnswersByAiForVersion = async (index: number) => {
+    const version = codeVersions[index];
+    if (!version || (!version.file && !version.pdfBase64 && !(selectedFile && codeVersions.length === 1))) {
+      setAiActionBanner({
+        type: "warning",
+        title: `Chưa có tệp PDF đề thi cho Mã ${version?.code || index + 1}`,
+        message: "Vui lòng tải lên tệp PDF ĐỀ THI trước khi dùng AI tự động giải.",
+      });
+      return;
+    }
+
+    setAiActionBanner(null);
+    setCodeVersions((prev) =>
+      prev.map((v, idx) =>
+        idx === index
+          ? {
+              ...v,
+              isExtracting: true,
+              extractStageText: `Bước 1/2: AI đang giải chi tiết từng câu cho Mã ${v.code}...`,
+            }
+          : v
+      )
+    );
+
+    try {
+      const examBase64 = await getExamBase64ForVersion(version);
       const response = await apiFetch("/api/extract-answers-pdf", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          file: base64,
-          type: "application/pdf"
-        })
+          mode: "solve_exam",
+          examCode: version.code || "101",
+          file: examBase64,
+          type: "application/pdf",
+          numPart1: version.part1Keys.length,
+          numPart2: version.part2Keys.length,
+          numPart3: version.part3Keys.length,
+        }),
       });
 
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || "Không thể phân tích dữ liệu đáp án từ tệp PDF.");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || "Không thể giải và trích xuất đáp án từ tệp PDF.");
       }
 
-      const data = await response.json();
-      
-      setCodeVersions(prev => prev.map((v, idx) => {
-        if (idx !== index) return v;
+      const rawData = await response.json();
+      const normalized = normalizeExtractedPayload(
+        rawData,
+        version.part1Keys.length,
+        version.part2Keys.length,
+        version.part3Keys.length
+      );
 
-        let newP1 = [...v.part1Keys];
-        if (Array.isArray(data.part1)) {
-          newP1 = v.part1Keys.map((k, kIdx) => {
-            const match = data.part1.find((p: any) => 
-              p.question === k.question || 
-              String(p.question).includes(String(k.question))
-            ) || data.part1[kIdx];
-            return match ? { ...k, correct: match.correct } : k;
-          });
-        }
-
-        let newP2 = [...v.part2Keys];
-        if (Array.isArray(data.part2)) {
-          newP2 = v.part2Keys.map((k, kIdx) => {
-            const match = data.part2.find((p: any) => 
-              p.question === k.question || 
-              p.question === k.question + 12 ||
-              String(p.question).includes(String(k.question)) ||
-              String(p.question).includes(String(k.question + 12))
-            ) || data.part2[kIdx];
-            return match ? { ...k, statements: { ...k.statements, ...match.statements } } : k;
-          });
-        }
-
-        let newP3 = [...v.part3Keys];
-        if (Array.isArray(data.part3)) {
-          newP3 = v.part3Keys.map((k, kIdx) => {
-            const match = data.part3.find((p: any) => 
-              p.question === k.question || 
-              p.question === k.question + 16 ||
-              String(p.question).includes(String(k.question)) ||
-              String(p.question).includes(String(k.question + 16))
-            ) || data.part3[kIdx];
-            return match ? { ...k, correct: String(match.correct) } : k;
-          });
-        }
-
-        return {
-          ...v,
-          part1Keys: newP1,
-          part2Keys: newP2,
-          part3Keys: newP3,
-          isExtracting: false
-        };
+      // Build Step 1 draft keys while preserving per-question custom points
+      let draftP1: Part1Key[] = version.part1Keys.map((k, kIdx) => ({
+        ...k,
+        correct: normalized.part1[kIdx]?.correct || k.correct || "",
+      }));
+      let draftP2: Part2Key[] = version.part2Keys.map((k, kIdx) => ({
+        ...k,
+        statements: {
+          a: normalized.part2[kIdx]?.statements.a ?? k.statements.a ?? null,
+          b: normalized.part2[kIdx]?.statements.b ?? k.statements.b ?? null,
+          c: normalized.part2[kIdx]?.statements.c ?? k.statements.c ?? null,
+          d: normalized.part2[kIdx]?.statements.d ?? k.statements.d ?? null,
+        },
+      }));
+      let draftP3: Part3Key[] = version.part3Keys.map((k, kIdx) => ({
+        ...k,
+        correct: normalized.part3[kIdx]?.correct || k.correct || "",
       }));
 
-      alert(`🎉 Trích xuất và giải đáp án bằng AI cho Mã ${version.code} thành công! Toàn bộ bảng đáp án đã được tự động điền.`);
+      // Show Step 1 answers immediately while Step 2 independent audit runs
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index
+            ? {
+                ...v,
+                part1Keys: draftP1,
+                part2Keys: draftP2,
+                part3Keys: draftP3,
+                answerSource: "ai_solved",
+                extractStageText: `Bước 2/2: AI Giám khảo độc lập đang rà soát chéo đáp án Mã ${v.code}...`,
+              }
+            : v
+        )
+      );
+
+      // Step 2: Automatic Independent AI Cross-Check Verification
+      let finalP1 = draftP1;
+      let finalP2 = draftP2;
+      let finalP3 = draftP3;
+      let auditReport: AnswerAuditReport;
+
+      try {
+        const verifyData = await callVerifyPdfAnswersApi({
+          examCode: version.code || "101",
+          examBase64,
+          part1Keys: draftP1,
+          part2Keys: draftP2,
+          part3Keys: draftP3,
+        });
+
+        const rawIssues: AnswerAuditIssue[] = Array.isArray(verifyData.issues) ? verifyData.issues : [];
+        const autoFix = applyAllFixableIssuesToKeys(rawIssues, draftP1, draftP2, draftP3, true);
+        finalP1 = autoFix.part1Keys;
+        finalP2 = autoFix.part2Keys;
+        finalP3 = autoFix.part3Keys;
+
+        // Re-check deterministic completeness after applying AI auto-fixes
+        const postDet = runDeterministicAnswerAudit(finalP1, finalP2, finalP3);
+        const remainingSlotSet = new Set(
+          autoFix.remainingIssues.map((i) => `${i.part}-${i.question}-${i.subItem || ""}`)
+        );
+        const combinedRemaining: AnswerAuditIssue[] = [
+          ...autoFix.remainingIssues,
+          ...postDet.issues.filter(
+            (d) => !remainingSlotSet.has(`${d.part}-${d.question}-${d.subItem || ""}`)
+          ),
+        ];
+
+        const hasRemainingErrors = combinedRemaining.some((i) => i.severity === "error");
+        const examPdfContainsAnswerKey = Boolean(
+          normalized.examPdfContainsAnswerKey || verifyData.examPdfContainsAnswerKey
+        );
+
+        auditReport = {
+          status: hasRemainingErrors ? "issues_found" : "verified_clean",
+          checkedAt: new Date().toLocaleTimeString("vi-VN"),
+          checkedMode: "solve_auto_verify",
+          examPdfContainsAnswerKey,
+          matchedExamCode: normalized.matchedExamCode,
+          detectedCounts: normalized.detectedCounts,
+          summary: hasRemainingErrors
+            ? `AI đã giải xong và tự động sửa ${autoFix.appliedRecords.length} vị trí, nhưng vẫn còn ${combinedRemaining.filter((i) => i.severity === "error").length} câu/ý cần giáo viên kiểm tra thêm.`
+            : autoFix.appliedRecords.length > 0
+              ? `AI đã giải & tự kiểm tra chéo độc lập: tự động hiệu chỉnh ${autoFix.appliedRecords.length} vị trí sai lệch. Bảng đáp án hiện đạt chuẩn 100% (0 lỗi).`
+              : "AI đã giải & tự kiểm tra chéo độc lập toàn bộ bảng đáp án — khớp chính xác 100% (0 lỗi).",
+          totalChecked: postDet.totalSlots,
+          autoFixedCount: autoFix.appliedRecords.length,
+          autoFixedLog: autoFix.appliedRecords,
+          issues: combinedRemaining,
+        };
+      } catch (verifyErr: any) {
+        console.warn("Bước 2 rà soát AI tự động gặp sự cố:", verifyErr);
+        const detFallback = runDeterministicAnswerAudit(draftP1, draftP2, draftP3);
+        auditReport = {
+          status: detFallback.issues.length > 0 ? "issues_found" : "stale",
+          checkedAt: new Date().toLocaleTimeString("vi-VN"),
+          checkedMode: "solve_auto_verify",
+          examPdfContainsAnswerKey: normalized.examPdfContainsAnswerKey,
+          detectedCounts: normalized.detectedCounts,
+          summary:
+            "AI đã giải xong Bước 1, nhưng Bước 2 rà soát tự động chưa hoàn tất. Thầy/cô vui lòng nhấn nút 'AI Rà soát đáp án' để kiểm tra chéo.",
+          totalChecked: detFallback.totalSlots,
+          autoFixedCount: 0,
+          autoFixedLog: [],
+          issues: detFallback.issues,
+        };
+      }
+
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index
+            ? {
+                ...v,
+                part1Keys: finalP1,
+                part2Keys: finalP2,
+                part3Keys: finalP3,
+                answerSource: "ai_solved",
+                isExtracting: false,
+                extractStageText: undefined,
+                auditReport,
+              }
+            : v
+        )
+      );
+
+      setAiActionBanner({
+        type: auditReport.examPdfContainsAnswerKey
+          ? "warning"
+          : auditReport.status === "verified_clean"
+            ? "success"
+            : "warning",
+        title:
+          auditReport.status === "verified_clean"
+            ? `Hoàn tất giải & rà soát AI cho Mã ${version.code} (0 lỗi)`
+            : `Đã giải đáp án Mã ${version.code} — Cần xem lại vài vị trí`,
+        message: auditReport.examPdfContainsAnswerKey
+          ? `${auditReport.summary} CẢNH BÁO: Phát hiện tệp PDF đề thi có chứa sẵn bảng đáp án bên trong, thầy/cô hãy cắt bỏ trang đáp án trước khi phát cho học sinh!`
+          : auditReport.summary,
+      });
     } catch (err: any) {
       console.error(err);
-      alert(`Lỗi trích xuất đáp án bằng AI cho Mã ${version.code}: ` + err.message);
-      setCodeVersions(prev => prev.map((v, idx) => idx === index ? { ...v, isExtracting: false } : v));
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index ? { ...v, isExtracting: false, extractStageText: undefined } : v
+        )
+      );
+      setAiActionBanner({
+        type: "error",
+        title: `Lỗi giải đáp án AI cho Mã ${version.code}`,
+        message: err?.message || "Đã xảy ra lỗi khi gọi AI. Vui lòng thử lại.",
+      });
+    }
+  };
+
+  // Extract from Teacher-Uploaded Answer Key File + Automatic Cross-Check Verification (0% error)
+  const handleExtractFromAnswerKeyFileForVersion = async (index: number) => {
+    const version = codeVersions[index];
+    if (!version || (!version.answerKeyBase64 && !version.answerKeyText)) {
+      setAiActionBanner({
+        type: "warning",
+        title: `Chưa tải lên tệp bảng đáp án cho Mã ${version?.code || index + 1}`,
+        message: "Vui lòng chọn tệp bảng đáp án (PDF, Word, Excel, Ảnh hoặc TXT) ở khu vực Bảng đáp án có sẵn trước.",
+      });
+      return;
+    }
+
+    setAiActionBanner(null);
+    setCodeVersions((prev) =>
+      prev.map((v, idx) =>
+        idx === index
+          ? {
+              ...v,
+              isExtracting: true,
+              extractStageText: `Bước 1/2: Đang đọc bảng đáp án cho Mã ${v.code} từ "${v.answerKeyFileName || "tệp"}"...`,
+            }
+          : v
+      )
+    );
+
+    try {
+      const examBase64 = await getExamBase64ForVersion(version);
+      const response = await apiFetch("/api/extract-answers-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "extract_key_file",
+          examCode: version.code || "101",
+          file: examBase64 || "",
+          type: "application/pdf",
+          answerKeyFile: version.answerKeyBase64 || "",
+          answerKeyMimeType: version.answerKeyMimeType || "",
+          answerKeyText: version.answerKeyText || "",
+          numPart1: version.part1Keys.length,
+          numPart2: version.part2Keys.length,
+          numPart3: version.part3Keys.length,
+        }),
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || "Không thể trích xuất dữ liệu từ tệp bảng đáp án.");
+      }
+
+      const rawData = await response.json();
+      const normalized = normalizeExtractedPayload(
+        rawData,
+        version.part1Keys.length,
+        version.part2Keys.length,
+        version.part3Keys.length
+      );
+
+      const draftP1: Part1Key[] = version.part1Keys.map((k, kIdx) => ({
+        ...k,
+        correct: normalized.part1[kIdx]?.correct || "",
+      }));
+      const draftP2: Part2Key[] = version.part2Keys.map((k, kIdx) => ({
+        ...k,
+        statements: {
+          a: normalized.part2[kIdx]?.statements.a ?? null,
+          b: normalized.part2[kIdx]?.statements.b ?? null,
+          c: normalized.part2[kIdx]?.statements.c ?? null,
+          d: normalized.part2[kIdx]?.statements.d ?? null,
+        },
+      }));
+      const draftP3: Part3Key[] = version.part3Keys.map((k, kIdx) => ({
+        ...k,
+        correct: normalized.part3[kIdx]?.correct || "",
+      }));
+
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index
+            ? {
+                ...v,
+                part1Keys: draftP1,
+                part2Keys: draftP2,
+                part3Keys: draftP3,
+                answerSource: "answer_file",
+                extractStageText: `Bước 2/2: AI đang đối chiếu lại 100% với tệp bảng đáp án gốc (Mã ${v.code})...`,
+              }
+            : v
+        )
+      );
+
+      // Step 2: Mandatory Cross-Check against the uploaded Answer Key File
+      let finalP1 = draftP1;
+      let finalP2 = draftP2;
+      let finalP3 = draftP3;
+      let auditReport: AnswerAuditReport;
+
+      try {
+        const verifyData = await callVerifyPdfAnswersApi({
+          examCode: version.code || "101",
+          examBase64: examBase64 || "",
+          answerKeyBase64: version.answerKeyBase64 || "",
+          answerKeyMimeType: version.answerKeyMimeType || "",
+          answerKeyText: version.answerKeyText || "",
+          part1Keys: draftP1,
+          part2Keys: draftP2,
+          part3Keys: draftP3,
+        });
+
+        const rawIssues: AnswerAuditIssue[] = Array.isArray(verifyData.issues) ? verifyData.issues : [];
+        const autoFix = applyAllFixableIssuesToKeys(rawIssues, draftP1, draftP2, draftP3, true);
+        finalP1 = autoFix.part1Keys;
+        finalP2 = autoFix.part2Keys;
+        finalP3 = autoFix.part3Keys;
+
+        const postDet = runDeterministicAnswerAudit(finalP1, finalP2, finalP3);
+        const remainingSlotSet = new Set(
+          autoFix.remainingIssues.map((i) => `${i.part}-${i.question}-${i.subItem || ""}`)
+        );
+        const combinedRemaining: AnswerAuditIssue[] = [
+          ...autoFix.remainingIssues,
+          ...postDet.issues.filter(
+            (d) => !remainingSlotSet.has(`${d.part}-${d.question}-${d.subItem || ""}`)
+          ),
+        ];
+
+        const hasRemainingErrors = combinedRemaining.some((i) => i.severity === "error");
+        auditReport = {
+          status: hasRemainingErrors ? "issues_found" : "verified_clean",
+          checkedAt: new Date().toLocaleTimeString("vi-VN"),
+          checkedMode: "key_file_verify",
+          examPdfContainsAnswerKey: Boolean(verifyData.examPdfContainsAnswerKey),
+          matchedExamCode: normalized.matchedExamCode || version.code,
+          detectedCounts: normalized.detectedCounts,
+          summary: hasRemainingErrors
+            ? `Đã nạp từ file "${version.answerKeyFileName || "bảng đáp án"}" và đối chiếu lại: còn ${combinedRemaining.filter((i) => i.severity === "error").length} vị trí trống/lệch cần kiểm tra.`
+            : autoFix.appliedRecords.length > 0
+              ? `Đã trích xuất từ file "${version.answerKeyFileName || "bảng đáp án"}" & tự sửa ${autoFix.appliedRecords.length} điểm lệch dòng/ký tự. Khớp 100% file gốc (0 lỗi).`
+              : `Đã trích xuất từ file "${version.answerKeyFileName || "bảng đáp án"}" & kiểm tra đối chiếu lại — khớp chính xác 100% (0 lỗi).`,
+          totalChecked: postDet.totalSlots,
+          autoFixedCount: autoFix.appliedRecords.length,
+          autoFixedLog: autoFix.appliedRecords,
+          issues: combinedRemaining,
+        };
+      } catch (verifyErr: any) {
+        console.warn("Bước 2 đối chiếu bảng đáp án gặp sự cố:", verifyErr);
+        const detFallback = runDeterministicAnswerAudit(draftP1, draftP2, draftP3);
+        auditReport = {
+          status: detFallback.issues.length > 0 ? "issues_found" : "stale",
+          checkedAt: new Date().toLocaleTimeString("vi-VN"),
+          checkedMode: "key_file_verify",
+          matchedExamCode: normalized.matchedExamCode,
+          detectedCounts: normalized.detectedCounts,
+          summary: "Đã trích xuất bảng đáp án, vui lòng bấm 'AI Rà soát đáp án' để xác nhận chéo lại một lần nữa.",
+          totalChecked: detFallback.totalSlots,
+          autoFixedCount: 0,
+          autoFixedLog: [],
+          issues: detFallback.issues,
+        };
+      }
+
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index
+            ? {
+                ...v,
+                part1Keys: finalP1,
+                part2Keys: finalP2,
+                part3Keys: finalP3,
+                answerSource: "answer_file",
+                isExtracting: false,
+                extractStageText: undefined,
+                auditReport,
+              }
+            : v
+        )
+      );
+
+      setAiActionBanner({
+        type: auditReport.status === "verified_clean" ? "success" : "warning",
+        title:
+          auditReport.status === "verified_clean"
+            ? `Lấy & kiểm tra bảng đáp án Mã ${version.code} thành công (100% không lỗi)`
+            : `Đã lấy bảng đáp án Mã ${version.code} — Còn mục cần xem lại`,
+        message: auditReport.summary,
+      });
+    } catch (err: any) {
+      console.error(err);
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index ? { ...v, isExtracting: false, extractStageText: undefined } : v
+        )
+      );
+      setAiActionBanner({
+        type: "error",
+        title: `Lỗi đọc file bảng đáp án cho Mã ${version.code}`,
+        message: err?.message || "Không thể trích xuất từ tệp bảng đáp án. Vui lòng thử lại.",
+      });
+    }
+  };
+
+  // Standalone Independent AI Verification for any Code Version
+  const handleVerifyAnswersByAiForVersion = async (index: number): Promise<AnswerAuditReport | null> => {
+    const version = codeVersions[index];
+    if (!version) return null;
+
+    const examBase64 = await getExamBase64ForVersion(version);
+    const hasKeyFile = Boolean(version.answerKeyBase64 || version.answerKeyText);
+    if (!examBase64 && !hasKeyFile) {
+      setAiActionBanner({
+        type: "warning",
+        title: `Chưa có tệp đối chiếu cho Mã ${version.code}`,
+        message: "Vui lòng tải lên tệp PDF đề thi (hoặc tệp bảng đáp án có sẵn) để AI rà soát chéo.",
+      });
+      return null;
+    }
+
+    setCodeVersions((prev) =>
+      prev.map((v, idx) => (idx === index ? { ...v, isVerifying: true } : v))
+    );
+
+    try {
+      const verifyData = await callVerifyPdfAnswersApi({
+        examCode: version.code || "101",
+        examBase64,
+        answerKeyBase64: version.answerKeyBase64 || "",
+        answerKeyMimeType: version.answerKeyMimeType || "",
+        answerKeyText: version.answerKeyText || "",
+        part1Keys: version.part1Keys,
+        part2Keys: version.part2Keys,
+        part3Keys: version.part3Keys,
+      });
+
+      const issues: AnswerAuditIssue[] = Array.isArray(verifyData.issues) ? verifyData.issues : [];
+      const hasErrors = issues.some((i) => i.severity === "error");
+      const report: AnswerAuditReport = {
+        status: hasErrors ? "issues_found" : "verified_clean",
+        checkedAt: new Date().toLocaleTimeString("vi-VN"),
+        checkedMode: hasKeyFile ? "key_file_verify" : "manual_ai_verify",
+        examPdfContainsAnswerKey: Boolean(verifyData.examPdfContainsAnswerKey),
+        summary: verifyData.summary || (hasErrors ? "Phát hiện sai sót cần sửa." : "Chính xác 100% — 0 lỗi."),
+        totalChecked: verifyData.totalSlots || 0,
+        autoFixedCount: 0,
+        autoFixedLog: [],
+        issues,
+      };
+
+      setCodeVersions((prev) =>
+        prev.map((v, idx) =>
+          idx === index ? { ...v, isVerifying: false, auditReport: report } : v
+        )
+      );
+
+      setAiActionBanner({
+        type: report.examPdfContainsAnswerKey
+          ? "warning"
+          : report.status === "verified_clean"
+            ? "success"
+            : "warning",
+        title:
+          report.status === "verified_clean"
+            ? `AI Rà soát Mã ${version.code}: Chính xác 100% (0 lỗi)`
+            : `AI Rà soát Mã ${version.code}: Phát hiện ${issues.filter((i) => i.severity === "error").length} lỗi cần sửa`,
+        message: report.summary,
+      });
+
+      return report;
+    } catch (err: any) {
+      console.error("Lỗi AI rà soát đáp án:", err);
+      setCodeVersions((prev) =>
+        prev.map((v, idx) => (idx === index ? { ...v, isVerifying: false } : v))
+      );
+      setAiActionBanner({
+        type: "error",
+        title: `Lỗi khi AI rà soát Mã ${version.code}`,
+        message: err?.message || "Không thể kết nối AI rà soát. Vui lòng thử lại.",
+      });
+      return null;
+    }
+  };
+
+  const handleApplySingleAuditIssue = (versionIndex: number, issue: AnswerAuditIssue) => {
+    setCodeVersions((prev) =>
+      prev.map((v, idx) => {
+        if (idx !== versionIndex) return v;
+        const applied = applyAuditIssueToKeys(issue, v.part1Keys, v.part2Keys, v.part3Keys);
+        if (!applied.applied) return v;
+        const prevReport = v.auditReport;
+        const nextIssues = (prevReport?.issues || []).filter((i) => i.id !== issue.id);
+        const hasErrors = nextIssues.some((i) => i.severity === "error");
+        return {
+          ...v,
+          part1Keys: applied.part1Keys,
+          part2Keys: applied.part2Keys,
+          part3Keys: applied.part3Keys,
+          auditReport: prevReport
+            ? {
+                ...prevReport,
+                status: hasErrors ? "issues_found" : "verified_clean",
+                autoFixedCount: prevReport.autoFixedCount + 1,
+                autoFixedLog: applied.record
+                  ? [...prevReport.autoFixedLog, applied.record]
+                  : prevReport.autoFixedLog,
+                issues: nextIssues,
+                summary: hasErrors
+                  ? `Còn ${nextIssues.filter((i) => i.severity === "error").length} lỗi cần hiệu chỉnh.`
+                  : "Đã áp dụng toàn bộ chỉnh sửa từ AI — bảng đáp án hiện đạt chuẩn 100% (0 lỗi).",
+              }
+            : prevReport,
+        };
+      })
+    );
+  };
+
+  const handleApplyAllAuditIssues = (versionIndex: number, onlyErrors = true) => {
+    setCodeVersions((prev) =>
+      prev.map((v, idx) => {
+        if (idx !== versionIndex || !v.auditReport) return v;
+        const res = applyAllFixableIssuesToKeys(
+          v.auditReport.issues,
+          v.part1Keys,
+          v.part2Keys,
+          v.part3Keys,
+          onlyErrors
+        );
+        const hasErrors = res.remainingIssues.some((i) => i.severity === "error");
+        return {
+          ...v,
+          part1Keys: res.part1Keys,
+          part2Keys: res.part2Keys,
+          part3Keys: res.part3Keys,
+          auditReport: {
+            ...v.auditReport,
+            status: hasErrors ? "issues_found" : "verified_clean",
+            autoFixedCount: v.auditReport.autoFixedCount + res.appliedRecords.length,
+            autoFixedLog: [...v.auditReport.autoFixedLog, ...res.appliedRecords],
+            issues: res.remainingIssues,
+            summary: hasErrors
+              ? `Đã tự động sửa ${res.appliedRecords.length} lỗi, còn ${res.remainingIssues.filter((i) => i.severity === "error").length} mục cần tự nhập.`
+              : `Đã tự động sửa tất cả ${res.appliedRecords.length} lỗi theo đề xuất AI — bảng đáp án hiện đạt chuẩn 100% (0 lỗi).`,
+          },
+        };
+      })
+    );
+  };
+
+  const handleSyncDetectedCounts = (counts?: { part1?: number; part2?: number; part3?: number }) => {
+    if (!counts) return;
+    if (typeof counts.part1 === "number" && counts.part1 >= 0 && counts.part1 <= 100) {
+      if (counts.part1 !== 12) setConfigMode("free");
+      handleNumPart1Change(counts.part1);
+    }
+    if (typeof counts.part2 === "number" && counts.part2 >= 0 && counts.part2 <= 50) {
+      handleNumPart2Change(counts.part2);
+    }
+    if (typeof counts.part3 === "number" && counts.part3 >= 0 && counts.part3 <= 50) {
+      handleNumPart3Change(counts.part3);
+    }
+    setAiActionBanner({
+      type: "info",
+      title: "Đã đồng bộ số lượng câu theo đề PDF",
+      message: "Số câu Phần I, II, III đã được cập nhật. Thầy/cô có thể nhấn lại AI giải hoặc rà soát để điền đủ các câu mới thêm.",
+    });
+  };
+
+  const handleVerifyAllVersionsForPublish = async () => {
+    setIsBatchVerifying(true);
+    try {
+      for (let i = 0; i < codeVersions.length; i++) {
+        const v = codeVersions[i];
+        if (v.auditReport?.status === "verified_clean") continue;
+        const hasSource = Boolean(v.file || v.pdfBase64 || v.answerKeyBase64 || v.answerKeyText || (selectedFile && codeVersions.length === 1));
+        if (!hasSource) continue;
+        await handleVerifyAnswersByAiForVersion(i);
+      }
+    } finally {
+      setIsBatchVerifying(false);
+    }
+  };
+
+  const handleRequestShareExam = () => {
+    const hasAnyPdf = codeVersions.some((v) => v.file || v.pdfBase64) || selectedFile;
+    if (!hasAnyPdf) {
+      setAiActionBanner({
+        type: "error",
+        title: "Chưa có tệp PDF đề thi",
+        message: "Vui lòng tải lên ít nhất 1 tệp PDF đề thi trước khi tạo phòng thi trực tuyến!",
+      });
+      return;
+    }
+
+    // Check if ALL code versions are 100% ready & AI-verified clean with zero warnings
+    const allReadyAndClean = codeVersions.every((v, idx) => {
+      const hasPdf = Boolean(v.file || v.pdfBase64 || (idx === 0 && selectedFile));
+      const det = runDeterministicAnswerAudit(v.part1Keys, v.part2Keys, v.part3Keys);
+      const isAiClean = v.auditReport?.status === "verified_clean";
+      const hasKeyLeakWarning = Boolean(v.auditReport?.examPdfContainsAnswerKey);
+      return hasPdf && det.missingCount === 0 && det.invalidFormatCount === 0 && isAiClean && !hasKeyLeakWarning;
+    });
+
+    if (allReadyAndClean) {
+      handleShareExam();
+    } else {
+      setShowPrePublishModal(true);
     }
   };
 
   const [studentPart1, setStudentPart1] = useState<Record<number, string>>({});
   const [studentPart2, setStudentPart2] = useState<Record<number, any>>({});
   const [studentPart3, setStudentPart3] = useState<Record<number, string>>({});
-
-  useEffect(() => {
-    setCodeVersions(prev => prev.map(v => ({
-      ...v,
-      part1Keys: Array.from({ length: numPart1 }, (_, i) => ({ question: i + 1, correct: v.part1Keys[i]?.correct || "" }))
-    })));
-  }, [numPart1]);
-
-  useEffect(() => {
-    setCodeVersions(prev => prev.map(v => ({
-      ...v,
-      part2Keys: Array.from({ length: numPart2 }, (_, i) => ({ 
-        question: i + 1, 
-        statements: v.part2Keys[i]?.statements || { a: null, b: null, c: null, d: null } 
-      }))
-    })));
-  }, [numPart2]);
-
-  useEffect(() => {
-    setCodeVersions(prev => prev.map(v => ({
-      ...v,
-      part3Keys: Array.from({ length: numPart3 }, (_, i) => ({ question: i + 1, correct: v.part3Keys[i]?.correct || "" }))
-    })));
-  }, [numPart3]);
 
   // AI Extraction State
   const [isExtractingAnswers, setIsExtractingAnswers] = useState(false);
@@ -754,9 +1696,13 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
   const [submitResult, setSubmitResult] = useState<{
     success: boolean;
     score: number;
+    maxTotalScore?: number;
     part1: number;
+    maxPart1?: number;
     part2: number;
+    maxPart2?: number;
     part3: number;
+    maxPart3?: number;
     details: any;
     isViolation?: boolean;
     violationReason?: string;
@@ -919,14 +1865,23 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
       }
       setHasAcknowledgedAntiCheat(false);
       
+      setScoringConfig(normalizeScoringConfig(data.scoringConfig));
+
       // Multi-Code support: Randomly pick one code version if multiple versions exist!
       if (Array.isArray(data.codeVersions) && data.codeVersions.length > 0) {
         const randomIndex = Math.floor(Math.random() * data.codeVersions.length);
         const assigned = data.codeVersions[randomIndex];
         setStudentAssignedCode(assigned.code || `Mã ${randomIndex + 1}`);
-        if (Array.isArray(assigned.part1Keys)) setPart1Keys(assigned.part1Keys);
-        if (Array.isArray(assigned.part2Keys)) setPart2Keys(assigned.part2Keys);
-        if (Array.isArray(assigned.part3Keys)) setPart3Keys(assigned.part3Keys);
+        const loadedP1: Part1Key[] = Array.isArray(assigned.part1Keys) ? assigned.part1Keys : [];
+        const loadedP2: Part2Key[] = Array.isArray(assigned.part2Keys) ? assigned.part2Keys : [];
+        const loadedP3: Part3Key[] = Array.isArray(assigned.part3Keys) ? assigned.part3Keys : [];
+        setNumPart1(loadedP1.length);
+        setNumMcq(loadedP1.length);
+        setNumPart2(loadedP2.length);
+        setNumPart3(loadedP3.length);
+        setPart1Keys(loadedP1);
+        setPart2Keys(loadedP2);
+        setPart3Keys(loadedP3);
 
         if (assigned.pdfBase64) {
           setPdfBase64(assigned.pdfBase64);
@@ -949,9 +1904,16 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
         }
       } else {
         setStudentAssignedCode("101");
-        if (Array.isArray(data.part1Keys)) setPart1Keys(data.part1Keys);
-        if (Array.isArray(data.part2Keys)) setPart2Keys(data.part2Keys);
-        if (Array.isArray(data.part3Keys)) setPart3Keys(data.part3Keys);
+        const loadedP1: Part1Key[] = Array.isArray(data.part1Keys) ? data.part1Keys : [];
+        const loadedP2: Part2Key[] = Array.isArray(data.part2Keys) ? data.part2Keys : [];
+        const loadedP3: Part3Key[] = Array.isArray(data.part3Keys) ? data.part3Keys : [];
+        setNumPart1(loadedP1.length);
+        setNumMcq(loadedP1.length);
+        setNumPart2(loadedP2.length);
+        setNumPart3(loadedP3.length);
+        setPart1Keys(loadedP1);
+        setPart2Keys(loadedP2);
+        setPart3Keys(loadedP3);
 
         if (data.pdfBase64) {
           setPdfBase64(data.pdfBase64);
@@ -1087,6 +2049,13 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
 
       const mainVersion = preparedVersions[0];
 
+      const mainMaxScores = computeExamMaxScores(
+        mainVersion.part1Keys,
+        mainVersion.part2Keys,
+        mainVersion.part3Keys,
+        scoringConfig
+      );
+
       const payload = {
         examTitle: examTitle.trim(),
         duration: duration,
@@ -1095,6 +2064,8 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
         part1Keys: mainVersion.part1Keys,
         part2Keys: mainVersion.part2Keys,
         part3Keys: mainVersion.part3Keys,
+        scoringConfig,
+        maxTotalScore: mainMaxScores.maxTotal,
         pdfBase64: mainVersion.pdfBase64,
         createdAt: new Date().toISOString(),
         loginMethod,
@@ -1284,6 +2255,7 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     }
 
     const submissions = selectedRoomResultsData.submissions;
+    const roomMaxScore = selectedRoomResultsData.maxTotalScore ?? 10;
     const excelRows = submissions.map((sub: any, idx: number) => {
       return {
         "STT": idx + 1,
@@ -1291,7 +2263,8 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
         "Lớp": sub.studentClass,
         "Mã đề thi": sub.assignedCode || sub.examCode || "101",
         "Thời gian nộp": sub.submitTime,
-        "Tổng điểm (10)": sub.totalScore,
+        "Tổng điểm": sub.totalScore,
+        "Thang điểm": sub.maxTotalScore ?? roomMaxScore,
         "Điểm Phần I": sub.scorePart1,
         "Điểm Phần II": sub.scorePart2,
         "Điểm Phần III": sub.scorePart3,
@@ -1342,7 +2315,10 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
         },
         body: JSON.stringify({
           file: base64,
-          type: "application/pdf"
+          type: "application/pdf",
+          numPart1: part1Keys.length,
+          numPart2: part2Keys.length,
+          numPart3: part3Keys.length
         })
       });
 
@@ -1352,42 +2328,37 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
       }
 
       const data = await response.json();
+      const p1Len = part1Keys.length;
+      const p2Len = part2Keys.length;
       
-      // Update Part 1 Keys (robust lookup)
+      // Update Part 1 Keys (exact 1-based lookup)
       if (Array.isArray(data.part1)) {
         const updated = part1Keys.map((k, idx) => {
-          const match = data.part1.find((p: any) => 
-            p.question === k.question || 
-            String(p.question).includes(String(k.question))
-          ) || data.part1[idx];
+          const match = data.part1.find((p: any) => Number(p.question) === k.question) || data.part1[idx];
           return match ? { ...k, correct: match.correct } : k;
         });
         setPart1Keys(updated);
       }
 
-      // Update Part 2 Keys (robust lookup with 13-16 index shift)
+      // Update Part 2 Keys (1-based lookup with dynamic fallback offset)
       if (Array.isArray(data.part2)) {
         const updated = part2Keys.map((k, idx) => {
-          const match = data.part2.find((p: any) => 
-            p.question === k.question || 
-            p.question === k.question + 12 ||
-            String(p.question).includes(String(k.question)) ||
-            String(p.question).includes(String(k.question + 12))
-          ) || data.part2[idx];
+          const match =
+            data.part2.find((p: any) => Number(p.question) === k.question) ||
+            data.part2.find((p: any) => Number(p.question) === k.question + p1Len) ||
+            data.part2[idx];
           return match ? { ...k, statements: { ...k.statements, ...match.statements } } : k;
         });
         setPart2Keys(updated);
       }
 
-      // Update Part 3 Keys (robust lookup with 17-22 index shift)
+      // Update Part 3 Keys (1-based lookup with dynamic fallback offset)
       if (Array.isArray(data.part3)) {
         const updated = part3Keys.map((k, idx) => {
-          const match = data.part3.find((p: any) => 
-            p.question === k.question || 
-            p.question === k.question + 16 ||
-            String(p.question).includes(String(k.question)) ||
-            String(p.question).includes(String(k.question + 16))
-          ) || data.part3[idx];
+          const match =
+            data.part3.find((p: any) => Number(p.question) === k.question) ||
+            data.part3.find((p: any) => Number(p.question) === k.question + p1Len + p2Len) ||
+            data.part3[idx];
           return match ? { ...k, correct: String(match.correct) } : k;
         });
         setPart3Keys(updated);
@@ -1474,99 +2445,17 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     setTimeout(() => setIsCopied(false), 2000);
   };
 
-  // Calculations for grading (2025 Ministry of Education specification)
+  // Calculations for grading using teacher-configured per-part & per-question scoring
   const calculateScores = () => {
-    let part1Score = 0;
-    let part2Score = 0;
-    let part3Score = 0;
-
-    const details: any = {
-      part1: {},
-      part2: {},
-      part3: {}
-    };
-
-    // Part 1: 12 multiple choice questions (0.25 pt per question)
-    part1Keys.forEach((key, index) => {
-      const qNum = key.question;
-      const correct = key.correct;
-      const studentAns = studentPart1[qNum] || "";
-      const isCorrect = studentAns === correct;
-      
-      if (isCorrect && correct !== "") {
-        part1Score += 0.25;
-      }
-      details.part1[qNum] = {
-        correct,
-        student: studentAns,
-        isCorrect
-      };
-    });
-
-    // Part 2: 4 True/False questions (Step-wise grading: 1=0.1, 2=0.25, 3=0.5, 4=1.0)
-    part2Keys.forEach((key) => {
-      const qNum = key.question;
-      const correctStmts = key.statements;
-      const studentStmts = studentPart2[qNum] || { a: null, b: null, c: null, d: null };
-
-      let correctCount = 0;
-      const subDetails: any = {};
-
-      ["a", "b", "c", "d"].forEach((letter) => {
-        const keyVal = correctStmts[letter as "a" | "b" | "c" | "d"];
-        const studVal = studentStmts[letter as "a" | "b" | "c" | "d"];
-        const isSubCorrect = keyVal !== null && studVal !== null && keyVal === studVal;
-
-        if (isSubCorrect) correctCount++;
-        subDetails[letter] = {
-          correct: keyVal,
-          student: studVal,
-          isCorrect: isSubCorrect
-        };
-      });
-
-      // Apply step-wise grading for 4 statements
-      let pointsAwarded = 0;
-      if (correctCount === 1) pointsAwarded = 0.1;
-      else if (correctCount === 2) pointsAwarded = 0.25;
-      else if (correctCount === 3) pointsAwarded = 0.5;
-      else if (correctCount === 4) pointsAwarded = 1.0;
-
-      part2Score += pointsAwarded;
-      details.part2[qNum] = {
-        correctCount,
-        points: pointsAwarded,
-        subDetails
-      };
-    });
-
-    // Part 3: 6 Short Answer questions (0.5 pt per question)
-    part3Keys.forEach((key) => {
-      const qNum = key.question;
-      const correct = String(key.correct || "").trim().toLowerCase().replace(",", ".");
-      const studentAns = String(studentPart3[qNum] || "").trim().toLowerCase().replace(",", ".");
-      const isCorrect = correct !== "" && studentAns !== "" && correct === studentAns;
-
-      if (isCorrect) {
-        part3Score += 0.5;
-      }
-      details.part3[qNum] = {
-        correct: key.correct,
-        student: studentPart3[qNum] || "",
-        isCorrect
-      };
-    });
-
-    // Final total score capped at 10
-    const totalScore = Math.min(10, Number((part1Score + part2Score + part3Score).toFixed(2)));
-
-    return {
-      totalScore,
-      scorePart1: Number(part1Score.toFixed(2)),
-      scorePart2: Number(part2Score.toFixed(2)),
-      scorePart3: Number(part3Score.toFixed(2)),
-      details
-    };
+    return gradePdfExam(
+      part1Keys,
+      part2Keys,
+      part3Keys,
+      studentPart1,
+      studentPart2,
+      studentPart3,
+      scoringConfig
+    );
   };
 
   // Submit action
@@ -1575,6 +2464,7 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     let unAnsweredPart1 = part1Keys.filter(k => !studentPart1[k.question]).length;
     let unAnsweredPart2 = part2Keys.filter(k => {
       const ans = studentPart2[k.question];
+      if (!ans) return true;
       return ans.a === null || ans.b === null || ans.c === null || ans.d === null;
     }).length;
     let unAnsweredPart3 = part3Keys.filter(k => !studentPart3[k.question]).length;
@@ -1619,9 +2509,13 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
       assignedCode: studentAssignedCode || activeVersion?.code || "101",
       submitTime: new Date().toLocaleString("vi-VN"),
       totalScore: scores.totalScore,
+      maxTotalScore: scores.maxTotalScore,
       scorePart1: scores.scorePart1,
+      maxPart1: scores.maxPart1,
       scorePart2: scores.scorePart2,
+      maxPart2: scores.maxPart2,
       scorePart3: scores.scorePart3,
+      maxPart3: scores.maxPart3,
       details: scores.details
     };
 
@@ -1671,9 +2565,13 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
     setSubmitResult({
       success: true,
       score: scores.totalScore,
+      maxTotalScore: scores.maxTotalScore,
       part1: scores.scorePart1,
+      maxPart1: scores.maxPart1,
       part2: scores.scorePart2,
+      maxPart2: scores.maxPart2,
       part3: scores.scorePart3,
+      maxPart3: scores.maxPart3,
       details: scores.details,
       isViolation: Boolean(violationInfo?.isViolation),
       violationReason: violationInfo?.violationReason
@@ -2051,6 +2949,34 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
 
                       {/* Active Version Config Card */}
                       <div className="bg-white p-3.5 rounded-xl border border-purple-200 space-y-3">
+                        {/* Prominent Warning: Exam PDF ONLY (no answer key) */}
+                        <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-bold text-amber-950">
+                              Lưu ý quan trọng: Chỉ tải lên tệp PDF ĐỀ THI (không kèm trang đáp án)
+                            </p>
+                            <p className="text-amber-800 mt-0.5">
+                              Học sinh sẽ xem toàn bộ các trang của tệp PDF này khi làm bài. Nếu thầy/cô đã có sẵn bảng đáp án riêng, hãy tải lên ở khu vực <strong>Bảng đáp án có sẵn</strong> ngay bên dưới để hệ thống bóc tách và kiểm tra 100% không lỗi.
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Alert if AI detected an answer key accidentally inside Exam PDF */}
+                        {activeVersion.auditReport?.examPdfContainsAnswerKey && (
+                          <div className="flex items-start gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-[11px] leading-snug">
+                            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <div>
+                              <p className="font-extrabold text-rose-950">
+                                Cảnh báo lộ đáp án trong PDF đề thi Mã {activeVersion.code}!
+                              </p>
+                              <p className="mt-0.5">
+                                AI phát hiện tệp PDF đề thi này có chứa sẵn bảng đáp án bên trong. Thầy/cô vui lòng cắt bỏ trang đáp án khỏi tệp PDF đề trước khi tạo phòng thi cho học sinh.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2070,7 +2996,7 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
 
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                              Tệp PDF cho Mã đề {activeVersion.code || activeCodeIndex + 1}
+                              Tệp PDF ĐỀ THI cho Mã {activeVersion.code || activeCodeIndex + 1} (Chỉ đề)
                             </label>
                             <div className="relative">
                               <input 
@@ -2085,28 +3011,146 @@ export default function DeOnlinePdf({ studentModeData }: DeOnlinePdfProps = {}) 
                                 className="w-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold rounded-lg px-3 py-1.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all truncate"
                               >
                                 <Upload className="w-3.5 h-3.5 shrink-0" />
-                                {activeVersion.file ? activeVersion.file.name : (activeVersion.pdfBase64 ? "✓ Đã chọn file PDF" : `Tải PDF cho Mã ${activeVersion.code}`)}
+                                <span className="truncate">
+                                  {activeVersion.file ? activeVersion.file.name : (activeVersion.pdfBase64 ? "✓ Đã chọn file PDF đề thi" : `Tải PDF đề thi Mã ${activeVersion.code}`)}
+                                </span>
                               </label>
                             </div>
                           </div>
                         </div>
 
-                        {/* AI Answer Extraction for Active Version */}
+                        {/* Method 1: Upgraded 2-Step AI Auto-Solve & Self-Verification */}
                         <button
                           type="button"
                           onClick={() => handleExtractAnswersByAiForVersion(activeCodeIndex)}
-                          disabled={activeVersion.isExtracting}
-                          className="w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-bold rounded-xl px-3.5 py-2 text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50 shadow-xs"
+                          disabled={activeVersion.isExtracting || activeVersion.isVerifying}
+                          className="w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-bold rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50 shadow-xs"
                         >
                           {activeVersion.isExtracting ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                           ) : (
-                            <Sparkles className="w-4 h-4" />
+                            <Sparkles className="w-4 h-4 shrink-0" />
                           )}
-                          {activeVersion.isExtracting 
-                            ? `Đang giải & bóc tách đáp án AI cho Mã ${activeVersion.code}...` 
-                            : `⚡ Tự động giải & điền đáp án bằng AI cho Mã ${activeVersion.code}`}
+                          <span>
+                            {activeVersion.isExtracting
+                              ? (activeVersion.extractStageText || `Đang giải & tự kiểm tra AI cho Mã ${activeVersion.code}...`)
+                              : `⚡ Tự động giải & Tự kiểm tra AI (0% lỗi) cho Mã ${activeVersion.code}`}
+                          </span>
                         </button>
+
+                        {/* Method 2: Optional Pre-existing Answer Key File Upload Section */}
+                        <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              Có sẵn Bảng đáp án? Tải lên để lấy & kiểm tra tự động (Tùy chọn)
+                            </span>
+                            {(() => {
+                              const otherIdx = codeVersions.findIndex(
+                                (v, i) => i !== activeCodeIndex && Boolean(v.answerKeyBase64 || v.answerKeyText)
+                              );
+                              if (
+                                numberOfCodes > 1 &&
+                                !activeVersion.answerKeyFileName &&
+                                otherIdx >= 0
+                              ) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyAnswerKeyFileFromVersion(otherIdx, activeCodeIndex)}
+                                    className="text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                                  >
+                                    Dùng chung file từ Mã {codeVersions[otherIdx].code}
+                                  </button>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
+
+                          <p className="text-[10px] text-slate-500 leading-snug">
+                            Hỗ trợ PDF, Word (.docx), Excel (.xlsx/.xls), Ảnh (PNG/JPG) hoặc TXT. Nếu file chứa nhiều mã đề, AI sẽ tự tìm đúng cột <strong>Mã {activeVersion.code}</strong> và đối chiếu chéo lại để đảm bảo 100% không lỗi.
+                          </p>
+
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            <input
+                              type="file"
+                              accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.txt,.csv,application/pdf,image/png,image/jpeg,image/webp"
+                              onChange={(e) => handleAnswerKeyFileChangeForVersion(e, activeCodeIndex)}
+                              id={`answerKeyFileUploader_${activeCodeIndex}`}
+                              className="hidden"
+                            />
+                            <label
+                              htmlFor={`answerKeyFileUploader_${activeCodeIndex}`}
+                              className="flex-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold rounded-lg px-3 py-1.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all min-w-0"
+                            >
+                              <Upload className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {activeVersion.answerKeyFileName
+                                  ? `✓ ${activeVersion.answerKeyFileName}`
+                                  : `Tải file Bảng đáp án cho Mã ${activeVersion.code}`}
+                              </span>
+                            </label>
+                            {activeVersion.answerKeyFileName && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearAnswerKeyFileForVersion(activeCodeIndex)}
+                                title="Gỡ file bảng đáp án"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-500 text-xs font-bold cursor-pointer transition-colors shrink-0"
+                              >
+                                Gỡ file
+                              </button>
+                            )}
+                          </div>
+
+                          {(activeVersion.answerKeyBase64 || activeVersion.answerKeyText) && (
+                            <button
+                              type="button"
+                              onClick={() => handleExtractFromAnswerKeyFileForVersion(activeCodeIndex)}
+                              disabled={activeVersion.isExtracting || activeVersion.isVerifying}
+                              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl px-3.5 py-2 text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all disabled:opacity-50 shadow-xs"
+                            >
+                              {activeVersion.isExtracting ? (
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              ) : (
+                                <FileCheck className="w-4 h-4 shrink-0" />
+                              )}
+                              <span>
+                                {activeVersion.isExtracting
+                                  ? (activeVersion.extractStageText || `Đang đọc & đối chiếu bảng đáp án Mã ${activeVersion.code}...`)
+                                  : `📥 Lấy & Kiểm tra 100% đáp án từ File bảng đáp án (Mã ${activeVersion.code})`}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Non-blocking inline feedback banner */}
+                        {aiActionBanner && (
+                          <div
+                            className={`p-2.5 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
+                              aiActionBanner.type === "success"
+                                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                                : aiActionBanner.type === "error"
+                                  ? "bg-rose-50 border-rose-200 text-rose-900"
+                                  : aiActionBanner.type === "warning"
+                                    ? "bg-amber-50 border-amber-200 text-amber-900"
+                                    : "bg-blue-50 border-blue-200 text-blue-900"
+                            }`}
+                          >
+                            <div className="space-y-0.5 leading-snug">
+                              <p className="font-bold">{aiActionBanner.title}</p>
+                              <p>{aiActionBanner.message}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setAiActionBanner(null)}
+                              className="text-xs font-bold opacity-60 hover:opacity-100 px-1 cursor-pointer shrink-0"
+                              aria-label="Đóng thông báo"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2342,8 +3386,8 @@ HS05 - Hoàng Văn Em`);
 
                     <button 
                       type="button"
-                      onClick={handleShareExam}
-                      disabled={isSharing}
+                      onClick={handleRequestShareExam}
+                      disabled={isSharing || isBatchVerifying}
                       className="w-full py-3 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm disabled:opacity-50 text-xs"
                     >
                       {isSharing ? (
@@ -2351,8 +3395,11 @@ HS05 - Hoàng Văn Em`);
                       ) : (
                         <Send className="w-4 h-4 shrink-0" />
                       )}
-                      {isSharing ? "Đang tạo phòng thi..." : "🚀 Tạo phòng thi & Lấy link chia sẻ"}
+                      {isSharing ? "Đang tạo phòng thi..." : "🚀 Kiểm duyệt & Tạo phòng thi Online"}
                     </button>
+                    <p className="text-[10px] text-slate-400 text-center">
+                      Hệ thống tự động kiểm tra đủ đáp án & trạng thái rà soát AI trước khi xuất bản để tránh sai sót 0%.
+                    </p>
 
                     {sharedRoomId && (
                       <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 space-y-2.5">
@@ -2469,9 +3516,9 @@ HS05 - Hoàng Văn Em`);
                         setStudentPart1({});
                         setStudentPart2(() => {
                           const init: Record<number, any> = {};
-                          for (let i = 1; i <= 4; i++) {
-                            init[i] = { a: null, b: null, c: null, d: null };
-                          }
+                          part2Keys.forEach((k) => {
+                            init[k.question] = { a: null, b: null, c: null, d: null };
+                          });
                           return init;
                         });
                         setStudentPart3({});
@@ -2499,12 +3546,45 @@ HS05 - Hoàng Văn Em`);
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                 <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                   <FileCheck className="w-4 h-4 text-emerald-600" />
-                  Thiết lập Barem Đáp án (Tùy chỉnh số câu)
+                  Thiết lập Barem Đáp án &amp; Điểm số
                 </span>
-                <div className="flex gap-2">
-                  <input type="number" value={numPart1} onChange={e => setNumPart1(Number(e.target.value))} className="w-12 text-center text-xs border rounded p-1" placeholder="P1"/>
-                  <input type="number" value={numPart2} onChange={e => setNumPart2(Number(e.target.value))} className="w-12 text-center text-xs border rounded p-1" placeholder="P2"/>
-                  <input type="number" value={numPart3} onChange={e => setNumPart3(Number(e.target.value))} className="w-12 text-center text-xs border rounded p-1" placeholder="P3"/>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <label className="flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-lg">
+                    <span>P.I</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={numPart1}
+                      onChange={e => handleNumPart1Change(Number(e.target.value))}
+                      className="w-11 text-center text-xs bg-white border border-blue-200 rounded p-0.5 font-bold text-slate-800"
+                      title="Số câu Phần I (Trắc nghiệm 4 lựa chọn)"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-lg">
+                    <span>P.II</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={numPart2}
+                      onChange={e => handleNumPart2Change(Number(e.target.value))}
+                      className="w-11 text-center text-xs bg-white border border-emerald-200 rounded p-0.5 font-bold text-slate-800"
+                      title="Số câu Phần II (Trắc nghiệm Đúng / Sai)"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 text-[11px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-lg">
+                    <span>P.III</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={numPart3}
+                      onChange={e => handleNumPart3Change(Number(e.target.value))}
+                      className="w-11 text-center text-xs bg-white border border-indigo-200 rounded p-0.5 font-bold text-slate-800"
+                      title="Số câu Phần III (Trả lời ngắn)"
+                    />
+                  </label>
                 </div>
                 <button 
                   onClick={handleLoadSampleBarem}
@@ -2514,176 +3594,677 @@ HS05 - Hoàng Văn Em`);
                 </button>
               </div>
 
-              {/* Active Code Indicator Bar */}
-              <div className="flex flex-wrap items-center justify-between bg-purple-50 border border-purple-200 p-2.5 rounded-xl text-xs">
-                <span className="font-bold text-purple-900 flex items-center gap-1.5">
-                  <Zap className="w-4 h-4 text-purple-600" />
-                  Đang sửa Barem cho: <strong className="text-purple-700 font-black text-sm bg-purple-100/80 px-2 py-0.5 rounded border border-purple-300">Mã {activeVersion.code}</strong>
-                </span>
-                {numberOfCodes > 1 && (
-                  <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-slate-500 font-bold">Chuyển Mã:</span>
-                    {codeVersions.map((v, idx) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => setActiveCodeIndex(idx)}
-                        className={`px-2 py-0.5 rounded font-bold text-[10px] transition-all cursor-pointer ${
-                          activeCodeIndex === idx
-                            ? "bg-purple-700 text-white shadow-3xs"
-                            : "bg-white text-purple-900 border border-purple-200 hover:bg-purple-100"
-                        }`}
-                      >
-                        {v.code}
-                      </button>
-                    ))}
-                  </div>
-                )}
+              {/* Total Score & Quick Scale Summary Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-3.5 py-2.5 rounded-xl text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-300">Tổng điểm toàn đề:</span>
+                  <strong className="text-sm font-black text-emerald-400 font-mono bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
+                    {formatScore(examMaxScores.maxTotal)}đ
+                  </strong>
+                  <span className="text-[11px] text-slate-400">
+                    (P.I: <strong className="text-blue-300">{formatScore(examMaxScores.maxPart1)}đ</strong> • P.II: <strong className="text-emerald-300">{formatScore(examMaxScores.maxPart2)}đ</strong> • P.III: <strong className="text-indigo-300">{formatScore(examMaxScores.maxPart3)}đ</strong>)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleApplyStandard2025Preset}
+                    className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
+                    title="Khôi phục cấu trúc chuẩn 12 câu P.I (0.25đ) + 4 câu P.II (1.0đ) + 6 câu P.III (0.5đ) = 10đ"
+                  >
+                    Chuẩn 2025 (10đ)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScaleTotalToTarget(10)}
+                    className="px-2 py-1 rounded-md bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer transition-colors"
+                    title="Quy đổi tỉ lệ điểm toàn đề về đúng 10 điểm"
+                  >
+                    Quy về 10đ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScaleTotalToTarget(20)}
+                    className="px-2 py-1 rounded-md bg-amber-600/90 hover:bg-amber-500 text-white text-[10px] font-bold cursor-pointer transition-colors"
+                    title="Quy đổi tỉ lệ điểm toàn đề về thang 20 điểm (thi HSG)"
+                  >
+                    Quy về 20đ
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-6 max-h-[650px] overflow-y-auto pr-1">
-                
-                {/* Part I settings with flexible mode */}
-                <div className="space-y-3">
-                  <div className="flex gap-2">
-                    <button onClick={() => { setConfigMode("standard"); handleNumMcqChange(12); }} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${configMode === "standard" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}>Chuẩn Bộ (12)</button>
-                    <button onClick={() => setConfigMode("free")} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${configMode === "free" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}>Tự do</button>
+              {/* Active Code Indicator Bar + Standalone AI Audit Action */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-50 border border-purple-200 p-2.5 rounded-xl text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-purple-900 flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-purple-600" />
+                    Đang sửa Barem: <strong className="text-purple-700 font-black text-sm bg-purple-100/80 px-2 py-0.5 rounded border border-purple-300">Mã {activeVersion.code}</strong>
+                  </span>
+                  {activeVersion.auditReport?.status === "verified_clean" && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Đã rà soát AI • 0 lỗi
+                    </span>
+                  )}
+                  {activeVersion.auditReport?.status === "issues_found" && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 border border-rose-300 text-rose-800 text-[10px] font-extrabold">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Còn {activeVersion.auditReport.issues.filter((i) => i.severity === "error").length} lỗi cần sửa
+                    </span>
+                  )}
+                  {activeVersion.auditReport?.status === "stale" && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Đã sửa — nên rà soát lại
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleVerifyAnswersByAiForVersion(activeCodeIndex)}
+                    disabled={activeVersion.isVerifying || activeVersion.isExtracting}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shadow-2xs"
+                    title="AI kiểm tra đối chiếu lại từng câu hỏi để đảm bảo đáp án chuẩn xác 100%, không lỗi"
+                  >
+                    {activeVersion.isVerifying ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    {activeVersion.isVerifying
+                      ? `Đang rà soát Mã ${activeVersion.code}...`
+                      : `AI Rà soát đáp án (Mã ${activeVersion.code})`}
+                  </button>
+
+                  {numberOfCodes > 1 && (
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] text-slate-500 font-bold">Chuyển Mã:</span>
+                      {codeVersions.map((v, idx) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => setActiveCodeIndex(idx)}
+                          className={`px-2 py-0.5 rounded font-bold text-[10px] transition-all cursor-pointer ${
+                            activeCodeIndex === idx
+                              ? "bg-purple-700 text-white shadow-3xs"
+                              : "bg-white text-purple-900 border border-purple-200 hover:bg-purple-100"
+                          }`}
+                        >
+                          {v.code}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Interactive AI Verification & Audit Report Panel */}
+              {activeVersion.auditReport && (
+                <div
+                  className={`rounded-xl border p-3 space-y-2.5 text-xs ${
+                    activeVersion.auditReport.status === "verified_clean"
+                      ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                      : activeVersion.auditReport.status === "issues_found"
+                        ? "bg-rose-50/70 border-rose-200 text-rose-950"
+                        : "bg-amber-50/70 border-amber-200 text-amber-950"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold">
+                      {activeVersion.auditReport.status === "verified_clean" ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      <span>
+                        Báo cáo AI Rà soát Mã {activeVersion.code} ({activeVersion.auditReport.checkedAt})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {activeVersion.auditReport.issues.some((i) => i.suggestedValue) && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyAllAuditIssues(activeCodeIndex, false)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+                        >
+                          ⚡ Tự động sửa tất cả ({activeVersion.auditReport.issues.filter((i) => i.suggestedValue).length})
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {configMode === "free" && (
-                    <div className="flex items-center gap-2">
-                      <input type="number" value={numMcq} onChange={(e) => handleNumMcqChange(parseInt(e.target.value) || 0)} className="border p-1.5 rounded w-20 text-xs" />
-                      <div className="flex gap-1">{[20, 30, 40, 50].map(n => <button key={n} onClick={() => handleNumMcqChange(n)} className="px-2 py-1 bg-slate-200 rounded text-[10px] font-bold">{n}</button>)}</div>
+                  <p className="text-[11px] leading-snug">{activeVersion.auditReport.summary}</p>
+
+                  {/* Detected question count mismatch helper */}
+                  {activeVersion.auditReport.detectedCounts &&
+                    ((typeof activeVersion.auditReport.detectedCounts.part1 === "number" &&
+                      activeVersion.auditReport.detectedCounts.part1 !== part1Keys.length) ||
+                      (typeof activeVersion.auditReport.detectedCounts.part2 === "number" &&
+                        activeVersion.auditReport.detectedCounts.part2 !== part2Keys.length) ||
+                      (typeof activeVersion.auditReport.detectedCounts.part3 === "number" &&
+                        activeVersion.auditReport.detectedCounts.part3 !== part3Keys.length)) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white/90 border border-amber-300 rounded-lg px-2.5 py-1.5 text-[11px] text-amber-950">
+                        <span>
+                          Phát hiện số câu thực tế trong tệp: <strong>P.I: {activeVersion.auditReport.detectedCounts.part1 ?? part1Keys.length}</strong> • <strong>P.II: {activeVersion.auditReport.detectedCounts.part2 ?? part2Keys.length}</strong> • <strong>P.III: {activeVersion.auditReport.detectedCounts.part3 ?? part3Keys.length}</strong> (hiện tại: {part1Keys.length} / {part2Keys.length} / {part3Keys.length}).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSyncDetectedCounts(activeVersion.auditReport?.detectedCounts)}
+                          className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Đồng bộ số câu
+                        </button>
+                      </div>
+                    )}
+
+                  {/* Auto-fixed transparent log */}
+                  {activeVersion.auditReport.autoFixedLog.length > 0 && (
+                    <div className="bg-white/85 border border-emerald-200 rounded-lg p-2 space-y-1">
+                      <p className="text-[10px] font-extrabold text-emerald-800 uppercase tracking-wide">
+                        Đã tự động hiệu chỉnh khi rà soát ({activeVersion.auditReport.autoFixedLog.length} mục):
+                      </p>
+                      <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                        {activeVersion.auditReport.autoFixedLog.map((rec, rIdx) => (
+                          <div key={rIdx} className="text-[11px] text-slate-700 flex items-start gap-1.5">
+                            <span className="font-bold text-emerald-700 shrink-0">
+                              {formatIssueSlotLabel(rec)}:
+                            </span>
+                            <span>
+                              <span className="line-through text-rose-600">{rec.fromValue}</span> →{" "}
+                              <strong className="text-emerald-700">{rec.toValue}</strong>
+                              {rec.reason ? ` — ${rec.reason}` : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
-                  <div className="p-2.5 bg-blue-50 text-blue-900 rounded-xl text-xs font-bold flex items-center justify-between">
-                    <span>PHẦN I: Trắc nghiệm khách quan ({((part1Keys.length * 0.25) / numMcq).toFixed(2)}đ/câu)</span>
-                    <span className="bg-blue-100 px-2 py-0.5 rounded text-[10px]">{numMcq} câu</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {part1Keys.map((item, idx) => (
-                      <div key={item.question} className="flex items-center justify-between p-2.5 border border-slate-150 rounded-xl bg-slate-50/50">
-                        <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
-                        <div className="flex items-center gap-1.5">
-                          {(["A", "B", "C", "D"] as const).map((letter) => (
+                  {/* Unresolved Issues List with 1-Click Fix */}
+                  {activeVersion.auditReport.issues.length > 0 && (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      {activeVersion.auditReport.issues.map((issue) => (
+                        <div
+                          key={issue.id}
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-lg border bg-white ${
+                            issue.severity === "error" ? "border-rose-300" : "border-amber-300"
+                          }`}
+                        >
+                          <div className="space-y-0.5 text-[11px] text-slate-800">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                                  issue.severity === "error"
+                                    ? "bg-rose-100 text-rose-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {formatIssueSlotLabel(issue)}
+                              </span>
+                              <span className="text-slate-500">
+                                Hiện tại: <strong className="text-rose-700">{issue.currentValue}</strong>
+                              </span>
+                              {issue.suggestedValue && (
+                                <span className="text-emerald-800 font-bold">
+                                  → Đề xuất AI: <span className="bg-emerald-100 px-1.5 py-0.5 rounded">{issue.suggestedValue}</span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-600 leading-snug">{issue.reason}</p>
+                          </div>
+                          {issue.suggestedValue && (
                             <button
-                              key={letter}
-                              onClick={() => {
-                                const updated = [...part1Keys];
-                                updated[idx].correct = letter;
-                                setPart1Keys(updated);
-                              }}
-                              className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
-                                item.correct === letter
-                                  ? "bg-blue-600 text-white"
-                                  : "bg-white text-slate-600 border border-slate-250 hover:bg-slate-100"
-                              }`}
+                              type="button"
+                              onClick={() => handleApplySingleAuditIssue(activeCodeIndex, issue)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer shrink-0 self-start sm:self-center"
                             >
-                              {letter}
+                              Áp dụng sửa
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-6 max-h-[650px] overflow-y-auto pr-1">
+                
+                {/* Part I settings with flexible count & editable points */}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setConfigMode("standard"); handleNumPart1Change(12); }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${configMode === "standard" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Chuẩn Bộ (12)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfigMode("free")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${configMode === "free" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Tự do
+                    </button>
+                    {configMode === "free" && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={numPart1}
+                          onChange={(e) => handleNumPart1Change(parseInt(e.target.value) || 0)}
+                          className="border border-slate-300 p-1 rounded-lg w-16 text-xs text-center font-bold"
+                        />
+                        <div className="flex gap-1">
+                          {[16, 20, 30, 40, 50].map(n => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => handleNumPart1Change(n)}
+                              className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${numPart1 === n ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-700 hover:bg-slate-300"}`}
+                            >
+                              {n}
                             </button>
                           ))}
                         </div>
                       </div>
-                    ))}
+                    )}
                   </div>
+
+                  <div className="p-2.5 bg-blue-50 border border-blue-100 text-blue-900 rounded-xl text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <span>PHẦN I: Trắc nghiệm nhiều lựa chọn ({part1Keys.length} câu — Câu 1 đến Câu {part1Keys.length})</span>
+                      <span className="bg-blue-100 text-blue-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        Tổng {formatScore(examMaxScores.maxPart1)}đ
+                      </span>
+                    </div>
+                    {part1Keys.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-3 pt-1.5 border-t border-blue-200/70 text-[11px]">
+                        <label className="flex items-center gap-1.5 font-semibold text-blue-900">
+                          <span>Điểm/câu:</span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            min={0}
+                            value={scoringConfig.part1DefaultPoints}
+                            onChange={(e) => handlePart1DefaultPointsChange(e.target.value)}
+                            className="w-16 bg-white border border-blue-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-blue-600"
+                          />
+                          <span className="text-blue-700">đ</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 font-semibold text-blue-900">
+                          <span>Tổng điểm Phần I:</span>
+                          <input
+                            type="number"
+                            step="0.25"
+                            min={0}
+                            value={examMaxScores.maxPart1}
+                            onChange={(e) => handlePart1TotalPointsChange(e.target.value)}
+                            className="w-16 bg-white border border-blue-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-blue-600"
+                          />
+                          <span className="text-blue-700">đ</span>
+                        </label>
+                        <span className="text-[10px] text-blue-700/80 italic">
+                          (Có thể sửa riêng điểm từng câu ở bên dưới)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {part1Keys.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {part1Keys.map((item, idx) => {
+                        const qPoints = getQuestionPoints(item, scoringConfig.part1DefaultPoints);
+                        const isCustomPoints = item.points !== undefined && Math.abs(item.points - scoringConfig.part1DefaultPoints) > 1e-6;
+                        const qIssue = activeVersion.auditReport?.issues.find(
+                          (iss) => iss.part === 1 && iss.question === item.question
+                        );
+                        return (
+                          <div
+                            key={item.question}
+                            title={qIssue?.reason || undefined}
+                            className={`flex items-center justify-between gap-2 p-2.5 border rounded-xl ${
+                              qIssue
+                                ? qIssue.severity === "error"
+                                  ? "border-rose-400 bg-rose-50/70"
+                                  : "border-amber-400 bg-amber-50/70"
+                                : "border-slate-200 bg-slate-50/60"
+                            }`}
+                          >
+                            <div className="flex flex-col shrink-0">
+                              <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
+                              {qIssue?.suggestedValue && (
+                                <span className="text-[9px] font-extrabold text-rose-700">
+                                  AI: {qIssue.suggestedValue}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {(["A", "B", "C", "D"] as const).map((letter) => (
+                                <button
+                                  key={letter}
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = part1Keys.map((k, i) => i === idx ? { ...k, correct: letter } : k);
+                                    setPart1Keys(updated);
+                                  }}
+                                  className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                                    item.correct === letter
+                                      ? "bg-blue-600 text-white"
+                                      : "bg-white text-slate-600 border border-slate-300 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {letter}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0" title="Điểm riêng cho câu này">
+                              <input
+                                type="number"
+                                step="0.05"
+                                min={0}
+                                value={qPoints}
+                                onChange={(e) => handleSetQuestionPoints(1, idx, e.target.value)}
+                                className={`w-13 text-center text-[11px] font-bold rounded-md px-1 py-0.5 border focus:outline-none ${
+                                  isCustomPoints
+                                    ? "bg-amber-50 border-amber-400 text-amber-900"
+                                    : "bg-white border-slate-200 text-slate-600 focus:border-blue-500"
+                                }`}
+                              />
+                              <span className="text-[10px] font-bold text-slate-400">đ</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Part II settings */}
+                {/* Part II settings (always numbered 1..N independently) */}
                 <div className="space-y-3">
-                  <div className="p-2.5 bg-emerald-50 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
-                    <span>PHẦN II: Trắc nghiệm Đúng / Sai (4 câu - Thang điểm bậc thang 0.1 - 0.25 - 0.5 - 1.0đ)</span>
-                    <span className="bg-emerald-100 px-2 py-0.5 rounded text-[10px]">Tối đa 4.0đ</span>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {part2Keys.map((item, idx) => (
-                      <div key={item.question} className="bg-white border border-slate-300 p-4 rounded-2xl shadow-3xs">
-                        {/* Table Header: Câu X | Đúng | Sai */}
-                        <div className="grid grid-cols-12 py-1.5 px-2.5 bg-slate-100 rounded-xl border border-slate-200 text-center text-xs font-bold text-slate-700 mb-3">
-                          <span className="col-span-6 text-left">Câu {item.question + 12} (Câu {item.question} phần II)</span>
-                          <span className="col-span-3">Đúng</span>
-                          <span className="col-span-3">Sai</span>
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-100 text-emerald-900 rounded-xl text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <span>
+                        PHẦN II: Trắc nghiệm Đúng / Sai ({part2Keys.length} câu{part2Keys.length > 0 ? ` — Câu 1 đến Câu ${part2Keys.length}` : ""})
+                      </span>
+                      <span className="bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        Tổng {formatScore(examMaxScores.maxPart2)}đ
+                      </span>
+                    </div>
+                    {part2Keys.length > 0 && (
+                      <div className="space-y-2 pt-1.5 border-t border-emerald-200/70 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="flex items-center gap-1.5 font-semibold text-emerald-900">
+                            <span>Tối đa/câu:</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min={0}
+                              value={scoringConfig.part2DefaultPoints}
+                              onChange={(e) => handlePart2DefaultPointsChange(e.target.value)}
+                              className="w-16 bg-white border border-emerald-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
+                            />
+                            <span className="text-emerald-700">đ</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 font-semibold text-emerald-900">
+                            <span>Tổng điểm Phần II:</span>
+                            <input
+                              type="number"
+                              step="0.25"
+                              min={0}
+                              value={examMaxScores.maxPart2}
+                              onChange={(e) => handlePart2TotalPointsChange(e.target.value)}
+                              className="w-16 bg-white border border-emerald-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
+                            />
+                            <span className="text-emerald-700">đ</span>
+                          </label>
                         </div>
 
-                        <div className="space-y-3">
-                          {(["a", "b", "c", "d"] as const).map((letter) => {
-                            const val = item.statements[letter];
-                            return (
-                              <div key={letter} className="grid grid-cols-12 items-center text-center">
-                                <span className="col-span-6 text-left text-xs font-black text-slate-600">
-                                  {letter})
-                                </span>
-                                
-                                {/* Bubble Đúng */}
-                                <div className="col-span-3 flex justify-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const updated = [...part2Keys];
-                                      updated[idx].statements[letter] = true;
-                                      setPart2Keys(updated);
-                                    }}
-                                    className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer text-[10px] font-black ${
-                                      val === true
-                                        ? "bg-emerald-600 border-emerald-600 text-white shadow-3xs"
-                                        : "border-slate-300 hover:border-slate-400 bg-white text-transparent"
-                                    }`}
-                                  >
-                                    ✓
-                                  </button>
-                                </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-emerald-900">Thang chấm 4 ý:</span>
+                          <select
+                            value={scoringConfig.part2LadderMode}
+                            onChange={(e) => handlePart2LadderModeChange(e.target.value as Part2LadderMode)}
+                            className="bg-white border border-emerald-300 rounded-md px-2 py-0.5 text-[11px] font-bold text-slate-800 focus:outline-none focus:border-emerald-600 cursor-pointer"
+                          >
+                            <option value="standard">Bậc thang Bộ GD (10% - 25% - 50% - 100%)</option>
+                            <option value="linear">Tuyến tính đều (25% - 50% - 75% - 100%)</option>
+                            <option value="custom">Tự nhập 4 mức điểm (1, 2, 3, 4 ý đúng)</option>
+                          </select>
+                          <span className="bg-white/80 border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded font-mono text-[10px] font-bold">
+                            {formatPart2LadderSummary(scoringConfig.part2DefaultPoints, scoringConfig)}
+                          </span>
+                        </div>
 
-                                {/* Bubble Sai */}
-                                <div className="col-span-3 flex justify-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const updated = [...part2Keys];
-                                      updated[idx].statements[letter] = false;
-                                      setPart2Keys(updated);
-                                    }}
-                                    className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer text-[10px] font-black ${
-                                      val === false
-                                        ? "bg-rose-600 border-rose-600 text-white shadow-3xs"
-                                        : "border-slate-300 hover:border-slate-400 bg-white text-transparent"
+                        {scoringConfig.part2LadderMode === "custom" && (
+                          <div className="grid grid-cols-4 gap-2 pt-1">
+                            {([0, 1, 2, 3] as const).map((tierIdx) => (
+                              <label key={tierIdx} className="flex flex-col gap-0.5 bg-white/80 border border-emerald-200 rounded-lg p-1.5 text-center">
+                                <span className="text-[10px] font-bold text-emerald-800">Đúng {tierIdx + 1} ý</span>
+                                <input
+                                  type="number"
+                                  step="0.05"
+                                  min={0}
+                                  value={scoringConfig.part2CustomTiers[tierIdx]}
+                                  onChange={(e) => handlePart2CustomTierChange(tierIdx, e.target.value)}
+                                  className="w-full text-center text-[11px] font-bold border border-emerald-300 rounded px-1 py-0.5 bg-white text-slate-800 focus:outline-none"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {part2Keys.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {part2Keys.map((item, idx) => {
+                        const qPoints = getQuestionPoints(item, scoringConfig.part2DefaultPoints);
+                        const isCustomPoints = item.points !== undefined && Math.abs(item.points - scoringConfig.part2DefaultPoints) > 1e-6;
+                        const p2Issues = (activeVersion.auditReport?.issues || []).filter(
+                          (iss) => iss.part === 2 && iss.question === item.question
+                        );
+                        const hasP2Err = p2Issues.some((iss) => iss.severity === "error");
+                        return (
+                          <div
+                            key={item.question}
+                            className={`bg-white border p-4 rounded-2xl shadow-3xs ${
+                              p2Issues.length > 0
+                                ? hasP2Err
+                                  ? "border-rose-400 ring-1 ring-rose-200"
+                                  : "border-amber-400 ring-1 ring-amber-200"
+                                : "border-slate-300"
+                            }`}
+                          >
+                            {/* Table Header: Câu X (1-based) | Điểm | Đúng | Sai */}
+                            <div className="grid grid-cols-12 items-center py-1.5 px-2.5 bg-slate-100 rounded-xl border border-slate-200 text-center text-xs font-bold text-slate-700 mb-3 gap-1">
+                              <div className="col-span-6 flex items-center gap-1.5 text-left">
+                                <span className="font-black text-slate-800">Câu {item.question}</span>
+                                <div className="flex items-center gap-0.5" title="Điểm tối đa riêng cho câu Đúng/Sai này">
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    min={0}
+                                    value={qPoints}
+                                    onChange={(e) => handleSetQuestionPoints(2, idx, e.target.value)}
+                                    className={`w-12 text-center text-[10px] font-bold rounded px-1 py-0.5 border focus:outline-none ${
+                                      isCustomPoints
+                                        ? "bg-amber-50 border-amber-400 text-amber-900"
+                                        : "bg-white border-slate-300 text-slate-600 focus:border-emerald-500"
                                     }`}
-                                  >
-                                    ✗
-                                  </button>
+                                  />
+                                  <span className="text-[10px] text-slate-500">đ</span>
                                 </div>
                               </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                              <span className="col-span-3">Đúng</span>
+                              <span className="col-span-3">Sai</span>
+                            </div>
+
+                            <div className="space-y-3">
+                              {(["a", "b", "c", "d"] as const).map((letter) => {
+                                const val = item.statements[letter];
+                                return (
+                                  <div key={letter} className="grid grid-cols-12 items-center text-center">
+                                    <span className="col-span-6 text-left text-xs font-black text-slate-600">
+                                      {letter})
+                                    </span>
+                                    
+                                    {/* Bubble Đúng */}
+                                    <div className="col-span-3 flex justify-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const updated = part2Keys.map((k, i) =>
+                                            i === idx ? { ...k, statements: { ...k.statements, [letter]: true } } : k
+                                          );
+                                          setPart2Keys(updated);
+                                        }}
+                                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer text-[10px] font-black ${
+                                          val === true
+                                            ? "bg-emerald-600 border-emerald-600 text-white shadow-3xs"
+                                            : "border-slate-300 hover:border-slate-400 bg-white text-transparent"
+                                        }`}
+                                      >
+                                        ✓
+                                      </button>
+                                    </div>
+
+                                    {/* Bubble Sai */}
+                                    <div className="col-span-3 flex justify-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const updated = part2Keys.map((k, i) =>
+                                            i === idx ? { ...k, statements: { ...k.statements, [letter]: false } } : k
+                                          );
+                                          setPart2Keys(updated);
+                                        }}
+                                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer text-[10px] font-black ${
+                                          val === false
+                                            ? "bg-rose-600 border-rose-600 text-white shadow-3xs"
+                                            : "border-slate-300 hover:border-slate-400 bg-white text-transparent"
+                                        }`}
+                                      >
+                                        ✗
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Part III settings */}
+                {/* Part III settings (always numbered 1..N independently) */}
                 <div className="space-y-3">
-                  <div className="p-2.5 bg-indigo-50 text-indigo-900 rounded-xl text-xs font-bold flex items-center justify-between">
-                    <span>PHẦN III: Trắc nghiệm Trả lời ngắn (6 câu - Mỗi câu 0.5 điểm)</span>
-                    <span className="bg-indigo-100 px-2 py-0.5 rounded text-[10px]">Tối đa 3.0đ</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {part3Keys.map((item, idx) => (
-                      <div key={item.question} className="flex items-center justify-between p-2.5 border border-slate-150 rounded-xl bg-slate-50/50">
-                        <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
-                        <input
-                          type="text"
-                          value={item.correct}
-                          onChange={(e) => {
-                            const updated = [...part3Keys];
-                            updated[idx].correct = e.target.value;
-                            setPart3Keys(updated);
-                          }}
-                          placeholder="vd: 22 hoặc -3.5"
-                          className="w-32 bg-white border border-slate-200 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-xs text-center font-bold focus:outline-none"
-                        />
+                  <div className="p-2.5 bg-indigo-50 border border-indigo-100 text-indigo-900 rounded-xl text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <span>
+                        PHẦN III: Trắc nghiệm Trả lời ngắn ({part3Keys.length} câu{part3Keys.length > 0 ? ` — Câu 1 đến Câu ${part3Keys.length}` : ""})
+                      </span>
+                      <span className="bg-indigo-100 text-indigo-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        Tổng {formatScore(examMaxScores.maxPart3)}đ
+                      </span>
+                    </div>
+                    {part3Keys.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-3 pt-1.5 border-t border-indigo-200/70 text-[11px]">
+                        <label className="flex items-center gap-1.5 font-semibold text-indigo-900">
+                          <span>Điểm/câu:</span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            min={0}
+                            value={scoringConfig.part3DefaultPoints}
+                            onChange={(e) => handlePart3DefaultPointsChange(e.target.value)}
+                            className="w-16 bg-white border border-indigo-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-indigo-600"
+                          />
+                          <span className="text-indigo-700">đ</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 font-semibold text-indigo-900">
+                          <span>Tổng điểm Phần III:</span>
+                          <input
+                            type="number"
+                            step="0.25"
+                            min={0}
+                            value={examMaxScores.maxPart3}
+                            onChange={(e) => handlePart3TotalPointsChange(e.target.value)}
+                            className="w-16 bg-white border border-indigo-300 rounded-md px-1.5 py-0.5 text-center font-bold text-slate-800 focus:outline-none focus:border-indigo-600"
+                          />
+                          <span className="text-indigo-700">đ</span>
+                        </label>
+                        <span className="text-[10px] text-indigo-700/80 italic">
+                          (Có thể sửa riêng điểm từng câu ở bên dưới)
+                        </span>
                       </div>
-                    ))}
+                    )}
                   </div>
+                  {part3Keys.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {part3Keys.map((item, idx) => {
+                        const qPoints = getQuestionPoints(item, scoringConfig.part3DefaultPoints);
+                        const isCustomPoints = item.points !== undefined && Math.abs(item.points - scoringConfig.part3DefaultPoints) > 1e-6;
+                        const qIssue = activeVersion.auditReport?.issues.find(
+                          (iss) => iss.part === 3 && iss.question === item.question
+                        );
+                        return (
+                          <div
+                            key={item.question}
+                            title={qIssue?.reason || undefined}
+                            className={`flex items-center justify-between gap-2 p-2.5 border rounded-xl ${
+                              qIssue
+                                ? qIssue.severity === "error"
+                                  ? "border-rose-400 bg-rose-50/70"
+                                  : "border-amber-400 bg-amber-50/70"
+                                : "border-slate-200 bg-slate-50/60"
+                            }`}
+                          >
+                            <div className="flex flex-col shrink-0">
+                              <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
+                              {qIssue?.suggestedValue && (
+                                <span className="text-[9px] font-extrabold text-rose-700">
+                                  AI: {qIssue.suggestedValue}
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={item.correct}
+                              onChange={(e) => {
+                                const updated = part3Keys.map((k, i) => i === idx ? { ...k, correct: e.target.value } : k);
+                                setPart3Keys(updated);
+                              }}
+                              placeholder="vd: 22 hoặc -3.5"
+                              className="flex-1 min-w-0 max-w-[120px] bg-white border border-slate-200 focus:border-indigo-500 rounded-lg px-2 py-1 text-xs text-center font-bold focus:outline-none"
+                            />
+                            <div className="flex items-center gap-0.5 shrink-0" title="Điểm riêng cho câu này">
+                              <input
+                                type="number"
+                                step="0.05"
+                                min={0}
+                                value={qPoints}
+                                onChange={(e) => handleSetQuestionPoints(3, idx, e.target.value)}
+                                className={`w-13 text-center text-[11px] font-bold rounded-md px-1 py-0.5 border focus:outline-none ${
+                                  isCustomPoints
+                                    ? "bg-amber-50 border-amber-400 text-amber-900"
+                                    : "bg-white border-slate-200 text-slate-600 focus:border-indigo-500"
+                                }`}
+                              />
+                              <span className="text-[10px] font-bold text-slate-400">đ</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
               </div>
@@ -3292,142 +4873,154 @@ HS05 - Hoàng Văn Em`);
                               💡 <strong>Phân tích tỷ lệ đúng/sai chi tiết:</strong> Thầy cô có thể quan sát biểu đồ phần trăm trả lời đúng của học sinh để nắm bắt mức độ khó dễ của từng câu hỏi và lỗ hổng kiến thức của cả lớp.
                             </div>
 
-                            {/* PART I ANALYTICS */}
-                            <div className="space-y-3.5">
-                              <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-blue-600 pl-2">
-                                PHẦN I: Trắc nghiệm nhiều lựa chọn (12 câu)
-                              </h4>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                {part1Keys.map((key) => {
-                                  const qNum = key.question;
-                                  const correctAns = key.correct;
-                                  const subs = selectedRoomResultsData?.submissions || [];
-                                  const totalCount = subs.length;
-                                  let correctCount = 0;
-                                  subs.forEach((sub: any) => {
-                                    if (sub.details?.part1?.[qNum]?.isCorrect) {
-                                      correctCount++;
-                                    }
-                                  });
-                                  const correctPct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
-                                  const difficultyColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
-                                  const difficultyLabel = correctPct > 75 ? "Dễ" : correctPct > 40 ? "Trung bình" : "Khó";
-                                  const difficultyTextClass = correctPct > 75 ? "text-emerald-700 bg-emerald-50" : correctPct > 40 ? "text-amber-700 bg-amber-50" : "text-rose-700 bg-rose-50";
+                            {(() => {
+                              const analyticsP1: Part1Key[] = Array.isArray(selectedRoomResultsData?.part1Keys) ? selectedRoomResultsData.part1Keys : part1Keys;
+                              const analyticsP2: Part2Key[] = Array.isArray(selectedRoomResultsData?.part2Keys) ? selectedRoomResultsData.part2Keys : part2Keys;
+                              const analyticsP3: Part3Key[] = Array.isArray(selectedRoomResultsData?.part3Keys) ? selectedRoomResultsData.part3Keys : part3Keys;
+                              const subs = selectedRoomResultsData?.submissions || [];
+                              const totalCount = subs.length;
 
-                                  return (
-                                    <div key={`p1-stat-${qNum}`} className="p-3 bg-white border border-slate-200 rounded-xl shadow-3xs space-y-2">
-                                      <div className="flex items-center justify-between">
-                                        <span className="font-extrabold text-xs text-slate-700">Câu {qNum} <span className="font-medium text-slate-400 font-mono">(Đáp án: {correctAns})</span></span>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${difficultyTextClass}`}>
-                                          {difficultyLabel} ({correctPct}%)
-                                        </span>
-                                      </div>
-                                      <div className="space-y-1">
-                                        <div className="flex justify-between text-[11px] text-slate-500 font-medium">
-                                          <span>Đúng: <strong>{correctCount}/{totalCount}</strong></span>
-                                          <span>Sai: <strong>{totalCount - correctCount}/{totalCount}</strong></span>
-                                        </div>
-                                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                                          <div className={`h-full ${difficultyColor}`} style={{ width: `${correctPct}%` }}></div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            {/* PART II ANALYTICS */}
-                            <div className="space-y-3.5">
-                              <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-emerald-600 pl-2">
-                                PHẦN II: Trắc nghiệm Đúng - Sai (4 câu, mỗi câu 4 ý a, b, c, d)
-                              </h4>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                {part2Keys.map((key) => {
-                                  const qNum = key.question;
-                                  const subs = selectedRoomResultsData?.submissions || [];
-                                  const totalCount = subs.length;
-
-                                  return (
-                                    <div key={`p2-stat-${qNum}`} className="p-4 bg-white border border-slate-200 rounded-2xl shadow-3xs space-y-3">
-                                      <span className="font-extrabold text-sm text-slate-800">Câu {qNum}</span>
-                                      <div className="space-y-2.5">
-                                        {["a", "b", "c", "d"].map((letter) => {
-                                          const correctVal = key.statements[letter as "a" | "b" | "c" | "d"];
-                                          const correctValText = correctVal === true ? "Đ" : correctVal === false ? "S" : "?";
+                              return (
+                                <>
+                                  {/* PART I ANALYTICS */}
+                                  {analyticsP1.length > 0 && (
+                                    <div className="space-y-3.5">
+                                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-blue-600 pl-2">
+                                        PHẦN I: Trắc nghiệm nhiều lựa chọn ({analyticsP1.length} câu)
+                                      </h4>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                                        {analyticsP1.map((key) => {
+                                          const qNum = key.question;
+                                          const correctAns = key.correct;
                                           let correctCount = 0;
                                           subs.forEach((sub: any) => {
-                                            const subAns = sub.details?.part2?.[qNum]?.subDetails?.[letter];
-                                            if (subAns?.isCorrect) {
+                                            if (sub.details?.part1?.[qNum]?.isCorrect) {
                                               correctCount++;
                                             }
                                           });
                                           const correctPct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
-                                          const barColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
+                                          const difficultyColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
+                                          const difficultyLabel = correctPct > 75 ? "Dễ" : correctPct > 40 ? "Trung bình" : "Khó";
+                                          const difficultyTextClass = correctPct > 75 ? "text-emerald-700 bg-emerald-50" : correctPct > 40 ? "text-amber-700 bg-amber-50" : "text-rose-700 bg-rose-50";
 
                                           return (
-                                            <div key={`p2-stat-${qNum}-${letter}`} className="text-xs space-y-1">
-                                              <div className="flex justify-between items-center text-slate-700 font-medium">
-                                                <span>Ý <strong>{letter})</strong> <span className="text-[10px] text-slate-400 font-mono">(Chuẩn: {correctValText})</span></span>
-                                                <span className="font-bold text-slate-600 text-[11px]">{correctCount}/{totalCount} đúng ({correctPct}%)</span>
+                                            <div key={`p1-stat-${qNum}`} className="p-3 bg-white border border-slate-200 rounded-xl shadow-3xs space-y-2">
+                                              <div className="flex items-center justify-between">
+                                                <span className="font-extrabold text-xs text-slate-700">Câu {qNum} <span className="font-medium text-slate-400 font-mono">(Đáp án: {correctAns})</span></span>
+                                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${difficultyTextClass}`}>
+                                                  {difficultyLabel} ({correctPct}%)
+                                                </span>
                                               </div>
-                                              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                                                <div className={`h-full ${barColor}`} style={{ width: `${correctPct}%` }}></div>
+                                              <div className="space-y-1">
+                                                <div className="flex justify-between text-[11px] text-slate-500 font-medium">
+                                                  <span>Đúng: <strong>{correctCount}/{totalCount}</strong></span>
+                                                  <span>Sai: <strong>{totalCount - correctCount}/{totalCount}</strong></span>
+                                                </div>
+                                                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                                                  <div className={`h-full ${difficultyColor}`} style={{ width: `${correctPct}%` }}></div>
+                                                </div>
                                               </div>
                                             </div>
                                           );
                                         })}
                                       </div>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
+                                  )}
 
-                            {/* PART III ANALYTICS */}
-                            <div className="space-y-3.5">
-                              <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-indigo-600 pl-2">
-                                PHẦN III: Trắc nghiệm trả lời ngắn (6 câu)
-                              </h4>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                {part3Keys.map((key) => {
-                                  const qNum = key.question;
-                                  const correctAns = String(key.correct || "");
-                                  const subs = selectedRoomResultsData?.submissions || [];
-                                  const totalCount = subs.length;
-                                  let correctCount = 0;
-                                  subs.forEach((sub: any) => {
-                                    if (sub.details?.part3?.[qNum]?.isCorrect) {
-                                      correctCount++;
-                                    }
-                                  });
-                                  const correctPct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
-                                  const difficultyColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
-                                  const difficultyLabel = correctPct > 75 ? "Dễ" : correctPct > 40 ? "Trung bình" : "Khó";
-                                  const difficultyTextClass = correctPct > 75 ? "text-emerald-700 bg-emerald-50" : correctPct > 40 ? "text-amber-700 bg-amber-50" : "text-rose-700 bg-rose-50";
+                                  {/* PART II ANALYTICS */}
+                                  {analyticsP2.length > 0 && (
+                                    <div className="space-y-3.5">
+                                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-emerald-600 pl-2">
+                                        PHẦN II: Trắc nghiệm Đúng - Sai ({analyticsP2.length} câu, mỗi câu 4 ý a, b, c, d)
+                                      </h4>
+                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        {analyticsP2.map((key) => {
+                                          const qNum = key.question;
 
-                                  return (
-                                    <div key={`p3-stat-${qNum}`} className="p-3 bg-white border border-slate-200 rounded-xl shadow-3xs space-y-2">
-                                      <div className="flex items-center justify-between">
-                                        <span className="font-extrabold text-xs text-slate-700">Câu {qNum} <span className="font-medium text-slate-400 font-mono">(Đáp án: {correctAns})</span></span>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${difficultyTextClass}`}>
-                                          {difficultyLabel} ({correctPct}%)
-                                        </span>
-                                      </div>
-                                      <div className="space-y-1">
-                                        <div className="flex justify-between text-[11px] text-slate-500 font-medium">
-                                          <span>Đúng: <strong>{correctCount}/{totalCount}</strong></span>
-                                          <span>Sai: <strong>{totalCount - correctCount}/{totalCount}</strong></span>
-                                        </div>
-                                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                                          <div className={`h-full ${difficultyColor}`} style={{ width: `${correctPct}%` }}></div>
-                                        </div>
+                                          return (
+                                            <div key={`p2-stat-${qNum}`} className="p-4 bg-white border border-slate-200 rounded-2xl shadow-3xs space-y-3">
+                                              <span className="font-extrabold text-sm text-slate-800">Câu {qNum}</span>
+                                              <div className="space-y-2.5">
+                                                {["a", "b", "c", "d"].map((letter) => {
+                                                  const correctVal = key.statements[letter as "a" | "b" | "c" | "d"];
+                                                  const correctValText = correctVal === true ? "Đ" : correctVal === false ? "S" : "?";
+                                                  let correctCount = 0;
+                                                  subs.forEach((sub: any) => {
+                                                    const subAns = sub.details?.part2?.[qNum]?.subDetails?.[letter];
+                                                    if (subAns?.isCorrect) {
+                                                      correctCount++;
+                                                    }
+                                                  });
+                                                  const correctPct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+                                                  const barColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
+
+                                                  return (
+                                                    <div key={`p2-stat-${qNum}-${letter}`} className="text-xs space-y-1">
+                                                      <div className="flex justify-between items-center text-slate-700 font-medium">
+                                                        <span>Ý <strong>{letter})</strong> <span className="text-[10px] text-slate-400 font-mono">(Chuẩn: {correctValText})</span></span>
+                                                        <span className="font-bold text-slate-600 text-[11px]">{correctCount}/{totalCount} đúng ({correctPct}%)</span>
+                                                      </div>
+                                                      <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                                        <div className={`h-full ${barColor}`} style={{ width: `${correctPct}%` }}></div>
+                                                      </div>
+                                                    </div>
+                                                  );
+                                                })}
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
                                       </div>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
+                                  )}
+
+                                  {/* PART III ANALYTICS */}
+                                  {analyticsP3.length > 0 && (
+                                    <div className="space-y-3.5">
+                                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider border-l-4 border-indigo-600 pl-2">
+                                        PHẦN III: Trắc nghiệm trả lời ngắn ({analyticsP3.length} câu)
+                                      </h4>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                                        {analyticsP3.map((key) => {
+                                          const qNum = key.question;
+                                          const correctAns = String(key.correct || "");
+                                          let correctCount = 0;
+                                          subs.forEach((sub: any) => {
+                                            if (sub.details?.part3?.[qNum]?.isCorrect) {
+                                              correctCount++;
+                                            }
+                                          });
+                                          const correctPct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+                                          const difficultyColor = correctPct > 75 ? "bg-emerald-500" : correctPct > 40 ? "bg-amber-500" : "bg-rose-500";
+                                          const difficultyLabel = correctPct > 75 ? "Dễ" : correctPct > 40 ? "Trung bình" : "Khó";
+                                          const difficultyTextClass = correctPct > 75 ? "text-emerald-700 bg-emerald-50" : correctPct > 40 ? "text-amber-700 bg-amber-50" : "text-rose-700 bg-rose-50";
+
+                                          return (
+                                            <div key={`p3-stat-${qNum}`} className="p-3 bg-white border border-slate-200 rounded-xl shadow-3xs space-y-2">
+                                              <div className="flex items-center justify-between">
+                                                <span className="font-extrabold text-xs text-slate-700">Câu {qNum} <span className="font-medium text-slate-400 font-mono">(Đáp án: {correctAns})</span></span>
+                                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${difficultyTextClass}`}>
+                                                  {difficultyLabel} ({correctPct}%)
+                                                </span>
+                                              </div>
+                                              <div className="space-y-1">
+                                                <div className="flex justify-between text-[11px] text-slate-500 font-medium">
+                                                  <span>Đúng: <strong>{correctCount}/{totalCount}</strong></span>
+                                                  <span>Sai: <strong>{totalCount - correctCount}/{totalCount}</strong></span>
+                                                </div>
+                                                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                                                  <div className={`h-full ${difficultyColor}`} style={{ width: `${correctPct}%` }}></div>
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -3763,9 +5356,9 @@ HS05 - Hoàng Văn Em`);
                 setStudentPart1({});
                 setStudentPart2(() => {
                   const init: Record<number, any> = {};
-                  for (let i = 1; i <= 4; i++) {
-                    init[i] = { a: null, b: null, c: null, d: null };
-                  }
+                  part2Keys.forEach((k) => {
+                    init[k.question] = { a: null, b: null, c: null, d: null };
+                  });
                   return init;
                 });
                 setStudentPart3({});
@@ -3882,276 +5475,308 @@ HS05 - Hoàng Văn Em`);
               <div className="flex-1 overflow-y-auto p-4 space-y-5">
                 
                 {/* Student Part I Sheet */}
-                <div className="space-y-2.5">
-                  <div className="p-2 bg-blue-50 text-blue-900 border border-blue-100 rounded-xl text-xs font-bold">
-                    PHẦN I: Trắc nghiệm chọn phương án (12 câu - 0.25đ/câu)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {part1Keys.map((item) => {
-                      const ans = studentPart1[item.question];
-                      return (
-                        <div key={item.question} className="flex items-center justify-between p-2 border border-slate-150 rounded-xl bg-slate-50/50">
-                          <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
-                          <div className="flex items-center gap-1">
-                            {(["A", "B", "C", "D"] as const).map((letter) => (
-                              <button
-                                key={letter}
-                                onClick={() => setStudentPart1({ ...studentPart1, [item.question]: letter })}
-                                className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
-                                  ans === letter
-                                    ? "bg-blue-600 text-white shadow-2xs ring-2 ring-blue-300"
-                                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-                                }`}
-                              >
-                                {letter}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Student Part II Sheet */}
-                <div className="space-y-2.5">
-                  <div className="p-2 bg-emerald-50 text-emerald-900 border border-emerald-100 rounded-xl text-xs font-bold">
-                    PHẦN II: Trắc nghiệm Đúng / Sai (4 câu - Barem bậc thang)
-                  </div>
-                  <div className="space-y-3.5">
-                    {part2Keys.map((item) => {
-                      const ans = studentPart2[item.question] || { a: null, b: null, c: null, d: null };
-                      const visualQNum = item.question + 12;
-                      return (
-                        <div key={item.question} className="p-3.5 border border-slate-150 rounded-2xl bg-slate-50/50 space-y-3 shadow-3xs">
-                          {/* Card Header matching Ministry visual structure */}
-                          <div className="flex items-center justify-between border-b border-slate-150 pb-1.5 px-0.5">
-                            <span className="text-xs font-black text-slate-800">Câu {visualQNum} (Câu {item.question} phần II)</span>
-                            <div className="flex gap-7.5 text-[10px] font-black text-slate-500 mr-4">
-                              <span>Đúng</span>
-                              <span>Sai</span>
+                {part1Keys.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="p-2 bg-blue-50 text-blue-900 border border-blue-100 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                      <span>PHẦN I: Trắc nghiệm chọn phương án ({part1Keys.length} câu)</span>
+                      <span className="bg-blue-100 text-blue-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        {formatScore(examMaxScores.maxPart1)}đ
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {part1Keys.map((item) => {
+                        const ans = studentPart1[item.question];
+                        const qPoints = getQuestionPoints(item, scoringConfig.part1DefaultPoints);
+                        return (
+                          <div key={item.question} className="flex items-center justify-between p-2 border border-slate-150 rounded-xl bg-slate-50/50">
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-bold text-slate-700">Câu {item.question}:</span>
+                              <span className="text-[10px] font-semibold text-slate-400">({formatScore(qPoints)}đ)</span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {(["A", "B", "C", "D"] as const).map((letter) => (
+                                <button
+                                  key={letter}
+                                  onClick={() => setStudentPart1({ ...studentPart1, [item.question]: letter })}
+                                  className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                                    ans === letter
+                                      ? "bg-blue-600 text-white shadow-2xs ring-2 ring-blue-300"
+                                      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {letter}
+                                </button>
+                              ))}
                             </div>
                           </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-                          <div className="space-y-2.5">
-                            {(["a", "b", "c", "d"] as const).map((letter) => (
-                              <div key={letter} className="flex items-center justify-between bg-white border border-slate-150 px-3 py-1.5 rounded-xl hover:border-slate-300 transition-colors">
-                                <span className="text-xs font-black text-slate-700">{letter})</span>
-                                <div className="flex items-center gap-6 mr-1.5">
-                                  {/* Bubble Đúng (Đ) */}
-                                  <button
-                                    type="button"
-                                    onClick={() => setStudentPart2({
-                                      ...studentPart2,
-                                      [item.question]: { ...ans, [letter]: true }
-                                    })}
-                                    className={`w-7 h-7 rounded-full border-2 flex items-center justify-center font-black text-xs cursor-pointer transition-all ${
-                                      ans[letter] === true
-                                        ? "bg-emerald-600 border-emerald-600 text-white shadow-xs"
-                                        : "border-slate-300 hover:border-slate-400 bg-slate-50 text-slate-600"
-                                    }`}
-                                  >
-                                    Đ
-                                  </button>
-                                  
-                                  {/* Bubble Sai (S) */}
-                                  <button
-                                    type="button"
-                                    onClick={() => setStudentPart2({
-                                      ...studentPart2,
-                                      [item.question]: { ...ans, [letter]: false }
-                                    })}
-                                    className={`w-7 h-7 rounded-full border-2 flex items-center justify-center font-black text-xs cursor-pointer transition-all ${
-                                      ans[letter] === false
-                                        ? "bg-rose-600 border-rose-600 text-white shadow-xs"
-                                        : "border-slate-300 hover:border-slate-400 bg-slate-50 text-slate-600"
-                                    }`}
-                                  >
-                                    S
-                                  </button>
+                {/* Student Part II Sheet (always numbered Câu 1..N independently) */}
+                {part2Keys.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="p-2 bg-emerald-50 text-emerald-900 border border-emerald-100 rounded-xl text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        PHẦN II: Trắc nghiệm Đúng / Sai ({part2Keys.length} câu • {formatPart2LadderSummary(scoringConfig.part2DefaultPoints, scoringConfig)})
+                      </span>
+                      <span className="bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        {formatScore(examMaxScores.maxPart2)}đ
+                      </span>
+                    </div>
+                    <div className="space-y-3.5">
+                      {part2Keys.map((item) => {
+                        const ans = studentPart2[item.question] || { a: null, b: null, c: null, d: null };
+                        const qPoints = getQuestionPoints(item, scoringConfig.part2DefaultPoints);
+                        return (
+                          <div key={item.question} className="p-3.5 border border-slate-150 rounded-2xl bg-slate-50/50 space-y-3 shadow-3xs">
+                            {/* Card Header: 1-based within Part II */}
+                            <div className="flex items-center justify-between border-b border-slate-150 pb-1.5 px-0.5">
+                              <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                                Câu {item.question}
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded">
+                                  Tối đa {formatScore(qPoints)}đ
+                                </span>
+                              </span>
+                              <div className="flex gap-7.5 text-[10px] font-black text-slate-500 mr-4">
+                                <span>Đúng</span>
+                                <span>Sai</span>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2.5">
+                              {(["a", "b", "c", "d"] as const).map((letter) => (
+                                <div key={letter} className="flex items-center justify-between bg-white border border-slate-150 px-3 py-1.5 rounded-xl hover:border-slate-300 transition-colors">
+                                  <span className="text-xs font-black text-slate-700">{letter})</span>
+                                  <div className="flex items-center gap-6 mr-1.5">
+                                    {/* Bubble Đúng (Đ) */}
+                                    <button
+                                      type="button"
+                                      onClick={() => setStudentPart2({
+                                        ...studentPart2,
+                                        [item.question]: { ...ans, [letter]: true }
+                                      })}
+                                      className={`w-7 h-7 rounded-full border-2 flex items-center justify-center font-black text-xs cursor-pointer transition-all ${
+                                        ans[letter] === true
+                                          ? "bg-emerald-600 border-emerald-600 text-white shadow-xs"
+                                          : "border-slate-300 hover:border-slate-400 bg-slate-50 text-slate-600"
+                                      }`}
+                                    >
+                                      Đ
+                                    </button>
+                                    
+                                    {/* Bubble Sai (S) */}
+                                    <button
+                                      type="button"
+                                      onClick={() => setStudentPart2({
+                                        ...studentPart2,
+                                        [item.question]: { ...ans, [letter]: false }
+                                      })}
+                                      className={`w-7 h-7 rounded-full border-2 flex items-center justify-center font-black text-xs cursor-pointer transition-all ${
+                                        ans[letter] === false
+                                          ? "bg-rose-600 border-rose-600 text-white shadow-xs"
+                                          : "border-slate-300 hover:border-slate-400 bg-slate-50 text-slate-600"
+                                      }`}
+                                    >
+                                      S
+                                    </button>
+                                  </div>
                                 </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Student Part III Sheet (always numbered Câu 1..N independently) */}
+                {part3Keys.length > 0 && (
+                  <div className="space-y-3.5">
+                    <div className="p-2 bg-indigo-50 text-indigo-900 border border-indigo-100 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                      <span>PHẦN III: Trắc nghiệm Trả lời ngắn ({part3Keys.length} câu)</span>
+                      <span className="bg-indigo-100 text-indigo-900 px-2 py-0.5 rounded text-[10px] font-black shrink-0">
+                        {formatScore(examMaxScores.maxPart3)}đ
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-4">
+                      {part3Keys.map((item) => {
+                        const ans = studentPart3[item.question] || "";
+                        const qPoints = getQuestionPoints(item, scoringConfig.part3DefaultPoints);
+                        const cols = ["", "", "", ""];
+                        // Map current answer string to the 4 visual cells
+                        const ansChars = ans.trim().replace(".", ",").split("");
+                        for (let i = 0; i < Math.min(4, ansChars.length); i++) {
+                          cols[i] = ansChars[i];
+                        }
+
+                        // Update input from column bubbles
+                        const updateCol = (colIdx: number, val: string) => {
+                          const newCols = [...cols];
+                          
+                          // Automatically enforce only one active comma (either in Column 2 or Column 3)
+                          if (colIdx === 1 && val === ",") {
+                            if (newCols[2] === ",") newCols[2] = "";
+                          }
+                          if (colIdx === 2 && val === ",") {
+                            if (newCols[1] === ",") newCols[1] = "";
+                          }
+
+                          // Toggle off if clicking the same value
+                          if (newCols[colIdx] === val) {
+                            newCols[colIdx] = "";
+                          } else {
+                            newCols[colIdx] = val;
+                          }
+                          
+                          const joined = newCols.join("").trim();
+                          // Convert all commas to period decimal points
+                          const newAns = joined.replace(/,/g, ".");
+                          setStudentPart3({ ...studentPart3, [item.question]: newAns });
+                        };
+
+                        return (
+                          <div key={item.question} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3.5">
+                            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                                Câu {item.question}:
+                                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                  {formatScore(qPoints)}đ
+                                </span>
+                              </span>
+                              <input
+                                type="text"
+                                value={ans}
+                                onChange={(e) => setStudentPart3({ ...studentPart3, [item.question]: e.target.value })}
+                                placeholder="Nhập đáp án số"
+                                className="w-32 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-center font-bold focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+
+                            {/* 4-column bubble grid exactly matching the Ministry's format */}
+                            <div className="grid grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 max-w-[280px] mx-auto">
+                              {/* Visual digit box labels */}
+                              {cols.map((char, colIdx) => (
+                                <div key={colIdx} className="bg-white border-2 border-slate-350 rounded-lg h-8 flex items-center justify-center font-black text-sm text-slate-800 font-mono shadow-3xs">
+                                  {char}
+                                </div>
+                              ))}
+
+                              {/* Column 1 bubbles (- and 0-9) */}
+                              <div className="flex flex-col items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => updateCol(0, "-")}
+                                  className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                    cols[0] === "-"
+                                      ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                      : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                  }`}
+                                >
+                                  -
+                                </button>
+                                {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => updateCol(0, num)}
+                                    className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                      cols[0] === num
+                                        ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                        : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    {num}
+                                  </button>
+                                ))}
                               </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
 
-                {/* Student Part III Sheet */}
-                <div className="space-y-3.5">
-                  <div className="p-2 bg-indigo-50 text-indigo-900 border border-indigo-100 rounded-xl text-xs font-bold">
-                    PHẦN III: Trắc nghiệm Trả lời ngắn (6 câu - 0.5đ/câu)
-                  </div>
-                  <div className="grid grid-cols-1 gap-4">
-                    {part3Keys.map((item) => {
-                      const ans = studentPart3[item.question] || "";
-                      const cols = ["", "", "", ""];
-                      // Map current answer string to the 4 visual cells
-                      const ansChars = ans.trim().replace(".", ",").split("");
-                      for (let i = 0; i < Math.min(4, ansChars.length); i++) {
-                        cols[i] = ansChars[i];
-                      }
-
-                      // Update input from column bubbles
-                      const updateCol = (colIdx: number, val: string) => {
-                        const newCols = [...cols];
-                        
-                        // Automatically enforce only one active comma (either in Column 2 or Column 3)
-                        if (colIdx === 1 && val === ",") {
-                          if (newCols[2] === ",") newCols[2] = "";
-                        }
-                        if (colIdx === 2 && val === ",") {
-                          if (newCols[1] === ",") newCols[1] = "";
-                        }
-
-                        // Toggle off if clicking the same value
-                        if (newCols[colIdx] === val) {
-                          newCols[colIdx] = "";
-                        } else {
-                          newCols[colIdx] = val;
-                        }
-                        
-                        const joined = newCols.join("").trim();
-                        // Convert all commas to period decimal points
-                        const newAns = joined.replace(/,/g, ".");
-                        setStudentPart3({ ...studentPart3, [item.question]: newAns });
-                      };
-
-                      return (
-                        <div key={item.question} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3.5">
-                          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                            <span className="text-xs font-bold text-slate-800">Câu {item.question}:</span>
-                            <input
-                              type="text"
-                              value={ans}
-                              onChange={(e) => setStudentPart3({ ...studentPart3, [item.question]: e.target.value })}
-                              placeholder="Nhập đáp án số"
-                              className="w-32 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-center font-bold focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-
-                          {/* 4-column bubble grid exactly matching the Ministry's format */}
-                          <div className="grid grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 max-w-[280px] mx-auto">
-                            {/* Visual digit box labels */}
-                            {cols.map((char, colIdx) => (
-                              <div key={colIdx} className="bg-white border-2 border-slate-350 rounded-lg h-8 flex items-center justify-center font-black text-sm text-slate-800 font-mono shadow-3xs">
-                                {char}
+                              {/* Column 2 bubbles (, and 0-9) */}
+                              <div className="flex flex-col items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => updateCol(1, ",")}
+                                  className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                    cols[1] === ","
+                                      ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                      : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                  }`}
+                                >
+                                  ,
+                                </button>
+                                {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => updateCol(1, num)}
+                                    className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                      cols[1] === num
+                                        ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                        : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    {num}
+                                  </button>
+                                ))}
                               </div>
-                            ))}
 
-                            {/* Column 1 bubbles (- and 0-9) */}
-                            <div className="flex flex-col items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => updateCol(0, "-")}
-                                className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                  cols[0] === "-"
-                                    ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                    : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                }`}
-                              >
-                                -
-                              </button>
-                              {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
+                              {/* Column 3 bubbles (, and 0-9) */}
+                              <div className="flex flex-col items-center gap-1">
                                 <button
-                                  key={num}
                                   type="button"
-                                  onClick={() => updateCol(0, num)}
+                                  onClick={() => updateCol(2, ",")}
                                   className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                    cols[0] === num
+                                    cols[2] === ","
                                       ? "bg-slate-900 border-slate-900 text-white shadow-xs"
                                       : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
                                   }`}
                                 >
-                                  {num}
+                                  ,
                                 </button>
-                              ))}
-                            </div>
+                                {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => updateCol(2, num)}
+                                    className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                      cols[2] === num
+                                        ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                        : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    {num}
+                                  </button>
+                                ))}
+                              </div>
 
-                            {/* Column 2 bubbles (, and 0-9) */}
-                            <div className="flex flex-col items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => updateCol(1, ",")}
-                                className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                  cols[1] === ","
-                                    ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                    : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                }`}
-                              >
-                                ,
-                              </button>
-                              {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
-                                <button
-                                  key={num}
-                                  type="button"
-                                  onClick={() => updateCol(1, num)}
-                                  className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                    cols[1] === num
-                                      ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                      : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                  }`}
-                                >
-                                  {num}
-                                </button>
-                              ))}
-                            </div>
+                              {/* Column 4 bubbles (0-9 only) */}
+                              <div className="flex flex-col items-center gap-1 pt-6.5">
+                                {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => updateCol(3, num)}
+                                    className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
+                                      cols[3] === num
+                                        ? "bg-slate-900 border-slate-900 text-white shadow-xs"
+                                        : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    {num}
+                                  </button>
+                                ))}
+                              </div>
 
-                            {/* Column 3 bubbles (, and 0-9) */}
-                            <div className="flex flex-col items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => updateCol(2, ",")}
-                                className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                  cols[2] === ","
-                                    ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                    : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                }`}
-                              >
-                                ,
-                              </button>
-                              {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
-                                <button
-                                  key={num}
-                                  type="button"
-                                  onClick={() => updateCol(2, num)}
-                                  className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                    cols[2] === num
-                                      ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                      : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                  }`}
-                                >
-                                  {num}
-                                </button>
-                              ))}
                             </div>
-
-                            {/* Column 4 bubbles (0-9 only) */}
-                            <div className="flex flex-col items-center gap-1 pt-6.5">
-                              {Array.from({ length: 10 }, (_, i) => String(i)).map((num) => (
-                                <button
-                                  key={num}
-                                  type="button"
-                                  onClick={() => updateCol(3, num)}
-                                  className={`w-5.5 h-5.5 rounded-full text-[10px] font-black border flex items-center justify-center cursor-pointer transition-all ${
-                                    cols[3] === num
-                                      ? "bg-slate-900 border-slate-900 text-white shadow-xs"
-                                      : "border-slate-300 hover:border-slate-400 bg-white text-slate-600"
-                                  }`}
-                                >
-                                  {num}
-                                </button>
-                              ))}
-                            </div>
-
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
               </div>
             </div>
@@ -4201,20 +5826,26 @@ HS05 - Hoàng Văn Em`);
           <div className="bg-slate-950 text-white rounded-2xl p-5 mb-6">
             <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">TỔNG ĐIỂM CHẤM</div>
             <div className="text-5xl font-black text-emerald-400 mt-1 mb-2 font-mono">
-              {submitResult.score.toFixed(2)} <span className="text-lg text-slate-400 font-normal">/ 10.0</span>
+              {submitResult.score.toFixed(2)} <span className="text-lg text-slate-400 font-normal">/ {formatScore(submitResult.maxTotalScore ?? examMaxScores.maxTotal)}</span>
             </div>
             <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-slate-800 text-[11px] text-slate-300 leading-snug">
               <div>
-                <p className="font-semibold text-blue-300">Phần I: {submitResult.part1.toFixed(2)}đ</p>
-                <p className="text-[10px] text-slate-400">Trắc nghiệm</p>
+                <p className="font-semibold text-blue-300">
+                  Phần I: {submitResult.part1.toFixed(2)} / {formatScore(submitResult.maxPart1 ?? examMaxScores.maxPart1)}đ
+                </p>
+                <p className="text-[10px] text-slate-400">Trắc nghiệm ({part1Keys.length} câu)</p>
               </div>
               <div>
-                <p className="font-semibold text-emerald-300">Phần II: {submitResult.part2.toFixed(2)}đ</p>
-                <p className="text-[10px] text-slate-400">Đúng / Sai</p>
+                <p className="font-semibold text-emerald-300">
+                  Phần II: {submitResult.part2.toFixed(2)} / {formatScore(submitResult.maxPart2 ?? examMaxScores.maxPart2)}đ
+                </p>
+                <p className="text-[10px] text-slate-400">Đúng / Sai ({part2Keys.length} câu)</p>
               </div>
               <div>
-                <p className="font-semibold text-indigo-300">Phần III: {submitResult.part3.toFixed(2)}đ</p>
-                <p className="text-[10px] text-slate-400">Trả lời ngắn</p>
+                <p className="font-semibold text-indigo-300">
+                  Phần III: {submitResult.part3.toFixed(2)} / {formatScore(submitResult.maxPart3 ?? examMaxScores.maxPart3)}đ
+                </p>
+                <p className="text-[10px] text-slate-400">Trả lời ngắn ({part3Keys.length} câu)</p>
               </div>
             </div>
           </div>
@@ -4224,72 +5855,81 @@ HS05 - Hoàng Văn Em`);
             <h3 className="font-bold text-xs uppercase text-slate-700 tracking-wider">Xem lại chi tiết đáp án:</h3>
             
             {/* Part I review */}
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-blue-900">Phần I:</p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {part1Keys.map((k) => {
-                  const item = submitResult.details.part1[k.question];
-                  return (
-                    <div key={k.question} className={`p-2 rounded-lg border text-xs flex justify-between items-center ${
-                      item.isCorrect ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
-                    }`}>
-                      <span className="font-bold">Câu {k.question}:</span>
-                      <span className="font-mono">{item.student || "-"} / {item.correct}</span>
-                    </div>
-                  );
-                })}
+            {part1Keys.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-blue-900">Phần I ({part1Keys.length} câu):</p>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {part1Keys.map((k) => {
+                    const item = submitResult.details.part1[k.question];
+                    if (!item) return null;
+                    return (
+                      <div key={k.question} className={`p-2 rounded-lg border text-xs flex justify-between items-center ${
+                        item.isCorrect ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
+                      }`}>
+                        <span className="font-bold">Câu {k.question}:</span>
+                        <span className="font-mono">{item.student || "-"} / {item.correct}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Part II review */}
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <p className="text-xs font-bold text-emerald-900">Phần II:</p>
-              <div className="space-y-2">
-                {part2Keys.map((k) => {
-                  const item = submitResult.details.part2[k.question];
-                  return (
-                    <div key={k.question} className="bg-white border border-slate-200 p-2.5 rounded-lg text-xs space-y-1.5">
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold">Câu {k.question}:</span>
-                        <span className="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-bold">
-                          Đúng {item.correctCount}/4 ý (+{item.points}đ)
-                        </span>
+            {part2Keys.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <p className="text-xs font-bold text-emerald-900">Phần II ({part2Keys.length} câu):</p>
+                <div className="space-y-2">
+                  {part2Keys.map((k) => {
+                    const item = submitResult.details.part2[k.question];
+                    if (!item) return null;
+                    return (
+                      <div key={k.question} className="bg-white border border-slate-200 p-2.5 rounded-lg text-xs space-y-1.5">
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold">Câu {k.question}:</span>
+                          <span className="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-bold">
+                            Đúng {item.correctCount}/4 ý (+{formatScore(item.points, 3)}đ)
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5 text-[10px]">
+                          {["a", "b", "c", "d"].map((letter) => {
+                            const sub = item.subDetails[letter];
+                            return (
+                              <div key={letter} className={`p-1 rounded text-center font-bold ${
+                                sub.isCorrect ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                              }`}>
+                                {letter}: {sub.student === null ? "-" : sub.student ? "Đ" : "S"}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-4 gap-1.5 text-[10px]">
-                        {["a", "b", "c", "d"].map((letter) => {
-                          const sub = item.subDetails[letter];
-                          return (
-                            <div key={letter} className={`p-1 rounded text-center font-bold ${
-                              sub.isCorrect ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
-                            }`}>
-                              {letter}: {sub.student === null ? "-" : sub.student ? "Đ" : "S"}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Part III review */}
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <p className="text-xs font-bold text-indigo-900">Phần III:</p>
-              <div className="grid grid-cols-2 gap-2">
-                {part3Keys.map((k) => {
-                  const item = submitResult.details.part3[k.question];
-                  return (
-                    <div key={k.question} className={`p-2 rounded-lg border text-xs flex justify-between items-center ${
-                      item.isCorrect ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
-                    }`}>
-                      <span className="font-bold">Câu {k.question}:</span>
-                      <span className="truncate pl-2">ĐS: {item.student || "-"} ({item.correct})</span>
-                    </div>
-                  );
-                })}
+            {part3Keys.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <p className="text-xs font-bold text-indigo-900">Phần III ({part3Keys.length} câu):</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {part3Keys.map((k) => {
+                    const item = submitResult.details.part3[k.question];
+                    if (!item) return null;
+                    return (
+                      <div key={k.question} className={`p-2 rounded-lg border text-xs flex justify-between items-center ${
+                        item.isCorrect ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
+                      }`}>
+                        <span className="font-bold">Câu {k.question}:</span>
+                        <span className="truncate pl-2">ĐS: {item.student || "-"} ({item.correct})</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
           </div>
 
@@ -4350,6 +5990,220 @@ HS05 - Hoàng Văn Em`);
           </div>
         </div>
       )}
+
+      {/* PRE-PUBLISH AI ANSWER VERIFICATION MODAL */}
+      {showPrePublishModal && (() => {
+        const versionSummaries = codeVersions.map((v, idx) => {
+          const hasPdf = Boolean(v.file || v.pdfBase64 || (idx === 0 && selectedFile));
+          const det = runDeterministicAnswerAudit(v.part1Keys, v.part2Keys, v.part3Keys);
+          const aiStatus = v.auditReport?.status || "idle";
+          const aiErrors = (v.auditReport?.issues || []).filter((i) => i.severity === "error");
+          const fixableErrors = aiErrors.filter((i) => Boolean(i.suggestedValue));
+          const hasKeyLeak = Boolean(v.auditReport?.examPdfContainsAnswerKey);
+          return {
+            idx,
+            version: v,
+            hasPdf,
+            det,
+            aiStatus,
+            aiErrors,
+            fixableErrors,
+            hasKeyLeak,
+            isClean: hasPdf && det.missingCount === 0 && det.invalidFormatCount === 0 && aiStatus === "verified_clean" && !hasKeyLeak,
+          };
+        });
+
+        const allHavePdf = versionSummaries.every((s) => s.hasPdf);
+        const allClean = versionSummaries.every((s) => s.isClean);
+        const totalFixable = versionSummaries.reduce((acc, s) => acc + s.fixableErrors.length, 0);
+        const anyUnverified = versionSummaries.some((s) => s.aiStatus !== "verified_clean");
+        const anyBusy = isBatchVerifying || codeVersions.some((v) => v.isVerifying || v.isExtracting);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200">
+              <div className="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-900 text-white">
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <div>
+                    <h2 className="text-sm font-bold">Kiểm duyệt đáp án AI trước khi tạo đề Online</h2>
+                    <p className="text-[11px] text-slate-300">
+                      Đảm bảo bảng đáp án đủ 100%, không sai sót và không lộ đáp án trong PDF đề thi
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPrePublishModal(false)}
+                  className="text-slate-400 hover:text-white hover:bg-slate-800 px-2 py-1 rounded-lg text-sm font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-3">
+                {versionSummaries.map((s) => (
+                  <div
+                    key={s.version.id}
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      s.isClean
+                        ? "bg-emerald-50/60 border-emerald-200"
+                        : "bg-slate-50 border-slate-200"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-bold text-xs">
+                          Mã {s.version.code}
+                        </span>
+                        {s.hasPdf ? (
+                          <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Đã có PDF đề
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-bold text-rose-700 flex items-center gap-1">
+                            <XCircle className="w-3.5 h-3.5" /> Thiếu PDF đề thi
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span
+                          className={`font-bold px-2 py-0.5 rounded-md ${
+                            s.det.missingCount === 0
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          Đáp án: {s.det.completedSlots}/{s.det.totalSlots}
+                        </span>
+                        {s.version.isVerifying ? (
+                          <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang rà soát AI...
+                          </span>
+                        ) : s.aiStatus === "verified_clean" ? (
+                          <span className="font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
+                            ✓ AI xác thực 0 lỗi
+                          </span>
+                        ) : s.aiStatus === "issues_found" ? (
+                          <span className="font-extrabold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-md">
+                            Còn {s.aiErrors.length} lỗi
+                          </span>
+                        ) : (
+                          <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-md">
+                            {s.aiStatus === "stale" ? "Cần rà soát lại" : "Chưa rà soát AI"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {s.hasKeyLeak && (
+                      <div className="p-2 rounded-lg bg-rose-100 border border-rose-300 text-rose-900 text-[11px] font-bold flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 shrink-0 text-rose-700" />
+                        Cảnh báo: Tệp PDF đề thi Mã {s.version.code} có chứa bảng đáp án bên trong! Nên cắt bỏ trước khi phát cho học sinh.
+                      </div>
+                    )}
+
+                    {s.aiErrors.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {s.aiErrors.slice(0, 6).map((err) => (
+                          <div
+                            key={err.id}
+                            className="flex items-center justify-between gap-2 bg-white border border-rose-200 rounded-lg px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <strong className="text-rose-800">{formatIssueSlotLabel(err)}:</strong>{" "}
+                              <span className="text-slate-600">
+                                {err.currentValue}
+                                {err.suggestedValue ? ` → AI đề xuất: ${err.suggestedValue}` : ""}
+                              </span>
+                              <p className="text-[10px] text-slate-500 truncate">{err.reason}</p>
+                            </div>
+                            {err.suggestedValue && (
+                              <button
+                                type="button"
+                                onClick={() => handleApplySingleAuditIssue(s.idx, err)}
+                                className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                              >
+                                Sửa
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {s.aiErrors.length > 6 && (
+                          <p className="text-[10px] text-rose-700 font-semibold">
+                            ...và {s.aiErrors.length - 6} lỗi khác (bấm "Tự động sửa tất cả" bên dưới).
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {anyUnverified && (
+                    <button
+                      type="button"
+                      onClick={handleVerifyAllVersionsForPublish}
+                      disabled={anyBusy}
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {anyBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      {anyBusy ? "Đang rà soát AI..." : "Chạy AI rà soát ngay (Khuyên dùng)"}
+                    </button>
+                  )}
+
+                  {totalFixable > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        codeVersions.forEach((_, idx) => handleApplyAllAuditIssues(idx, true));
+                      }}
+                      disabled={anyBusy}
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      ⚡ Tự động sửa tất cả ({totalFixable})
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPrePublishModal(false)}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    Quay lại sửa
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!allHavePdf || anyBusy || isSharing}
+                    onClick={() => {
+                      setShowPrePublishModal(false);
+                      handleShareExam();
+                    }}
+                    className={`px-4 py-2 rounded-xl font-bold text-xs text-white cursor-pointer disabled:opacity-50 transition-colors ${
+                      allClean
+                        ? "bg-emerald-600 hover:bg-emerald-700"
+                        : "bg-indigo-600 hover:bg-indigo-700"
+                    }`}
+                  >
+                    {allClean
+                      ? "✅ Xác nhận & Tạo phòng thi chuẩn 100%"
+                      : "Vẫn tạo phòng thi ngay"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* CODE EXPORTER EXPLANATION MODAL */}
       {showCodeModal && (
@@ -4460,7 +6314,10 @@ HS05 - Hoàng Văn Em`);
               <div className="bg-slate-950 text-white rounded-2xl p-4 text-center">
                 <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Tổng điểm đạt được</div>
                 <div className="text-4xl font-black text-emerald-400 mt-1 mb-1 font-mono">
-                  {activeStudentDetails.totalScore.toFixed(2)} <span className="text-sm text-slate-400 font-normal">/ 10.0đ</span>
+                  {activeStudentDetails.totalScore.toFixed(2)}{" "}
+                  <span className="text-sm text-slate-400 font-normal">
+                    / {formatScore(activeStudentDetails.maxTotalScore ?? selectedRoomResultsData?.maxTotalScore ?? 10)}đ
+                  </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2.5 pt-2.5 border-t border-slate-850 text-[10px] text-slate-300">
                   <div>
@@ -4483,10 +6340,10 @@ HS05 - Hoàng Văn Em`);
                 <div className="space-y-4 text-left">
                   
                   {/* Part I review */}
-                  {activeStudentDetails.details.part1 && (
+                  {activeStudentDetails.details.part1 && Object.keys(activeStudentDetails.details.part1).length > 0 && (
                     <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 shadow-3xs">
                       <p className="text-xs font-bold text-blue-900 border-b border-slate-100 pb-1.5">
-                        PHẦN I: Trắc nghiệm 4 lựa chọn (12 câu)
+                        PHẦN I: Trắc nghiệm 4 lựa chọn ({Object.keys(activeStudentDetails.details.part1).length} câu)
                       </p>
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                         {Object.keys(activeStudentDetails.details.part1).map((qNum) => {
@@ -4511,22 +6368,21 @@ HS05 - Hoàng Văn Em`);
                     </div>
                   )}
 
-                  {/* Part II review */}
-                  {activeStudentDetails.details.part2 && (
+                  {/* Part II review (always 1-based within Part II) */}
+                  {activeStudentDetails.details.part2 && Object.keys(activeStudentDetails.details.part2).length > 0 && (
                     <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3 shadow-3xs">
                       <p className="text-xs font-bold text-emerald-900 border-b border-slate-100 pb-1.5">
-                        PHẦN II: Trắc nghiệm Đúng / Sai (4 câu)
+                        PHẦN II: Trắc nghiệm Đúng / Sai ({Object.keys(activeStudentDetails.details.part2).length} câu)
                       </p>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                         {Object.keys(activeStudentDetails.details.part2).map((qNum) => {
                           const item = activeStudentDetails.details.part2[qNum];
-                          const displayQNum = Number(qNum) + 12;
                           return (
                             <div key={qNum} className="border border-slate-150 p-3 rounded-xl bg-slate-50/50 space-y-2">
                               <div className="flex justify-between items-center border-b border-slate-150 pb-1">
-                                <span className="font-black text-slate-800 text-[11px]">Câu {displayQNum}:</span>
+                                <span className="font-black text-slate-800 text-[11px]">Câu {qNum}:</span>
                                 <span className="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded text-[9px] font-black">
-                                  Đúng {item.correctCount || 0}/4 ý (+{item.points || 0}đ)
+                                  Đúng {item.correctCount || 0}/4 ý (+{formatScore(item.points || 0, 3)}đ)
                                 </span>
                               </div>
                               <div className="grid grid-cols-2 gap-1.5 text-[10px]">
@@ -4558,10 +6414,10 @@ HS05 - Hoàng Văn Em`);
                   )}
 
                   {/* Part III review */}
-                  {activeStudentDetails.details.part3 && (
+                  {activeStudentDetails.details.part3 && Object.keys(activeStudentDetails.details.part3).length > 0 && (
                     <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 shadow-3xs">
                       <p className="text-xs font-bold text-indigo-900 border-b border-slate-100 pb-1.5">
-                        PHẦN III: Trắc nghiệm Trả lời ngắn (6 câu)
+                        PHẦN III: Trắc nghiệm Trả lời ngắn ({Object.keys(activeStudentDetails.details.part3).length} câu)
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {Object.keys(activeStudentDetails.details.part3).map((qNum) => {
