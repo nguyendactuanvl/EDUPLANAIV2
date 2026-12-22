@@ -980,6 +980,8 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/generate-worksheet',
   '/api/generate-worksheet-stream',
   '/api/pdf-to-word',
+  '/api/pdf-redraw-figure',
+  '/api/pdf-audit-figure',
   '/api/detect-page-figures',
   '/api/solve-exercise',
   '/api/solve-exercise-stream',

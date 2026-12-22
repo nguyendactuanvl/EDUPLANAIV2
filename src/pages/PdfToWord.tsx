@@ -6,7 +6,7 @@ import {
   Clipboard, CheckCircle2, Clock, Layers, Sliders, Sparkles, Zap, Wand2,
   Image as ImageIcon, Scissors, FileCode, Palette, TrendingUp,
   Plus, Trash2, ChevronLeft, ChevronRight, Columns2, Maximize2, RotateCcw,
-  ZoomIn, ZoomOut, ChevronDown, ChevronUp
+  ZoomIn, ZoomOut, ChevronDown, ChevronUp, ShieldCheck, PenTool
 } from 'lucide-react';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import {
@@ -40,6 +40,15 @@ import { FeatureQuickGuideBanner } from '../components/FeatureQuickGuideBanner';
 import { ApiErrorBanner } from '../components/ApiErrorBanner';
 import { repairHtmlTableGrid, mergeContinuedHtmlTables } from '../lib/htmlTableRepair';
 import { extractSmartDocumentFilename } from '../lib/documentFilename';
+import { PdfVisualAuditPanel } from '../components/PdfVisualAuditPanel';
+import {
+  PdfFigureType,
+  PdfOriginalFigureRecord,
+  PdfRedrawAuditFeedback,
+  PdfVisualAuditItem,
+  extractSurroundingContextForImage,
+  renderSvgStringToCrispPng,
+} from '../lib/pdfVisualRedrawAudit';
 
 const fileToBase64 = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -342,7 +351,7 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
 };
 
 type PageMode = 'recommended' | 'range' | 'all';
-type VisualMode = 'auto_crop' | 'crop_manual' | 'tables_only';
+type VisualMode = 'auto_crop' | 'ai_redraw' | 'crop_manual' | 'tables_only';
 
 interface QueuedImage {
   id: string;
@@ -363,6 +372,9 @@ interface EmbeddedImageItem {
   origWidth: number;
   origHeight: number;
   isUserResized: boolean;
+  figureId: string;
+  isAiRedrawn: boolean;
+  figureType?: PdfFigureType;
 }
 
 const IMG_TAG_GLOBAL_RE = /<img\b[^>]*>/gi;
@@ -405,7 +417,23 @@ const extractEmbeddedImages = (markdown: string): EmbeddedImageItem[] => {
     const origWidth = parseInt(readHtmlAttr(tag, 'data-orig-width') || String(width), 10) || width;
     const origHeight = parseInt(readHtmlAttr(tag, 'data-orig-height') || String(height), 10) || height;
     const isUserResized = readHtmlAttr(tag, 'data-user-resized') === 'true';
-    items.push({ index: idx, src, alt, page, width, height, origWidth, origHeight, isUserResized });
+    const figureId = readHtmlAttr(tag, 'data-fig-id');
+    const isAiRedrawn = readHtmlAttr(tag, 'data-ai-redrawn') === 'true';
+    const rawFigType = readHtmlAttr(tag, 'data-figure-type') as PdfFigureType | '';
+    items.push({
+      index: idx,
+      src,
+      alt,
+      page,
+      width,
+      height,
+      origWidth,
+      origHeight,
+      isUserResized,
+      figureId,
+      isAiRedrawn,
+      figureType: rawFigType || undefined,
+    });
     idx += 1;
   }
   return items;
@@ -524,6 +552,16 @@ export function PdfToWord() {
   const [targetReplaceImageIndex, setTargetReplaceImageIndex] = useState<number | null>(null);
   const [showImageAdjustPanel, setShowImageAdjustPanel] = useState(false);
 
+  // AI 100% Vector Figure Redraw + AI Visual & Mathematical Accuracy Audit state
+  const [originalFiguresMap, setOriginalFiguresMap] = useState<Record<string, PdfOriginalFigureRecord>>({});
+  const [visualAuditItems, setVisualAuditItems] = useState<PdfVisualAuditItem[]>([]);
+  const [showVisualAuditPanel, setShowVisualAuditPanel] = useState(false);
+  const [isBatchRedrawing, setIsBatchRedrawing] = useState(false);
+  const [isAuditingVisuals, setIsAuditingVisuals] = useState(false);
+  const [busyFigureIndex, setBusyFigureIndex] = useState<number | null>(null);
+  const [visualTaskStatus, setVisualTaskStatus] = useState<string>('');
+  const originalFiguresMapRef = useRef<Record<string, PdfOriginalFigureRecord>>({});
+
   // Classroom Presentation Mode (mirrors Exercise Solver)
   const [isPresentationOpen, setIsPresentationOpen] = useState(false);
   
@@ -547,6 +585,10 @@ export function PdfToWord() {
   useEffect(() => {
     pdfPageImagesRef.current = pdfPageImages;
   }, [pdfPageImages]);
+
+  useEffect(() => {
+    originalFiguresMapRef.current = originalFiguresMap;
+  }, [originalFiguresMap]);
 
   useEffect(() => {
     resultTextRef.current = resultText;
@@ -602,6 +644,11 @@ export function PdfToWord() {
     setFileArrayBuffer(null);
     clearQueuedImages();
     setPdfPageImages({});
+    setOriginalFiguresMap({});
+    originalFiguresMapRef.current = {};
+    setVisualAuditItems([]);
+    setShowVisualAuditPanel(false);
+    setVisualTaskStatus('');
     setError(null);
     setPasteNotice(null);
   };
@@ -989,6 +1036,13 @@ export function PdfToWord() {
     setIsUploading(true);
     setError(null);
     setResultText('');
+    setOriginalFiguresMap({});
+    originalFiguresMapRef.current = {};
+    setVisualAuditItems([]);
+    setShowVisualAuditPanel(false);
+    setVisualTaskStatus('');
+
+    const shouldAutoExtractFigures = visualMode === 'auto_crop' || visualMode === 'ai_redraw';
 
     const isPdf = Boolean(
       selectedFile && (selectedFile.type === 'application/pdf' || selectedFile.name.toLowerCase().endsWith('.pdf'))
@@ -1216,11 +1270,11 @@ export function PdfToWord() {
 
             if (pageText) {
               pageText = cleanAndNormalizePageMarkdown(pageText);
-              const resolved = await resolveCropFigMarkers(pageText, pageImagesMap, visualMode === 'auto_crop', p, {
+              const resolved = await resolveCropFigMarkers(pageText, pageImagesMap, shouldAutoExtractFigures, p, {
                 lockToDefaultPage: true,
               });
               pageText = resolved.text;
-              if (visualMode === 'auto_crop' && pageImagesMap[p]) {
+              if (shouldAutoExtractFigures && pageImagesMap[p]) {
                 pageText = await recoverMissingPageFigures(pageText, pageImagesMap[p], p, resolved.croppedBoxes, {
                   replaceLeakedBbtTable: true,
                 });
@@ -1375,7 +1429,7 @@ export function PdfToWord() {
 
                 if (pageText) {
                   pageText = cleanAndNormalizePageMarkdown(pageText);
-                  const resolved = await resolveCropFigMarkers(pageText, pageImagesMap, visualMode === 'auto_crop', p, {
+                  const resolved = await resolveCropFigMarkers(pageText, pageImagesMap, shouldAutoExtractFigures, p, {
                     lockToDefaultPage: true,
                     proseLineBoxes,
                   });
@@ -1383,7 +1437,7 @@ export function PdfToWord() {
                   let croppedBoxes = resolved.croppedBoxes;
 
                   // Layer 2: Deterministic PDF vector/image figure recovery (instant, zero AI calls)
-                  if (visualMode === 'auto_crop' && pageImagesMap[p] && detectedFigures.length > 0) {
+                  if (shouldAutoExtractFigures && pageImagesMap[p] && detectedFigures.length > 0) {
                     const pdfFigRes = await applyPdfDetectedFigures(
                       pageText,
                       pageImagesMap[p],
@@ -1397,7 +1451,7 @@ export function PdfToWord() {
                   }
 
                   // Layer 3: Pass-2 Vision recovery ONLY when a printed figure/BBT/graph is explicitly missing
-                  if (visualMode === 'auto_crop' && pageImagesMap[p]) {
+                  if (shouldAutoExtractFigures && pageImagesMap[p]) {
                     pageText = await recoverMissingPageFigures(pageText, pageImagesMap[p], p, croppedBoxes, {
                       replaceLeakedBbtTable: true,
                       proseLineBoxes,
@@ -1482,9 +1536,9 @@ export function PdfToWord() {
 
           if (Object.keys(pageImagesMap).length > 0) {
             setPdfPageImages({ ...pageImagesMap });
-            const resolvedFallback = await resolveCropFigMarkers(finalResult, pageImagesMap, visualMode === 'auto_crop', startP);
+            const resolvedFallback = await resolveCropFigMarkers(finalResult, pageImagesMap, shouldAutoExtractFigures, startP);
             finalResult = resolvedFallback.text;
-            if (visualMode === 'auto_crop') {
+            if (shouldAutoExtractFigures) {
               const sepRegex = /(\n*---\s*\[Hết Trang \d+\s*\/\s*Sang Trang \d+\]\s*---\n*)/gi;
               const segs = finalResult.split(sepRegex);
               let pageCursor = startP;
@@ -1572,12 +1626,40 @@ export function PdfToWord() {
             }
           }
         } else {
-          const resolved = await resolveCropFigMarkers(finalResult, singlePageImages, visualMode === 'auto_crop', 1);
+          const resolved = await resolveCropFigMarkers(finalResult, singlePageImages, shouldAutoExtractFigures, 1);
           finalResult = resolved.text;
-          if (visualMode === 'auto_crop' && singlePageImages[1]) {
+          if (shouldAutoExtractFigures && singlePageImages[1]) {
             finalResult = await recoverMissingPageFigures(finalResult, singlePageImages[1], 1, resolved.croppedBoxes, {
               replaceLeakedBbtTable: true,
             });
+          }
+        }
+      }
+
+      if (isCancelled()) return;
+
+      // Stage 2 & 3 (only when user chose 'ai_redraw'): Redraw 100% of extracted figures as crisp vectors + AI visual/math audit
+      if (visualMode === 'ai_redraw') {
+        const extractedImgs = extractEmbeddedImages(finalResult);
+        if (extractedImgs.length > 0) {
+          setResultText(finalResult);
+          setProgressPercent(86);
+          setProgressStatus(`🎨 Đang vẽ mới 100% và rà soát toán học cho ${extractedImgs.length} hình vẽ / đồ thị / BBT...`);
+          const redrawnOutput = await runBatchRedrawAndAuditOnMarkdown(finalResult, {
+            autoAuditAndRepair: true,
+            onProgress: (msg, ratio) => {
+              if (!isCancelled()) {
+                setProgressStatus(msg);
+                setProgressPercent(Math.min(99, Math.round(86 + ratio * 13)));
+              }
+            },
+            isCancelled,
+          });
+          if (isCancelled()) return;
+          finalResult = redrawnOutput.markdown;
+          if (redrawnOutput.auditItems.length > 0) {
+            setVisualAuditItems(redrawnOutput.auditItems);
+            setShowVisualAuditPanel(true);
           }
         }
       }
@@ -1643,6 +1725,551 @@ export function PdfToWord() {
     );
   };
 
+  // =========================================================================
+  // AI 100% VECTOR REDRAW + AI VISUAL & MATHEMATICAL ACCURACY AUDIT ENGINE
+  // =========================================================================
+  const registerOriginalFigure = (
+    markdown: string,
+    imageIndex: number
+  ): { markdown: string; figureId: string; record: PdfOriginalFigureRecord | null; item: EmbeddedImageItem | null } => {
+    const imgs = extractEmbeddedImages(markdown);
+    const target = imgs.find((i) => i.index === imageIndex);
+    if (!target) {
+      return { markdown, figureId: '', record: null, item: null };
+    }
+
+    let figId = target.figureId;
+    let nextMarkdown = markdown;
+    if (!figId) {
+      figId = `fig_${Date.now()}_${imageIndex}_${Math.random().toString(36).slice(2, 6)}`;
+      nextMarkdown = updateEmbeddedImageTagAt(markdown, imageIndex, (tag) =>
+        upsertHtmlAttr(tag, 'data-fig-id', figId)
+      );
+    }
+
+    const existing = originalFiguresMapRef.current[figId];
+    if (existing) {
+      return { markdown: nextMarkdown, figureId: figId, record: existing, item: { ...target, figureId: figId } };
+    }
+
+    const newRec: PdfOriginalFigureRecord = {
+      figureId: figId,
+      originalSrc: target.src,
+      originalAlt: target.alt,
+      originalWidth: target.origWidth || target.width,
+      originalHeight: target.origHeight || target.height,
+      page: target.page,
+    };
+    const nextMap = { ...originalFiguresMapRef.current, [figId]: newRec };
+    originalFiguresMapRef.current = nextMap;
+    setOriginalFiguresMap(nextMap);
+    return { markdown: nextMarkdown, figureId: figId, record: newRec, item: { ...target, figureId: figId } };
+  };
+
+  const requestRedrawAndRenderPng = async (params: {
+    originalImage: string;
+    previousRenderedImage?: string;
+    questionContext: string;
+    figureHint: string;
+    auditFeedback?: PdfRedrawAuditFeedback | null;
+    maxDisplayWidth?: number;
+  }) => {
+    const resp = await apiFetch('/api/pdf-redraw-figure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        originalImage: params.originalImage,
+        previousRenderedImage: params.previousRenderedImage,
+        questionContext: params.questionContext,
+        figureHint: params.figureHint,
+        auditFeedback: params.auditFeedback || null,
+      }),
+    });
+    const rawText = await resp.text();
+    if (!resp.ok) {
+      let msg = 'Không thể vẽ lại hình bằng AI.';
+      try {
+        const parsedErr = JSON.parse(rawText);
+        msg = parsedErr?.error || parsedErr?.message || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const parsed = parseApiResponse<any>(rawText);
+    const redrawRes = parsed?.result;
+    if (!redrawRes?.svgCode) {
+      throw new Error('AI không trả về dữ liệu vector SVG hợp lệ.');
+    }
+    const rendered = await renderSvgStringToCrispPng(
+      redrawRes.svgCode,
+      Math.max(320, Math.min(540, params.maxDisplayWidth || 480)),
+      3
+    );
+    return { redrawRes, rendered };
+  };
+
+  const requestAuditFigure = async (params: {
+    mode: 'compare_redrawn' | 'audit_crop';
+    originalImage: string;
+    redrawnImage?: string;
+    questionContext: string;
+    figureHint: string;
+    imageIndex: number;
+    figureId: string;
+    page: number;
+    alt: string;
+  }): Promise<PdfVisualAuditItem> => {
+    const resp = await apiFetch('/api/pdf-audit-figure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const rawText = await resp.text();
+    if (!resp.ok) {
+      let msg = 'Không thể rà soát hình bằng AI.';
+      try {
+        const parsedErr = JSON.parse(rawText);
+        msg = parsedErr?.error || parsedErr?.message || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const parsed = parseApiResponse<any>(rawText);
+    if (!parsed?.audit) {
+      throw new Error('AI rà soát không trả về kết quả hợp lệ.');
+    }
+    return parsed.audit as PdfVisualAuditItem;
+  };
+
+  const redrawAndVerifySingleOnMarkdown = async (
+    markdown: string,
+    imageIndex: number,
+    options?: {
+      auditFeedback?: PdfRedrawAuditFeedback | null;
+      autoAuditAndRepair?: boolean;
+      onSubStatus?: (msg: string) => void;
+    }
+  ): Promise<{ markdown: string; auditItem: PdfVisualAuditItem | null }> => {
+    const reg = registerOriginalFigure(markdown, imageIndex);
+    if (!reg.record || !reg.item) {
+      return { markdown, auditItem: null };
+    }
+    let workingMd = reg.markdown;
+    const { figureId, record, item } = reg;
+    const questionContext = extractSurroundingContextForImage(workingMd, imageIndex);
+
+    options?.onSubStatus?.(`🎨 Đang vẽ mới 100% Hình ${imageIndex + 1} (${item.alt})...`);
+    let { redrawRes, rendered } = await requestRedrawAndRenderPng({
+      originalImage: record.originalSrc,
+      previousRenderedImage: record.redrawnSrc,
+      questionContext,
+      figureHint: record.originalAlt || item.alt,
+      auditFeedback: options?.auditFeedback
+        ? {
+            ...options.auditFeedback,
+            previousSvg: options.auditFeedback.previousSvg || record.redrawnSvg,
+          }
+        : null,
+      maxDisplayWidth: Math.max(360, Math.min(540, record.originalWidth || 480)),
+    });
+
+    const applyRedrawnToMarkdown = (md: string, pngUrl: string, w: number, h: number, title: string, figType: PdfFigureType) =>
+      updateEmbeddedImageTagAt(md, imageIndex, (oldTag) => {
+        const preservedWidth = readHtmlAttr(oldTag, 'data-user-resized') === 'true'
+          ? parseInt(readHtmlAttr(oldTag, 'data-width') || String(w), 10) || w
+          : w;
+        const preservedHeight = readHtmlAttr(oldTag, 'data-user-resized') === 'true'
+          ? Math.max(40, Math.round((preservedWidth * h) / Math.max(1, w)))
+          : h;
+        let updated = oldTag;
+        updated = upsertHtmlAttr(updated, 'src', pngUrl);
+        updated = upsertHtmlAttr(updated, 'alt', title || record.originalAlt || item.alt);
+        updated = upsertHtmlAttr(updated, 'data-fig-id', figureId);
+        updated = upsertHtmlAttr(updated, 'data-ai-redrawn', 'true');
+        updated = upsertHtmlAttr(updated, 'data-figure-type', figType);
+        updated = upsertHtmlAttr(updated, 'data-orig-width', String(w));
+        updated = upsertHtmlAttr(updated, 'data-orig-height', String(h));
+        updated = upsertHtmlAttr(updated, 'data-width', String(preservedWidth));
+        updated = upsertHtmlAttr(updated, 'data-height', String(preservedHeight));
+        if (readHtmlAttr(oldTag, 'data-user-resized') === 'true') {
+          updated = upsertHtmlAttr(updated, 'width', String(preservedWidth));
+          updated = upsertHtmlAttr(updated, 'style', `width: ${preservedWidth}px; max-width: 100%; height: auto;`);
+        }
+        return updated;
+      });
+
+    workingMd = applyRedrawnToMarkdown(
+      workingMd,
+      rendered.pngDataUrl,
+      rendered.displayW,
+      rendered.displayH,
+      redrawRes.title,
+      redrawRes.figureType
+    );
+
+    const saveRecord = (resObj: any, rendObj: { pngDataUrl: string; displayW: number; displayH: number }) => {
+      const updatedRec: PdfOriginalFigureRecord = {
+        ...originalFiguresMapRef.current[figureId],
+        redrawnSrc: rendObj.pngDataUrl,
+        redrawnSvg: resObj.svgCode,
+        redrawnWidth: rendObj.displayW,
+        redrawnHeight: rendObj.displayH,
+        figureType: resObj.figureType,
+        mathCheckSummary: resObj.mathCheckSummary,
+      };
+      const nextMap = { ...originalFiguresMapRef.current, [figureId]: updatedRec };
+      originalFiguresMapRef.current = nextMap;
+      setOriginalFiguresMap(nextMap);
+    };
+    saveRecord(redrawRes, rendered);
+
+    // Stage 3: AI Visual & Mathematical Audit comparing Original PDF Crop vs Newly Redrawn Image
+    options?.onSubStatus?.(`🔍 AI đang rà soát độ chính xác toán học cho Hình ${imageIndex + 1}...`);
+    let auditItem = await requestAuditFigure({
+      mode: 'compare_redrawn',
+      originalImage: record.originalSrc,
+      redrawnImage: rendered.pngDataUrl,
+      questionContext,
+      figureHint: redrawRes.title || record.originalAlt,
+      imageIndex,
+      figureId,
+      page: item.page,
+      alt: redrawRes.title || record.originalAlt,
+    });
+
+    // Automatic 1-pass surgical Auto-Repair if the strict AI audit flagged any issue!
+    if (options?.autoAuditAndRepair && !auditItem.passed) {
+      try {
+        options?.onSubStatus?.(`🛠️ Phát hiện chi tiết cần chỉnh ở Hình ${imageIndex + 1} — AI đang tự vẽ sửa đạt chuẩn 100%...`);
+        const repaired = await requestRedrawAndRenderPng({
+          originalImage: record.originalSrc,
+          previousRenderedImage: rendered.pngDataUrl,
+          questionContext,
+          figureHint: redrawRes.title || record.originalAlt,
+          auditFeedback: {
+            issues: auditItem.issues,
+            fixInstructions: auditItem.fixInstructions,
+            previousSvg: redrawRes.svgCode,
+          },
+          maxDisplayWidth: Math.max(360, Math.min(540, record.originalWidth || 480)),
+        });
+
+        const repairedAudit = await requestAuditFigure({
+          mode: 'compare_redrawn',
+          originalImage: record.originalSrc,
+          redrawnImage: repaired.rendered.pngDataUrl,
+          questionContext,
+          figureHint: repaired.redrawRes.title || record.originalAlt,
+          imageIndex,
+          figureId,
+          page: item.page,
+          alt: repaired.redrawRes.title || record.originalAlt,
+        });
+
+        // Keep repaired version whenever it passes OR improves/matches score
+        if (repairedAudit.passed || repairedAudit.score >= auditItem.score) {
+          redrawRes = repaired.redrawRes;
+          rendered = repaired.rendered;
+          workingMd = applyRedrawnToMarkdown(
+            workingMd,
+            rendered.pngDataUrl,
+            rendered.displayW,
+            rendered.displayH,
+            redrawRes.title,
+            redrawRes.figureType
+          );
+          saveRecord(redrawRes, rendered);
+          auditItem = { ...repairedAudit, autoRepaired: true };
+        }
+      } catch (repairErr) {
+        console.warn(`[PDF Visual Auto-Repair] Hình ${imageIndex + 1}:`, repairErr);
+      }
+    }
+
+    return { markdown: workingMd, auditItem };
+  };
+
+  const runBatchRedrawAndAuditOnMarkdown = async (
+    initialMarkdown: string,
+    opts: {
+      autoAuditAndRepair: boolean;
+      onProgress?: (status: string, ratio: number) => void;
+      isCancelled?: () => boolean;
+    }
+  ): Promise<{ markdown: string; auditItems: PdfVisualAuditItem[] }> => {
+    const imgs = extractEmbeddedImages(initialMarkdown);
+    if (imgs.length === 0) {
+      return { markdown: initialMarkdown, auditItems: [] };
+    }
+    let currentMd = initialMarkdown;
+    const collectedAudits: PdfVisualAuditItem[] = [];
+
+    for (let i = 0; i < imgs.length; i++) {
+      if (opts.isCancelled?.()) break;
+      const img = imgs[i];
+      opts.onProgress?.(
+        `🎨 AI đang vẽ mới 100% & rà soát Hình ${i + 1}/${imgs.length} (Trang ${img.page})...`,
+        i / imgs.length
+      );
+      try {
+        const res = await redrawAndVerifySingleOnMarkdown(currentMd, img.index, {
+          autoAuditAndRepair: opts.autoAuditAndRepair,
+          onSubStatus: (sub) => opts.onProgress?.(`[${i + 1}/${imgs.length}] ${sub}`, (i + 0.5) / imgs.length),
+        });
+        currentMd = res.markdown;
+        if (res.auditItem) {
+          collectedAudits.push(res.auditItem);
+        }
+      } catch (figErr: any) {
+        console.warn(`[Batch Redraw] Hình ${i + 1} lỗi:`, figErr);
+        // Keep original crop safely without failing the whole document
+        collectedAudits.push({
+          imageIndex: img.index,
+          figureId: img.figureId || `fig_err_${img.index}`,
+          page: img.page,
+          alt: img.alt,
+          mode: 'audit_crop',
+          figureType: 'illustration',
+          passed: false,
+          score: 0,
+          visualMatchCheck: 'Chưa vẽ lại được hình này (đang giữ nguyên ảnh cắt gốc từ PDF).',
+          mathAccuracyCheck: figErr?.message || 'Lỗi kết nối AI khi vẽ lại hình.',
+          aestheticsCheck: 'Thầy/cô có thể bấm "AI Vẽ mới 100%" để thử lại riêng hình này.',
+          issues: [figErr?.message || 'Chưa vẽ lại được bằng AI, đang giữ ảnh gốc.'],
+          fixInstructions: 'Thử vẽ lại hình này.',
+          recommendation: 'redraw_new',
+          auditedAt: Date.now(),
+        });
+      }
+    }
+
+    opts.onProgress?.(`✅ Đã hoàn tất vẽ mới & rà soát ${imgs.length}/${imgs.length} hình!`, 1);
+    return { markdown: currentMd, auditItems: collectedAudits };
+  };
+
+  const handleRedrawAllFigures = async () => {
+    if (isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null) return;
+    const imgs = extractEmbeddedImages(resultTextRef.current);
+    if (imgs.length === 0) return;
+
+    setIsBatchRedrawing(true);
+    setShowVisualAuditPanel(true);
+    setVisualTaskStatus(`🎨 Đang chuẩn bị vẽ mới 100% cho ${imgs.length} hình vẽ / đồ thị / BBT...`);
+    setError(null);
+    try {
+      const { markdown, auditItems } = await runBatchRedrawAndAuditOnMarkdown(resultTextRef.current, {
+        autoAuditAndRepair: true,
+        onProgress: (msg) => setVisualTaskStatus(msg),
+      });
+      setResultText(markdown);
+      setVisualAuditItems(auditItems);
+      const passedCount = auditItems.filter((a) => a.passed).length;
+      showTransientPasteNotice(
+        `Đã vẽ mới 100% và rà soát ${auditItems.length} hình (${passedCount}/${auditItems.length} đạt chuẩn 100%).`
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Có lỗi xảy ra khi AI vẽ mới hình vẽ.');
+    } finally {
+      setIsBatchRedrawing(false);
+      setVisualTaskStatus('');
+    }
+  };
+
+  const handleAuditAllFigures = async () => {
+    if (isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null) return;
+    let workingMd = resultTextRef.current;
+    const imgs = extractEmbeddedImages(workingMd);
+    if (imgs.length === 0) return;
+
+    setIsAuditingVisuals(true);
+    setShowVisualAuditPanel(true);
+    setError(null);
+    const nextAudits: PdfVisualAuditItem[] = [];
+
+    try {
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        setVisualTaskStatus(`🔍 AI đang rà soát Hình ${i + 1}/${imgs.length} (Trang ${img.page})...`);
+        const reg = registerOriginalFigure(workingMd, img.index);
+        workingMd = reg.markdown;
+        const figId = reg.figureId || img.figureId || `fig_${img.index}`;
+        const origRec = originalFiguresMapRef.current[figId];
+        const questionContext = extractSurroundingContextForImage(workingMd, img.index);
+
+        const isRedrawnComparison = Boolean(img.isAiRedrawn && origRec?.originalSrc);
+        try {
+          const audit = await requestAuditFigure({
+            mode: isRedrawnComparison ? 'compare_redrawn' : 'audit_crop',
+            originalImage: isRedrawnComparison ? origRec!.originalSrc : img.src,
+            redrawnImage: isRedrawnComparison ? img.src : undefined,
+            questionContext,
+            figureHint: img.alt,
+            imageIndex: img.index,
+            figureId: figId,
+            page: img.page,
+            alt: img.alt,
+          });
+          nextAudits.push(audit);
+          setVisualAuditItems([...nextAudits]);
+        } catch (auditErr: any) {
+          nextAudits.push({
+            imageIndex: img.index,
+            figureId: figId,
+            page: img.page,
+            alt: img.alt,
+            mode: isRedrawnComparison ? 'compare_redrawn' : 'audit_crop',
+            figureType: img.figureType || 'illustration',
+            passed: false,
+            score: 0,
+            visualMatchCheck: 'Chưa rà soát được hình này do lỗi mạng/AI.',
+            mathAccuracyCheck: auditErr?.message || 'Lỗi rà soát.',
+            aestheticsCheck: 'Bấm "Rà soát lại" để kiểm tra lại.',
+            issues: [auditErr?.message || 'Lỗi kết nối AI khi rà soát.'],
+            fixInstructions: '',
+            recommendation: 'redraw_new',
+            auditedAt: Date.now(),
+          });
+          setVisualAuditItems([...nextAudits]);
+        }
+      }
+      if (workingMd !== resultTextRef.current) {
+        setResultText(workingMd);
+      }
+      const passedCount = nextAudits.filter((a) => a.passed).length;
+      showTransientPasteNotice(
+        `AI đã rà soát xong ${nextAudits.length} hình: ${passedCount}/${nextAudits.length} đạt chuẩn.`
+      );
+    } finally {
+      setIsAuditingVisuals(false);
+      setVisualTaskStatus('');
+    }
+  };
+
+  const handleRedrawSingleFigure = async (
+    imageIndex: number,
+    auditFeedback?: { issues: string[]; fixInstructions: string }
+  ) => {
+    if (isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null) return;
+    setBusyFigureIndex(imageIndex);
+    setShowVisualAuditPanel(true);
+    setError(null);
+    try {
+      const { markdown, auditItem } = await redrawAndVerifySingleOnMarkdown(
+        resultTextRef.current,
+        imageIndex,
+        {
+          auditFeedback: auditFeedback || null,
+          autoAuditAndRepair: true,
+          onSubStatus: (msg) => setVisualTaskStatus(msg),
+        }
+      );
+      setResultText(markdown);
+      if (auditItem) {
+        setVisualAuditItems((prev) => {
+          const exists = prev.some((it) => it.imageIndex === imageIndex || (auditItem.figureId && it.figureId === auditItem.figureId));
+          if (!exists) return [...prev, auditItem].sort((a, b) => a.imageIndex - b.imageIndex);
+          return prev.map((it) =>
+            it.imageIndex === imageIndex || (auditItem.figureId && it.figureId === auditItem.figureId)
+              ? auditItem
+              : it
+          );
+        });
+      }
+      showTransientPasteNotice(
+        auditItem?.passed
+          ? `Đã vẽ mới 100% Hình ${imageIndex + 1} — AI rà soát đạt ${auditItem.score}/100!`
+          : `Đã vẽ mới Hình ${imageIndex + 1} (Điểm rà soát: ${auditItem?.score ?? 0}/100).`
+      );
+    } catch (err: any) {
+      setError(err?.message || `Không thể vẽ lại Hình ${imageIndex + 1}.`);
+    } finally {
+      setBusyFigureIndex(null);
+      setVisualTaskStatus('');
+    }
+  };
+
+  const handleAutoRepairFailedFigures = async () => {
+    if (isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null) return;
+    const failed = visualAuditItems.filter((it) => !it.passed);
+    if (failed.length === 0) return;
+
+    setIsBatchRedrawing(true);
+    setError(null);
+    let workingMd = resultTextRef.current;
+    const updatedAudits = [...visualAuditItems];
+
+    try {
+      for (let i = 0; i < failed.length; i++) {
+        const target = failed[i];
+        setVisualTaskStatus(`🛠️ AI đang tự sửa Hình ${target.imageIndex + 1} (${i + 1}/${failed.length})...`);
+        try {
+          const { markdown, auditItem } = await redrawAndVerifySingleOnMarkdown(
+            workingMd,
+            target.imageIndex,
+            {
+              auditFeedback: {
+                issues: target.issues,
+                fixInstructions: target.fixInstructions,
+              },
+              autoAuditAndRepair: true,
+              onSubStatus: (msg) => setVisualTaskStatus(msg),
+            }
+          );
+          workingMd = markdown;
+          if (auditItem) {
+            const idxInArr = updatedAudits.findIndex(
+              (a) => a.imageIndex === target.imageIndex || (target.figureId && a.figureId === target.figureId)
+            );
+            if (idxInArr >= 0) {
+              updatedAudits[idxInArr] = { ...auditItem, autoRepaired: true };
+            }
+            setVisualAuditItems([...updatedAudits]);
+          }
+        } catch (err) {
+          console.warn(`[AutoRepair] Hình ${target.imageIndex + 1} lỗi:`, err);
+        }
+      }
+      setResultText(workingMd);
+      showTransientPasteNotice(`Đã chạy tự sửa AI cho ${failed.length} hình chưa đạt chuẩn.`);
+    } finally {
+      setIsBatchRedrawing(false);
+      setVisualTaskStatus('');
+    }
+  };
+
+  const handleRestoreOriginalFigure = (imageIndex: number) => {
+    const imgs = extractEmbeddedImages(resultTextRef.current);
+    const target = imgs.find((i) => i.index === imageIndex);
+    if (!target || !target.figureId) return;
+    const origRec = originalFiguresMapRef.current[target.figureId];
+    if (!origRec?.originalSrc) return;
+
+    setResultText((prev) =>
+      updateEmbeddedImageTagAt(prev, imageIndex, (oldTag) => {
+        let updated = upsertHtmlAttr(oldTag, 'src', origRec.originalSrc);
+        updated = upsertHtmlAttr(updated, 'alt', origRec.originalAlt || target.alt);
+        updated = upsertHtmlAttr(updated, 'data-width', String(origRec.originalWidth));
+        updated = upsertHtmlAttr(updated, 'data-height', String(origRec.originalHeight));
+        updated = removeHtmlAttr(updated, 'data-ai-redrawn');
+        updated = removeHtmlAttr(updated, 'data-figure-type');
+        return updated;
+      })
+    );
+    showTransientPasteNotice(`Đã khôi phục ảnh cắt gốc từ PDF cho Hình ${imageIndex + 1}.`);
+  };
+
+  const handleDownloadFigureSvg = (figureId: string, label: string) => {
+    const rec = originalFiguresMapRef.current[figureId];
+    if (!rec?.redrawnSvg) return;
+    const blob = new Blob([rec.redrawnSvg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${label.replace(/[^\w\-]+/g, '_')}_EduPlan_Vector.svg`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const handleOpenCropper = (pageNum: number, placeholderTag?: string, replaceImageIndex?: number) => {
     const map = pdfPageImagesRef.current;
     const fallbackSrc = Object.values(map)[0] || '';
@@ -1665,13 +2292,31 @@ export function PdfToWord() {
     const { displayW, displayH } = await measureImageDisplaySize(croppedDataUrl);
     if (targetReplaceImageIndex !== null) {
       const replaceIdx = targetReplaceImageIndex;
+      const newFigId = `fig_crop_${Date.now()}_${replaceIdx}`;
+      let resolvedAlt = 'Hình vẽ minh họa đề thi';
+      let resolvedPage = 1;
       setResultText((prev) =>
         updateEmbeddedImageTagAt(prev, replaceIdx, (oldTag) => {
           const oldAlt = readHtmlAttr(oldTag, 'alt') || 'Hình vẽ minh họa đề thi';
           const oldPage = Math.max(1, parseInt(readHtmlAttr(oldTag, 'data-page') || '1', 10) || 1);
-          return `<img src="${croppedDataUrl}" alt="${oldAlt.replace(/"/g, '&quot;')}" data-cropped-figure="true" data-page="${oldPage}" class="max-w-[540px] mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block" data-width="${displayW}" data-height="${displayH}" />`;
+          resolvedAlt = oldAlt;
+          resolvedPage = oldPage;
+          return `<img src="${croppedDataUrl}" alt="${oldAlt.replace(/"/g, '&quot;')}" data-cropped-figure="true" data-fig-id="${newFigId}" data-page="${oldPage}" class="max-w-[540px] mx-auto my-3 rounded-lg border border-slate-200 shadow-sm block" data-width="${displayW}" data-height="${displayH}" />`;
         })
       );
+      const nextMap = {
+        ...originalFiguresMapRef.current,
+        [newFigId]: {
+          figureId: newFigId,
+          originalSrc: croppedDataUrl,
+          originalAlt: resolvedAlt,
+          originalWidth: displayW,
+          originalHeight: displayH,
+          page: resolvedPage,
+        },
+      };
+      originalFiguresMapRef.current = nextMap;
+      setOriginalFiguresMap(nextMap);
       setTargetReplaceImageIndex(null);
       setTargetReplacePlaceholder(null);
       return;
@@ -2127,7 +2772,7 @@ export function PdfToWord() {
                   <span>Tùy chọn xử lý Hình ảnh, Đồ thị & Bảng biểu từ PDF gốc</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs font-semibold">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs font-semibold">
                   <label className={`flex items-start gap-2.5 p-3 rounded-lg border transition-all cursor-pointer ${visualMode === 'auto_crop' ? 'bg-indigo-50/80 border-indigo-400 text-indigo-950 shadow-2xs' : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100/60'}`}>
                     <input 
                       type="radio" 
@@ -2143,6 +2788,25 @@ export function PdfToWord() {
                       </div>
                       <div className="font-normal text-slate-500 text-[11px] mt-1 leading-relaxed">
                         Tự động cắt chính xác 100% ảnh gốc của Bảng biến thiên (BBT), Đồ thị và Hình vẽ từ tài liệu gốc chèn vào Word — không tự ý vẽ lại.
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className={`flex items-start gap-2.5 p-3 rounded-lg border transition-all cursor-pointer ${visualMode === 'ai_redraw' ? 'bg-blue-50/90 border-blue-500 text-blue-950 shadow-2xs' : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100/60'}`}>
+                    <input 
+                      type="radio" 
+                      name="visualMode" 
+                      checked={visualMode === 'ai_redraw'}
+                      onChange={() => setVisualMode('ai_redraw')}
+                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div>
+                      <div className="font-bold text-blue-950 flex items-center gap-1">
+                        <PenTool className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Vẽ mới 100% Hình, Đồ thị, BBT (AI Vector + Rà soát)</span>
+                      </div>
+                      <div className="font-normal text-slate-600 text-[11px] mt-1 leading-relaxed">
+                        Vẽ mới hoàn toàn 100% hình vẽ 2D/3D, đồ thị, BBT và minh họa bằng đồ họa vector sắc nét chuẩn SGK, đúng 100% file gốc &amp; toán học, kèm AI tự động rà soát và tự sửa lỗi.
                       </div>
                     </div>
                   </label>
@@ -2177,7 +2841,7 @@ export function PdfToWord() {
                     <div>
                       <div className="font-bold text-indigo-950 flex items-center gap-1">
                         <Palette className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Giữ nguyên 100% Bảng biểu & Văn bản</span>
+                        <span>Giữ nguyên 100% Bảng biểu &amp; Văn bản</span>
                       </div>
                       <div className="font-normal text-slate-500 text-[11px] mt-1 leading-relaxed">
                         Bảo toàn 100% cấu trúc bảng biểu gốc (ô gộp colspan/rowspan, độ rộng cột, căn lề, bảng ma trận/giáo án/số liệu) và công thức LaTeX; không cắt ảnh tự động.
@@ -2411,21 +3075,73 @@ export function PdfToWord() {
                   <FileCode className="w-4 h-4 text-purple-200" /> Tải mã LaTeX (.tex)
                 </button>
                 {embeddedImages.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowImageAdjustPanel((prev) => !prev)}
-                    disabled={isUploading}
-                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition-all shadow-sm font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                      showImageAdjustPanel
-                        ? 'bg-blue-700 text-white ring-2 ring-blue-300'
-                        : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-300'
-                    }`}
-                    title="Chỉnh độ rộng, thu nhỏ hoặc cắt lại các hình ảnh trước khi xuất Word hoặc trình chiếu"
-                  >
-                    <Sliders className="w-4 h-4" />
-                    <span>Chỉnh cỡ ảnh ({embeddedImages.length})</span>
-                    {showImageAdjustPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleRedrawAllFigures}
+                      disabled={isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-all shadow-sm font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                      title="Dùng AI vẽ mới hoàn toàn 100% các hình vẽ, đồ thị, BBT và hình minh họa bằng vector sắc nét chuẩn SGK kèm tự động rà soát toán học"
+                    >
+                      {isBatchRedrawing ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <PenTool className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isBatchRedrawing
+                          ? 'Đang vẽ mới...'
+                          : `AI Vẽ mới 100% Hình (${embeddedImages.length})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (visualAuditItems.length > 0 && !showVisualAuditPanel) {
+                          setShowVisualAuditPanel(true);
+                        } else {
+                          handleAuditAllFigures();
+                        }
+                      }}
+                      disabled={isUploading || isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition-all shadow-sm font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
+                        showVisualAuditPanel
+                          ? 'bg-slate-800 text-white ring-2 ring-slate-300'
+                          : 'bg-slate-100 text-slate-800 hover:bg-slate-200 border border-slate-300'
+                      }`}
+                      title="Dùng AI rà soát đối chiếu từng hình vẽ, đồ thị, BBT với file gốc và kiểm tra độ chính xác toán học"
+                    >
+                      {isAuditingVisuals ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isAuditingVisuals
+                          ? 'Đang rà soát...'
+                          : visualAuditItems.length > 0
+                            ? `AI Rà soát Hình (${visualAuditItems.filter((a) => a.passed).length}/${visualAuditItems.length})`
+                            : 'AI Rà soát Hình/BBT'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowImageAdjustPanel((prev) => !prev)}
+                      disabled={isUploading}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition-all shadow-sm font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                        showImageAdjustPanel
+                          ? 'bg-blue-700 text-white ring-2 ring-blue-300'
+                          : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-300'
+                      }`}
+                      title="Chỉnh độ rộng, thu nhỏ hoặc cắt lại các hình ảnh trước khi xuất Word hoặc trình chiếu"
+                    >
+                      <Sliders className="w-4 h-4" />
+                      <span>Chỉnh cỡ ảnh ({embeddedImages.length})</span>
+                      {showImageAdjustPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -2440,6 +3156,27 @@ export function PdfToWord() {
               </div>
             </div>
           </div>
+
+          {/* AI Visual & Mathematical Audit Report Panel */}
+          {embeddedImages.length > 0 && showVisualAuditPanel && (
+            <PdfVisualAuditPanel
+              auditItems={visualAuditItems}
+              embeddedImages={embeddedImages}
+              originalRecords={originalFiguresMap}
+              isAuditing={isAuditingVisuals}
+              isBatchRedrawing={isBatchRedrawing}
+              busyFigureIndex={busyFigureIndex}
+              statusMessage={visualTaskStatus}
+              canRecrop={Object.keys(pdfPageImages).length > 0}
+              onRunAuditAll={handleAuditAllFigures}
+              onAutoRepairFailed={handleAutoRepairFailedFigures}
+              onRedrawSingle={handleRedrawSingleFigure}
+              onRestoreOriginal={handleRestoreOriginalFigure}
+              onDownloadSvg={handleDownloadFigureSvg}
+              onRecropSingle={(pageNum, idx) => handleOpenCropper(pageNum, undefined, idx)}
+              onClose={() => setShowVisualAuditPanel(false)}
+            />
+          )}
 
           {/* Embedded Image Size & Width Adjustment Panel */}
           {embeddedImages.length > 0 && showImageAdjustPanel && (
@@ -2514,7 +3251,36 @@ export function PdfToWord() {
                               Trang {img.page} · <b>{img.width} × {img.height} px</b> ({scalePct}%)
                             </p>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRedrawSingleFigure(img.index)}
+                              disabled={isBatchRedrawing || isAuditingVisuals || busyFigureIndex !== null}
+                              className="px-2 py-1 bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 border border-blue-300 rounded text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                              title={
+                                img.isAiRedrawn
+                                  ? `AI vẽ lại mới Hình ${listIdx + 1}`
+                                  : `Dùng AI vẽ mới 100% Hình ${listIdx + 1} bằng vector sắc nét chuẩn SGK`
+                              }
+                            >
+                              {busyFigureIndex === img.index ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <PenTool className="w-3 h-3" />
+                              )}
+                              <span>{img.isAiRedrawn ? 'Vẽ lại AI' : 'AI Vẽ mới'}</span>
+                            </button>
+                            {img.isAiRedrawn && img.figureId && originalFiguresMap[img.figureId]?.originalSrc && (
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreOriginalFigure(img.index)}
+                                className="px-2 py-1 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                title="Khôi phục lại ảnh cắt gốc từ file PDF"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Ảnh gốc</span>
+                              </button>
+                            )}
                             {canRecrop && (
                               <button
                                 type="button"

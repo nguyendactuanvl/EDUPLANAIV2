@@ -46,6 +46,13 @@ import {
   sanitizeAiVerifyResponse,
   mergeDeterministicAndAiIssues
 } from "../src/lib/onlinePdfAnswerAudit";
+import {
+  buildPdfFigureRedrawPrompt,
+  buildPdfFigureAuditPrompt,
+  extractJsonObjectFromAiText,
+  resolveRedrawnFigureToSvg,
+  sanitizeAuditApiResponse,
+} from "../src/lib/pdfVisualRedrawAudit";
 
 
 
@@ -4859,6 +4866,205 @@ Chỉ xuất nội dung Markdown đã số hóa, không thêm lời chào hay gi
       return { result: resultText };
     
     });
+});
+
+// ============================================================================
+// API: AI VẼ MỚI 100% HÌNH VẼ, ĐỒ THỊ, BBT, MINH HỌA TỪ ẢNH CẮT TRONG PDF
+// ============================================================================
+app.all("/api/pdf-redraw-figure", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  return keepAliveExecute(req, res, async () => {
+    const {
+      originalImage,
+      previousRenderedImage,
+      questionContext = '',
+      figureHint = '',
+      auditFeedback = null,
+    } = req.body || {};
+
+    if (!originalImage || typeof originalImage !== 'string') {
+      return res.status(400).json({ error: 'Thiếu ảnh gốc để AI vẽ lại.' });
+    }
+
+    const extractInline = (dataUrl: string) => {
+      const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (m) return { mimeType: m[1], data: m[2] };
+      return { mimeType: 'image/png', data: dataUrl.replace(/^data:[^;]+;base64,/, '') };
+    };
+
+    const origInline = extractInline(originalImage);
+    const parts: any[] = [
+      {
+        inlineData: {
+          mimeType: origInline.mimeType,
+          data: origInline.data,
+        },
+      },
+    ];
+
+    if (previousRenderedImage && typeof previousRenderedImage === 'string' && auditFeedback) {
+      const prevInline = extractInline(previousRenderedImage);
+      parts.push({
+        inlineData: {
+          mimeType: prevInline.mimeType,
+          data: prevInline.data,
+        },
+      });
+    }
+
+    const prompt = buildPdfFigureRedrawPrompt({
+      questionContext: String(questionContext || ''),
+      figureHint: String(figureHint || ''),
+      auditFeedback: auditFeedback || null,
+    });
+    parts.push({ text: prompt });
+
+    const response = await generateWithFallback(req, {
+      fastMode: true,
+      timeoutMs: 42000,
+      preferredModels: [
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ],
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction:
+          "Bạn là Chuyên gia Đồ họa Sư phạm Toán học GDPT 2018. Luôn vẽ mới 100% hình vẽ, đồ thị, bảng biến thiên và minh họa bằng đồ họa vector SVG / dữ liệu BBT chuẩn xác 100% so với hình gốc và chính xác tuyệt đối về mặt toán học. Chỉ trả về đúng JSON hợp lệ.",
+        temperature: 0.1,
+        maxOutputTokens: 16384,
+      },
+    });
+
+    const rawText = response?.text || '';
+    let parsed = extractJsonObjectFromAiText(rawText);
+    if (!parsed) {
+      const svgFallback = rawText.match(/<svg\b[\s\S]*?<\/svg>/i);
+      if (svgFallback) {
+        parsed = {
+          figureType: 'illustration',
+          title: figureHint || 'Hình vẽ toán học',
+          renderEngine: 'svg',
+          svgCode: svgFallback[0],
+          mathCheckSummary: 'Vẽ lại từ ảnh gốc bằng đồ họa vector SVG.',
+          detectedLabels: [],
+        };
+      }
+    }
+
+    const resolved = resolveRedrawnFigureToSvg(parsed);
+    if (!resolved) {
+      throw new Error('AI chưa tạo được mã vector hợp lệ cho hình này. Vui lòng thử vẽ lại.');
+    }
+
+    return { success: true, result: resolved };
+  });
+});
+
+// ============================================================================
+// API: AI RÀ SOÁT ĐỘ CHÍNH XÁC HÌNH VẼ, ĐỒ THỊ, BBT (ĐỐI CHIẾU GỐC & TOÁN HỌC)
+// ============================================================================
+app.all("/api/pdf-audit-figure", async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gemini-api-key');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method not allowed' });
+  }
+
+  return keepAliveExecute(req, res, async () => {
+    const {
+      mode = 'compare_redrawn',
+      originalImage,
+      redrawnImage,
+      questionContext = '',
+      figureHint = '',
+      imageIndex = 0,
+      figureId = '',
+      page = 1,
+      alt = '',
+    } = req.body || {};
+
+    if (!originalImage || typeof originalImage !== 'string') {
+      return res.status(400).json({ error: 'Thiếu ảnh để AI rà soát.' });
+    }
+
+    const extractInline = (dataUrl: string) => {
+      const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (m) return { mimeType: m[1], data: m[2] };
+      return { mimeType: 'image/png', data: dataUrl.replace(/^data:[^;]+;base64,/, '') };
+    };
+
+    const resolvedMode: 'compare_redrawn' | 'audit_crop' =
+      mode === 'compare_redrawn' && redrawnImage && typeof redrawnImage === 'string'
+        ? 'compare_redrawn'
+        : 'audit_crop';
+
+    const origInline = extractInline(originalImage);
+    const parts: any[] = [
+      {
+        inlineData: {
+          mimeType: origInline.mimeType,
+          data: origInline.data,
+        },
+      },
+    ];
+
+    if (resolvedMode === 'compare_redrawn' && typeof redrawnImage === 'string') {
+      const redrawnInline = extractInline(redrawnImage);
+      parts.push({
+        inlineData: {
+          mimeType: redrawnInline.mimeType,
+          data: redrawnInline.data,
+        },
+      });
+    }
+
+    const prompt = buildPdfFigureAuditPrompt({
+      mode: resolvedMode,
+      questionContext: String(questionContext || ''),
+      figureHint: String(figureHint || alt || ''),
+    });
+    parts.push({ text: prompt });
+
+    const response = await generateWithFallback(req, {
+      fastMode: true,
+      timeoutMs: 32000,
+      preferredModels: [
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ],
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction:
+          "Bạn là Hội đồng Thẩm định Đề thi & Đồ họa Toán học. Rà soát nghiêm khắc từng nhãn chữ, con số, dấu đạo hàm, mũi tên, tiệm cận, nét đứt và độ chính xác toán học. Chỉ trả về đúng JSON hợp lệ.",
+        temperature: 0.05,
+        maxOutputTokens: 4096,
+      },
+    });
+
+    const parsed = extractJsonObjectFromAiText(response?.text || '') || {};
+    const audit = sanitizeAuditApiResponse(parsed, {
+      imageIndex: Number(imageIndex) || 0,
+      figureId: String(figureId || `fig_${imageIndex}`),
+      page: Number(page) || 1,
+      alt: String(alt || figureHint || `Hình ${Number(imageIndex) + 1}`),
+      mode: resolvedMode,
+    });
+
+    return { success: true, audit };
+  });
 });
 
 app.all("/api/detect-page-figures", async (req, res) => {
