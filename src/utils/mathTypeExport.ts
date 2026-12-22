@@ -805,15 +805,94 @@ export function ensureSpaceAfterChoiceLabelsBeforeMath(text: string): string {
 }
 
 /**
+ * Kiểm tra xem nội dung toán trong một ô bảng (table cell) có phải là số nguyên,
+ * số thập phân đơn giản hoặc khoảng/đoạn số thuần túy (VD: 5, 12, -3,5, 50%, [2; 4), [10; 15), 10 - 15) hay không.
+ * Nếu ĐÚNG -> trả về chuỗi văn bản thường sạch đẹp để xuất dạng TextRun (KHÔNG bọc $...$);
+ * Nếu có chứa công thức phức tạp (\frac, \sqrt, \lim, ^, _, biến x/y, \in, \pi, \infty...) -> trả về null.
+ */
+export function extractPlainTableCellValueForMathType(rawTex: string): string | null {
+  if (!rawTex) return null;
+  let candidate = sanitizeUtf8ForDocx(rawTex).trim();
+  // Gỡ toàn bộ cặp $ / $$ / \(...\) / \[...\] bọc ngoài
+  candidate = stripOuterMathDelimiters(candidate)
+    .replace(/^(?:\$|\\\[|\\\()+/, '')
+    .replace(/(?:\$|\\\]|\\\))+$/, '')
+    .trim();
+  if (!candidate) return null;
+
+  // Gỡ lớp ngoặc nhọn dư thừa bọc cả biểu thức (VD: {7}, {[10; 15)}, {{12}})
+  while (isWrappedInSingleBraceGroup(candidate)) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+
+  // Chuẩn hóa nhẹ ký hiệu khoảng/số LaTeX cơ bản trước khi kiểm tra
+  candidate = candidate
+    .replace(/\\(?:left|right|big|Big|bigg|Bigg)\b/g, '')
+    .replace(/\\[,;:!\s]/g, ' ')
+    .replace(/\\text\s*\{\s*([–—\-])\s*\}/g, '$1')
+    .replace(/\{\s*,\s*\}/g, ',')
+    .replace(/\{\s*\.\s*\}/g, '.')
+    .replace(/\\%/g, '%')
+    .replace(/[−]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!candidate) return null;
+  // Nếu còn bất kỳ lệnh LaTeX (\frac, \sqrt, \lim, \in, \pi, \infty...), mũ/chỉ số (^, _), hay chữ cái biến số -> công thức thực thụ!
+  if (/[\\^_{}=<>±×÷·∞α-ωΑ-ΩA-Za-z]/.test(candidate)) {
+    return null;
+  }
+
+  // 1. Số nguyên hoặc số thập phân đơn giản (có thể kèm dấu +/- hoặc %)
+  if (/^[+-]?\d+(?:[.,]\d+)?%?$/.test(candidate)) {
+    return candidate;
+  }
+
+  // 2. Khoảng / đoạn / nửa khoảng số thuần túy: [2; 4), [4; 6), [10; 15), (0; 5], [1,5; 2,5)
+  const intervalMatch = candidate.match(
+    /^([\[\(])\s*([+-]?\d+(?:[.,]\d+)?)\s*([;,–-])\s*([+-]?\d+(?:[.,]\d+)?)\s*([\]\)])$/
+  );
+  if (intervalMatch) {
+    const [, openBr, leftNum, sep, rightNum, closeBr] = intervalMatch;
+    const formattedSep = sep === ';' || sep === ',' ? `${sep} ` : ` ${sep} `;
+    return `${openBr}${leftNum}${formattedSep}${rightNum}${closeBr}`;
+  }
+
+  // 3. Miền giá trị số nối bằng gạch ngang (VD: 10 - 15, 20–25)
+  const rangeMatch = candidate.match(
+    /^([+-]?\d+(?:[.,]\d+)?)\s*([–-])\s*([+-]?\d+(?:[.,]\d+)?)$/
+  );
+  if (rangeMatch) {
+    return `${rangeMatch[1]} ${rangeMatch[2]} ${rangeMatch[3]}`;
+  }
+
+  return null;
+}
+
+/**
  * Preprocesses a single LaTeX math expression (without outer delimiters) for MathType Toggle TeX:
  * - Normalizes classic LaTeX macros (\dfrac -> \frac, \geqslant -> \geq, \leqslant -> \leq).
  * - Unwraps stray $...$ spans containing accented Vietnamese with NO LaTeX backslash command (currency $ leak).
  * - Automatically extracts Vietnamese accented text inside \text{...}, \mathrm{...}, etc. outside $...$,
  *   cleaning redundant \quad / \qquad spacing and moving enclosing parentheses around Vietnamese conditions outside $...$.
  * - Wraps single numbers ($10$ -> ${10}$) and intervals starting with $[ ($[a; b]$ -> ${[a; b]}$) in braces.
+ * - Inside table cells (`options.inTableCell === true`): unwraps plain numbers/decimals/numeric intervals to plain text
+ *   (NO `$...$`), and guarantees complex formulas use ONLY single `$...$` (never `$$...$$`).
  */
-export function preprocessMathTokenForMathType(rawTex: string, isBlock: boolean = false): string {
+export function preprocessMathTokenForMathType(
+  rawTex: string,
+  isBlock: boolean = false,
+  options?: { inTableCell?: boolean }
+): string {
   if (!rawTex) return '';
+
+  const inTableCell = Boolean(options?.inTableCell);
+  if (inTableCell) {
+    const plainCellValue = extractPlainTableCellValueForMathType(rawTex);
+    if (plainCellValue !== null) {
+      return plainCellValue;
+    }
+  }
 
   const normalizedRaw = sanitizeUtf8ForDocx(rawTex);
   const rawInner = normalizedRaw
@@ -2040,12 +2119,92 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
         return found;
       };
 
+      const isParagraphInsideTableCell = (pEl: Element): boolean => {
+        let cur: Node | null = pEl.parentNode;
+        while (cur && cur.nodeType === Node.ELEMENT_NODE) {
+          const el = cur as Element;
+          const local = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase();
+          if (local === 'tc') return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      };
+
+      const collectTableCellPlainUnwrapEdits = (line: string): DollarDelimiterEdit[] => {
+        if (!line || !line.includes('$')) return [];
+        const edits: DollarDelimiterEdit[] = [];
+        let i = 0;
+        while (i < line.length) {
+          if (!isUnescapedDollarAt(line, i)) {
+            i++;
+            continue;
+          }
+          const openStart = i;
+          let openEnd = i;
+          while (openEnd < line.length && isUnescapedDollarAt(line, openEnd)) openEnd++;
+          const delimCount = openEnd - openStart;
+
+          // Tìm cặp dấu $ đóng tương ứng (ưu tiên khớp số lượng $ mở hoặc $ đơn kế tiếp)
+          let closeStart = -1;
+          let closeEnd = -1;
+          for (let k = openEnd; k < line.length; k++) {
+            if (isUnescapedDollarAt(line, k)) {
+              let cEnd = k;
+              while (cEnd < line.length && isUnescapedDollarAt(line, cEnd)) cEnd++;
+              if (delimCount >= 2 && cEnd - k >= 2) {
+                closeStart = k;
+                closeEnd = cEnd;
+                break;
+              }
+              if (delimCount === 1) {
+                closeStart = k;
+                closeEnd = cEnd;
+                break;
+              }
+            }
+          }
+          if (closeStart < 0) {
+            // Không tìm thấy cặp đóng cùng bậc: nếu delimCount >= 2 (VD `$$` rỗng ở cuối ô bảng), xóa sạch `$$`
+            if (delimCount >= 2 && !line.slice(openEnd).trim()) {
+              edits.push({ start: openStart, end: openEnd, replacement: '' });
+            }
+            break;
+          }
+
+          const rawBody = line.slice(openEnd, closeStart);
+          if (!rawBody.trim()) {
+            // Xóa triệt để cặp `$$` hoặc `$ $` rỗng bên trong ô bảng
+            edits.push({ start: openStart, end: closeEnd, replacement: '' });
+            i = closeEnd;
+            continue;
+          }
+
+          const plainValue = extractPlainTableCellValueForMathType(rawBody);
+          if (plainValue !== null) {
+            // Gỡ hoàn toàn cặp $...$ / $$...$$ quanh số nguyên, số thập phân, khoảng số thuần túy trong ô bảng
+            edits.push({ start: openStart, end: closeEnd, replacement: plainValue });
+          } else if (delimCount >= 2 || closeEnd - closeStart >= 2) {
+            // Ép mọi công thức toán thực thụ trong ô bảng về DUY NHẤT 1 cặp $ đơn (không dùng $$...$$)
+            const cleanedInner = rawBody.replace(/^\$+|\$+$/g, '').trim();
+            edits.push({
+              start: openStart,
+              end: closeEnd,
+              replacement: cleanedInner ? `$${cleanedInner}$` : '',
+            });
+          }
+          i = closeEnd;
+        }
+        return edits;
+      };
+
       const paragraphs = Array.from(xmlDoc.getElementsByTagNameNS('*', 'p'));
       let domModified = false;
 
       for (const pEl of paragraphs) {
         const segments = collectLineSegments(pEl);
         if (segments.length === 0) continue;
+
+        const inTableCell = isParagraphInsideTableCell(pEl);
 
         // First pass per paragraph: run per-node LaTeX hygiene WITHOUT collapsing `<w:r>` runs
         // (preserves bold/italic/color runs and inline image positions 100%!)
@@ -2070,18 +2229,21 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
           }
         }
 
-        // Determine whether this `<w:p>` paragraph (body OR table cell `<w:tc><w:p>`) has ONLY ONE
-        // non-empty text segment and NO inline images/drawings:
-        // - YES + single standalone formula -> MUST use tight `$$...$$` so MathType Toggle TeX NEVER
-        //   pops up the blocking "Convert To Display Style?" dialog in Microsoft Word / Electron!
-        // - NO (surrounding text, 2+ formulas, `<w:br/>` lines, or inline image) -> MUST use single
-        //   tight `$...$` so MathType NEVER pops up the blocking "Convert To Inline Style?" dialog!
+        // Quy tắc phân biệt đoạn văn thân bài vs ô bảng (<w:tc><w:p>):
+        // - Trong ô bảng (<w:tc>):
+        //   1. KHÔNG BAO GIỜ bọc $...$ quanh số nguyên, số thập phân đơn giản hay khoảng số thuần túy ([2; 4), [10; 15)...).
+        //   2. KHÔNG BAO GIỜ nâng cấp công thức lên $$...$$ (luôn dùng duy nhất 1 cặp $...$ đơn, xóa mọi $$ rỗng/lồng nhau).
+        //   3. Nếu ô bảng chỉ có duy nhất 1 công thức phức tạp đứng một mình (không có chữ đi kèm),
+        //      tự động đệm 1 khoảng trắng đầu và cuối (` $...$ `) kèm xml:space="preserve" để MathType
+        //      nhận diện là Inline và TUYỆT ĐỐI KHÔNG bật hộp thoại "Convert To Display Style?".
+        // - Ngoài ô bảng (đoạn thân bài độc lập chỉ có 1 công thức): giữ nguyên cơ chế nâng cấp `$$...$$`.
         const nonEmptySegmentCount = segments.reduce((acc, tNodes) => {
           const txt = tNodes.map((n) => n.textContent || '').join('').trim();
           return acc + (txt.length > 0 ? 1 : 0);
         }, 0);
+        const hasMediaInP = hasInlineMediaInParagraph(pEl);
         const allowStandaloneDisplayUpgrade =
-          nonEmptySegmentCount === 1 && !hasInlineMediaInParagraph(pEl);
+          !inTableCell && nonEmptySegmentCount === 1 && !hasMediaInP;
 
         for (const tNodes of segments) {
           let segmentText = tNodes.map((n) => n.textContent || '').join('');
@@ -2097,10 +2259,31 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             continue;
           }
 
+          // Trong ô bảng: gỡ trước $...$ quanh số thuần/khoảng số thuần và triệt tiêu $$ rỗng/lồng nhau
+          if (inTableCell) {
+            const cellPlainEdits = collectTableCellPlainUnwrapEdits(segmentText);
+            if (cellPlainEdits.length > 0) {
+              let cellChanged = false;
+              for (let eIdx = cellPlainEdits.length - 1; eIdx >= 0; eIdx--) {
+                const { start, end, replacement } = cellPlainEdits[eIdx];
+                if (replaceGlobalRange(tNodes, start, end, replacement)) {
+                  cellChanged = true;
+                }
+              }
+              if (cellChanged) {
+                domModified = true;
+                segmentText = tNodes.map((n) => n.textContent || '').join('');
+                if (!segmentText.includes('$')) {
+                  continue;
+                }
+              }
+            }
+          }
+
           const edits = collectDollarDelimiterEditsForLine(
             segmentText,
             allowStandaloneDisplayUpgrade,
-            !allowStandaloneDisplayUpgrade
+            inTableCell ? true : !allowStandaloneDisplayUpgrade
           );
           if (edits.length > 0) {
             let segmentChanged = false;
@@ -2146,6 +2329,34 @@ export async function upgradeStandaloneInlineMathInDocxBlob(docxBlob: Blob): Pro
             }
             if (repairChanged) {
               domModified = true;
+              segmentText = tNodes.map((n) => n.textContent || '').join('');
+            }
+          }
+
+          // Hậu kiểm riêng cho ô bảng (<w:tc>):
+          // - Nếu sau khi làm sạch vẫn còn số/khoảng thuần được bọc $...$ -> gỡ nốt.
+          // - Nếu ô bảng chỉ có duy nhất 1 công thức toán thực thụ đứng một mình -> bọc ` $...$ ` (thêm 1 dấu cách đầu & cuối)
+          //   kèm xml:space="preserve" để MTCommand_ToggleTeX nhận diện là Inline, KHÔNG hiện popup "Convert To Display Style?".
+          if (inTableCell && nonEmptySegmentCount === 1 && !hasMediaInP && segmentText.includes('$')) {
+            const soloMatch = segmentText.match(/^[\s\u00A0\u200B\uFEFF]*(\$[^$]+\$)[\s\u00A0\u200B\uFEFF]*$/);
+            if (soloMatch) {
+              const soloFormula = soloMatch[1];
+              const innerBody = soloFormula.slice(1, -1);
+              const plainVal = extractPlainTableCellValueForMathType(innerBody);
+              const desired = plainVal !== null ? plainVal : ` ${soloFormula} `;
+              if (segmentText !== desired) {
+                if (replaceGlobalRange(tNodes, 0, segmentText.length, desired)) {
+                  domModified = true;
+                }
+              } else if (desired.startsWith(' ') || desired.endsWith(' ')) {
+                // Đảm bảo node <w:t> đầu/cuối có xml:space="preserve" để Word không tự cắt khoảng trắng biên
+                for (const tn of tNodes) {
+                  if (/^\s|\s$/.test(tn.textContent || '')) {
+                    setXmlSpacePreserve(tn);
+                    domModified = true;
+                  }
+                }
+              }
             }
           }
         }

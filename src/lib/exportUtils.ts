@@ -81,6 +81,7 @@ import {
   extractCleanHtmlWithLatex,
   showMathTypeToast,
   upgradeStandaloneInlineMathInDocxBlob,
+  extractPlainTableCellValueForMathType,
 } from '../utils/mathTypeExport';
 
 export interface ElectronMathTypeBridge {
@@ -153,9 +154,81 @@ export function normalizeLatexForMathType(text: string): string {
  * Định dạng một token toán học đơn lẻ sang chuỗi chuẩn MathType ($...$ hoặc $$...$$),
  * áp dụng đầy đủ các quy tắc làm sạch cho Toggle TeX (số đơn, khoảng $[, gỡ $ tiền tệ, tách tiếng Việt).
  */
-function formatMathTokenForMathType(rawTex: string, isBlock?: boolean): string {
+function formatMathTokenForMathType(
+  rawTex: string,
+  isBlock?: boolean,
+  inTableCell?: boolean
+): string {
   if (!rawTex) return '';
-  return preprocessMathTokenForMathType(rawTex, Boolean(isBlock));
+  return preprocessMathTokenForMathType(rawTex, inTableCell ? false : Boolean(isBlock), {
+    inTableCell: Boolean(inTableCell),
+  });
+}
+
+/**
+ * Lưu lại chuỗi văn bản gốc của từng TextRun khi xuất chế độ MathType
+ * để kiểm tra chính xác ô bảng có công thức đứng một mình hay có chữ đi kèm.
+ */
+const MATHTYPE_RUN_TEXT_MAP = new WeakMap<ParagraphChild, string>();
+
+function trackMathTypeTextRun(run: TextRun, text: string): TextRun {
+  MATHTYPE_RUN_TEXT_MAP.set(run, text);
+  return run;
+}
+
+/**
+ * Đảm bảo mọi đoạn văn trong ô bảng ở chế độ MathType:
+ * - Nếu chỉ có duy nhất 1 công thức phức tạp đứng một mình (`$...$`, không có chữ tiếng Việt/nhãn đi kèm),
+ *   tự động đệm 1 khoảng trắng ở đầu và cuối (` $...$ `) để MathType nhận diện Inline,
+ *   tránh tuyệt đối popup "Convert To Display Style?" khi chạy MTCommand_ToggleTeX trên Electron.
+ */
+function ensureTableCellInlineMathPadding(
+  runs: ParagraphChild[],
+  style: RunStyle,
+  options: ExportOptions
+): ParagraphChild[] {
+  const isMathType = options.mathFormat === 'mathtype' || options.mathFormat === 'latex';
+  if (!isMathType || !options.inTableCell || runs.length === 0) {
+    return runs;
+  }
+  if (runs.some((r) => r instanceof ImageRun)) {
+    return runs;
+  }
+
+  let combined = '';
+  for (const r of runs) {
+    const tracked = MATHTYPE_RUN_TEXT_MAP.get(r);
+    if (tracked === undefined) {
+      // Có run không thuộc nhóm text đã theo dõi (VD OMML/khác) -> giữ nguyên
+      return runs;
+    }
+    combined += tracked;
+  }
+
+  if (!combined.includes('$')) {
+    return runs;
+  }
+
+  const soloMatch = combined.match(/^\s*(\$[^$]+\$)\s*$/);
+  if (!soloMatch) {
+    return runs;
+  }
+
+  const result = [...runs];
+  const spaceOpts = {
+    font: style.font || 'Times New Roman',
+    size: style.size || activeDefaultFontSize,
+    bold: style.bold,
+    italics: style.italics,
+    color: style.color,
+  };
+  if (!combined.startsWith(' ')) {
+    result.unshift(trackMathTypeTextRun(new TextRun({ text: ' ', ...spaceOpts }), ' '));
+  }
+  if (!combined.endsWith(' ')) {
+    result.push(trackMathTypeTextRun(new TextRun({ text: ' ', ...spaceOpts }), ' '));
+  }
+  return result;
 }
 
 /**
@@ -290,6 +363,7 @@ interface ExportOptions {
   isTwoColumn?: boolean;
   hideTableBorders?: boolean;
   noTables?: boolean;
+  inTableCell?: boolean;
   fullWidthHeaderCountRef?: { count: number };
 }
 
@@ -1280,25 +1354,28 @@ function createTextRunsWithMathFont(
   const collapsedNewlines = sanitizeUtf8ForDocx(rawText).replace(/[\r\n]+/g, ' ');
   if (skipUnicodeMathConversion) {
     return [
-      new TextRun({
-        text: collapsedNewlines,
-        font: style.font || 'Times New Roman',
-        size: style.size || activeDefaultFontSize,
-        bold: style.bold,
-        italics: style.italics,
-        superScript: style.superScript,
-        subScript: style.subScript,
-        color: style.color,
-        ...(style.shadingFill
-          ? {
-              shading: {
-                fill: style.shadingFill,
-                type: ShadingType.CLEAR,
-                color: 'auto',
-              },
-            }
-          : {}),
-      }),
+      trackMathTypeTextRun(
+        new TextRun({
+          text: collapsedNewlines,
+          font: style.font || 'Times New Roman',
+          size: style.size || activeDefaultFontSize,
+          bold: style.bold,
+          italics: style.italics,
+          superScript: style.superScript,
+          subScript: style.subScript,
+          color: style.color,
+          ...(style.shadingFill
+            ? {
+                shading: {
+                  fill: style.shadingFill,
+                  type: ShadingType.CLEAR,
+                  color: 'auto',
+                },
+              }
+            : {}),
+        }),
+        collapsedNewlines
+      ),
     ];
   }
   const normalized = normalizeRawMathSymbols(collapsedNewlines);
@@ -1568,20 +1645,42 @@ function tokensToRuns(
     } else {
       // Math token
       if (isMathType) {
-        const mathText = sanitizeLatexForMathTypeTextRun(
-          formatMathTokenForMathType(token.content, token.isBlock)
-        );
-        if (mathText) {
+        const plainTableVal = options.inTableCell
+          ? extractPlainTableCellValueForMathType(token.content)
+          : null;
+        if (plainTableVal !== null) {
           runs.push(
-            new TextRun({
-              text: mathText,
-              font: style.font || 'Times New Roman',
-              size: style.size || activeDefaultFontSize,
-              bold: style.bold,
-              italics: style.italics,
-              color: style.color,
-            })
+            trackMathTypeTextRun(
+              new TextRun({
+                text: plainTableVal,
+                font: style.font || 'Times New Roman',
+                size: style.size || activeDefaultFontSize,
+                bold: style.bold,
+                italics: style.italics,
+                color: style.color,
+              }),
+              plainTableVal
+            )
           );
+        } else {
+          const mathText = sanitizeLatexForMathTypeTextRun(
+            formatMathTokenForMathType(token.content, token.isBlock, options.inTableCell)
+          );
+          if (mathText) {
+            runs.push(
+              trackMathTypeTextRun(
+                new TextRun({
+                  text: mathText,
+                  font: style.font || 'Times New Roman',
+                  size: style.size || activeDefaultFontSize,
+                  bold: style.bold,
+                  italics: style.italics,
+                  color: style.color,
+                }),
+                mathText
+              )
+            );
+          }
         }
       } else {
         runs.push(latexToOmmlComponent(token.content, token.isBlock));
@@ -1610,6 +1709,10 @@ function parseTextWithMath(
   safeText = cachedNormalizeAndFixArrows(safeText);
   if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
     safeText = normalizeLatexForMathType(safeText);
+    if (options.inTableCell) {
+      // Xóa cặp $$ hoặc $ $ rỗng và tránh $$...$$ lồng nhau trong ô bảng
+      safeText = safeText.replace(/(?<!\\)\$\s*\$/g, '');
+    }
   }
   if (!trimEdges) {
     if (leadSpace && !/^\s/.test(safeText)) safeText = leadSpace + safeText;
@@ -1772,30 +1875,36 @@ function parseInlineChildSequence(
 
         if (consumedEnd > startIdx) {
           const mathText = sanitizeLatexForMathTypeTextRun(
-            formatMathTokenForMathType(mergedTex, false)
+            formatMathTokenForMathType(mergedTex, false, options.inTableCell)
           );
           if (mathText) {
             if (runs.length > 0 && !prevWasMath && startIdx > 0) {
               const prevTxt = childNodes[startIdx - 1]?.textContent || '';
               if (prevTxt && !/\s$/.test(prevTxt) && !/[([{<"'\''“]$/.test(prevTxt)) {
                 runs.push(
-                  new TextRun({
-                    text: ' ',
-                    font: style.font || 'Times New Roman',
-                    size: style.size || activeDefaultFontSize,
-                  })
+                  trackMathTypeTextRun(
+                    new TextRun({
+                      text: ' ',
+                      font: style.font || 'Times New Roman',
+                      size: style.size || activeDefaultFontSize,
+                    }),
+                    ' '
+                  )
                 );
               }
             }
             runs.push(
-              new TextRun({
-                text: mathText,
-                font: style.font || 'Times New Roman',
-                size: style.size || activeDefaultFontSize,
-                bold: style.bold,
-                italics: style.italics,
-                color: style.color,
-              })
+              trackMathTypeTextRun(
+                new TextRun({
+                  text: mathText,
+                  font: style.font || 'Times New Roman',
+                  size: style.size || activeDefaultFontSize,
+                  bold: style.bold,
+                  italics: style.italics,
+                  color: style.color,
+                }),
+                mathText
+              )
             );
             prevWasMath = true;
           }
@@ -1828,9 +1937,9 @@ function parseInlineChildSequence(
       const prevTxt = prevNode?.textContent || '';
       const currTxt = effectiveChild.textContent || '';
       if (currIsMath && !prevWasMath && prevTxt && !/\s$/.test(prevTxt) && !/[([{<"'\''“]$/.test(prevTxt)) {
-        runs.push(new TextRun({ text: ' ', font: style.font || 'Times New Roman', size: style.size || activeDefaultFontSize }));
+        runs.push(trackMathTypeTextRun(new TextRun({ text: ' ', font: style.font || 'Times New Roman', size: style.size || activeDefaultFontSize }), ' '));
       } else if (prevWasMath && !currIsMath && currTxt && !/^\s/.test(currTxt) && !/^[.,:;?!%)\]}>"'\''”]/.test(currTxt)) {
-        runs.push(new TextRun({ text: ' ', font: style.font || 'Times New Roman', size: style.size || activeDefaultFontSize }));
+        runs.push(trackMathTypeTextRun(new TextRun({ text: ' ', font: style.font || 'Times New Roman', size: style.size || activeDefaultFontSize }), ' '));
       }
     }
 
@@ -1856,13 +1965,16 @@ function parseInlineContent(
     // If pure whitespace node (including "\n") between inline tags (like " " between </strong> and <strong> or math), preserve a single space
     if (/^\s+$/.test(text)) {
       return [
-        new TextRun({
-          text: ' ',
-          font: style.font || 'Times New Roman',
-          size: style.size || activeDefaultFontSize,
-          bold: style.bold,
-          italics: style.italics,
-        }),
+        trackMathTypeTextRun(
+          new TextRun({
+            text: ' ',
+            font: style.font || 'Times New Roman',
+            size: style.size || activeDefaultFontSize,
+            bold: style.bold,
+            italics: style.italics,
+          }),
+          ' '
+        ),
       ];
     }
     return parseTextWithMath(text, style, options, false);
@@ -1901,19 +2013,40 @@ function parseInlineContent(
 
       if (options.mathFormat === 'mathtype' || options.mathFormat === 'latex') {
         if (tex) {
+          const plainTableVal = options.inTableCell
+            ? extractPlainTableCellValueForMathType(tex)
+            : null;
+          if (plainTableVal !== null) {
+            return [
+              trackMathTypeTextRun(
+                new TextRun({
+                  text: plainTableVal,
+                  font: style.font || 'Times New Roman',
+                  size: style.size || activeDefaultFontSize,
+                  bold: style.bold,
+                  italics: style.italics,
+                  color: style.color,
+                }),
+                plainTableVal
+              ),
+            ];
+          }
           const mathText = sanitizeLatexForMathTypeTextRun(
-            formatMathTokenForMathType(tex, isBlock)
+            formatMathTokenForMathType(tex, isBlock, options.inTableCell)
           );
           if (!mathText) return [];
           return [
-            new TextRun({
-              text: mathText,
-              font: style.font || 'Times New Roman',
-              size: style.size || activeDefaultFontSize,
-              bold: style.bold,
-              italics: style.italics,
-              color: style.color,
-            }),
+            trackMathTypeTextRun(
+              new TextRun({
+                text: mathText,
+                font: style.font || 'Times New Roman',
+                size: style.size || activeDefaultFontSize,
+                bold: style.bold,
+                italics: style.italics,
+                color: style.color,
+              }),
+              mathText
+            ),
           ];
         }
         // TUYỆT ĐỐI KHÔNG chuyển công thức sang <m:oMath> khi ở chế độ 'latex' / 'mathtype'
@@ -1928,15 +2061,19 @@ function parseInlineContent(
         }
         const fallbackPlain = (decodedFallback || el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!fallbackPlain) return [];
+        const cleanFallback = sanitizePlainTextForMathType(fallbackPlain);
         return [
-          new TextRun({
-            text: sanitizePlainTextForMathType(fallbackPlain),
-            font: style.font || 'Times New Roman',
-            size: style.size || activeDefaultFontSize,
-            bold: style.bold,
-            italics: style.italics,
-            color: style.color,
-          }),
+          trackMathTypeTextRun(
+            new TextRun({
+              text: cleanFallback,
+              font: style.font || 'Times New Roman',
+              size: style.size || activeDefaultFontSize,
+              bold: style.bold,
+              italics: style.italics,
+              color: style.color,
+            }),
+            cleanFallback
+          ),
         ];
       }
 
@@ -2003,6 +2140,7 @@ function parseInlineContent(
             return [];
           }
           const isCroppedFigure = img.getAttribute('data-cropped-figure') === 'true' || img.hasAttribute('data-page');
+          const isBbtFigure = img.getAttribute('data-figure-type') === 'bbt';
           const isUserResized = img.getAttribute('data-user-resized') === 'true';
           const parsedW =
             parseInt(img.getAttribute('data-width') || '', 10) ||
@@ -2022,10 +2160,10 @@ function parseInlineContent(
             ? 48
             : options.isTwoColumn
               ? Math.min(rawW, isCroppedFigure ? 145 : 230)
-              : (isCroppedFigure ? 200 : 420);
+              : (isBbtFigure ? 480 : isCroppedFigure ? 200 : 420);
           const maxW = options.isTwoColumn
             ? (isUserResized ? 320 : 305)
-            : (isUserResized ? 620 : (isCroppedFigure ? 520 : 620));
+            : (isUserResized ? 620 : (isBbtFigure ? 590 : isCroppedFigure ? 520 : 620));
           const maxH = options.isTwoColumn
             ? (isUserResized ? 380 : 250)
             : (isUserResized ? 640 : (isCroppedFigure ? 400 : 460));
@@ -2214,6 +2352,8 @@ function buildInvisibleChoiceTable(
   const use1Col = options.isTwoColumn ? maxLen > 24 : maxLen > 45;
   const use4Cols = options.isTwoColumn ? maxLen <= 9 : maxLen <= 22;
 
+  const choiceCellOptions: ExportOptions = { ...options, inTableCell: true };
+
   const createCell = (opt: { label: string; node?: Node; text?: string }, colPct: number) => {
     let childRuns: ParagraphChild[] = [];
     const imgParagraphs: Paragraph[] = [];
@@ -2231,7 +2371,7 @@ function buildInvisibleChoiceTable(
         // Tách riêng ảnh ra Paragraph độc lập để MathType Toggle TeX không ảnh hưởng đến ảnh trong phương án
         const imgs = Array.from(cloned.querySelectorAll('img'));
         for (const imgEl of imgs) {
-          const imgRuns = parseInlineContent(imgEl, {}, options);
+          const imgRuns = parseInlineContent(imgEl, {}, choiceCellOptions);
           if (imgRuns.length > 0) {
             imgParagraphs.push(
               new Paragraph({
@@ -2243,13 +2383,13 @@ function buildInvisibleChoiceTable(
           }
           imgEl.remove();
         }
-        childRuns = parseInlineContent(cloned, {}, options);
+        childRuns = parseInlineContent(cloned, {}, choiceCellOptions);
       } else {
         const rawContent = getNodeLatexOrText(opt.node);
-        childRuns = parseTextWithMath(cleanOptionText(rawContent), {}, options);
+        childRuns = parseTextWithMath(cleanOptionText(rawContent), {}, choiceCellOptions);
       }
     } else if (opt.text) {
-      childRuns = parseTextWithMath(cleanOptionText(opt.text), {}, options);
+      childRuns = parseTextWithMath(cleanOptionText(opt.text), {}, choiceCellOptions);
     }
 
     return new TableCell({
@@ -2886,9 +3026,11 @@ async function parseDomToDocxChildren(
     if (el.hasAttribute('data-docx-2col-grid')) {
       const colEls = Array.from(el.children).filter((c): c is HTMLElement => c instanceof HTMLElement);
       if (colEls.length >= 2) {
-        const leftChildren = await parseDomToDocxChildren(colEls[0], options);
-        const rightChildren = await parseDomToDocxChildren(colEls[1], options);
-        if (options.isTwoColumn || options.noTables) {
+        const willRenderAsTable = !(options.isTwoColumn || options.noTables);
+        const gridChildOptions: ExportOptions = willRenderAsTable ? { ...options, inTableCell: true } : options;
+        const leftChildren = await parseDomToDocxChildren(colEls[0], gridChildOptions);
+        const rightChildren = await parseDomToDocxChildren(colEls[1], gridChildOptions);
+        if (!willRenderAsTable) {
           result.push(...leftChildren, ...rightChildren);
           return;
         }
@@ -3517,25 +3659,12 @@ async function parseDomToDocxChildren(
             const textContent = (cellEl.textContent || '').trim();
             if (textContent.length > rowMaxTextLen) rowMaxTextLen = textContent.length;
             const cellAlignment = resolveCellAlignment(cellEl, isDenseTable, textContent.length);
-
-            const formatCellRuns = (elTarget: Element) => {
-              const runs = parseInlineContent(elTarget, isHeaderCell ? { bold: true } : {}, options);
-              if (isDenseTable) {
-                runs.forEach((run) => {
-                  (run as any).options = {
-                    ...(run as any).options,
-                    size: maxCols >= 15 ? 17 : (c === 0 ? 18 : 20), // 9pt for Col 0 header, 10pt for numbers
-                    font: 'Times New Roman',
-                  };
-                });
-              }
-              return runs;
+            const cellOptions: ExportOptions = { ...options, inTableCell: true };
+            const cellBaseStyle: RunStyle = {
+              bold: isHeaderCell ? true : undefined,
+              size: isDenseTable ? (maxCols >= 15 ? 17 : (c === 0 ? 18 : 20)) : activeDefaultFontSize,
+              font: 'Times New Roman',
             };
-
-            const cellParagraphs: Paragraph[] = [];
-            const cellHasImg = !!cellEl.querySelector('img');
-            const cellChildren = Array.from(cellEl.children);
-            const hasBlockChildren = cellChildren.some((ch) => /^(DIV|P|H[1-6]|BR|UL|OL)$/i.test(ch.tagName));
 
             const applyDenseStyle = (runs: ParagraphChild[]) => {
               if (isDenseTable) {
@@ -3550,13 +3679,26 @@ async function parseDomToDocxChildren(
               }
             };
 
+            const formatCellRuns = (elTarget: Element) => {
+              const rawRuns = parseInlineContent(elTarget, isHeaderCell ? { bold: true } : {}, cellOptions);
+              const runs = ensureTableCellInlineMathPadding(rawRuns, cellBaseStyle, cellOptions);
+              applyDenseStyle(runs);
+              return runs;
+            };
+
+            const cellParagraphs: Paragraph[] = [];
+            const cellHasImg = !!cellEl.querySelector('img');
+            const cellChildren = Array.from(cellEl.children);
+            const hasBlockChildren = cellChildren.some((ch) => /^(DIV|P|H[1-6]|BR|UL|OL)$/i.test(ch.tagName));
+
             if (cellHasImg || hasBlockChildren) {
               // Duyệt đầy đủ childNodes (bao gồm <br/>, <p>, <div>, <ul>/<ol>/<li>, <img>) để giữ nguyên 100% bố cục trong ô bảng
               let inlineBuf: Node[] = [];
               const flushInlineBuf = () => {
                 if (inlineBuf.length === 0) return;
-                const runs = parseInlineChildSequence(inlineBuf, isHeaderCell ? { bold: true } : {}, options);
+                const rawRuns = parseInlineChildSequence(inlineBuf, isHeaderCell ? { bold: true } : {}, cellOptions);
                 inlineBuf = [];
+                const runs = ensureTableCellInlineMathPadding(rawRuns, cellBaseStyle, cellOptions);
                 applyDenseStyle(runs);
                 if (runs.length > 0) {
                   cellParagraphs.push(
@@ -3579,7 +3721,7 @@ async function parseDomToDocxChildren(
                   }
                   if (cnTag === 'IMG') {
                     flushInlineBuf();
-                    const imgRuns = parseInlineContent(cnEl, {}, options);
+                    const imgRuns = parseInlineContent(cnEl, {}, cellOptions);
                     if (imgRuns.length > 0) {
                       cellParagraphs.push(
                         new Paragraph({
@@ -3596,7 +3738,7 @@ async function parseDomToDocxChildren(
                     const listItems = Array.from(cnEl.children).filter((li) => li.tagName.toUpperCase() === 'LI');
                     listItems.forEach((li, liIdx) => {
                       const prefixTxt = cnTag === 'OL' ? `${liIdx + 1}. ` : '• ';
-                      const liRuns = parseInlineContent(li, isHeaderCell ? { bold: true } : {}, options);
+                      const liRuns = parseInlineContent(li, isHeaderCell ? { bold: true } : {}, cellOptions);
                       applyDenseStyle(liRuns);
                       const bulletRun = new TextRun({
                         text: prefixTxt,
@@ -3621,7 +3763,8 @@ async function parseDomToDocxChildren(
                     if (nestedImgs.length > 0) {
                       const textOnlyClone = cnEl.cloneNode(true) as HTMLElement;
                       textOnlyClone.querySelectorAll('img').forEach(im => im.remove());
-                      const txtRuns = parseInlineContent(textOnlyClone, isHeaderCell ? { bold: true } : {}, options);
+                      const rawTxtRuns = parseInlineContent(textOnlyClone, isHeaderCell ? { bold: true } : {}, cellOptions);
+                      const txtRuns = ensureTableCellInlineMathPadding(rawTxtRuns, cellBaseStyle, cellOptions);
                       applyDenseStyle(txtRuns);
                       if (txtRuns.length > 0) {
                         cellParagraphs.push(
@@ -3633,7 +3776,7 @@ async function parseDomToDocxChildren(
                         );
                       }
                       for (const imgEl of nestedImgs) {
-                        const imgRuns = parseInlineContent(imgEl, {}, options);
+                        const imgRuns = parseInlineContent(imgEl, {}, cellOptions);
                         if (imgRuns.length > 0) {
                           cellParagraphs.push(
                             new Paragraph({

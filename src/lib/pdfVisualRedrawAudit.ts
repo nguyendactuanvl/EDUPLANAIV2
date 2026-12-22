@@ -156,7 +156,7 @@ QUY TẮC CHỌN ĐỘNG CƠ VẼ (RẤT QUAN TRỌNG):
    - LƯU Ý KIỂM TRA TOÁN HỌC BBT:
      * Nếu khoảng có \`sign: "+"\` thì mũi tên \`trend\` BẮT BUỘC là \`"increasing"\`, giá trị đầu trái phải ở vị trí thấp hơn đầu phải!
      * Nếu khoảng có \`sign: "-"\` thì mũi tên \`trend\` BẮT BUỘC là \`"decreasing"\`, giá trị đầu trái phải ở vị trí cao hơn đầu phải!
-     * Nếu chỉ là **Bảng xét dấu** (chỉ có 2 hàng $x$ và $f'(x)$ hoặc $f(x)$ với dấu $+, -, 0, \\|$ mà KHÔNG có hàng mũi tên lên/xuống): vẫn có thể dùng \`"renderEngine": "svg"\` vẽ bảng xét dấu 2 hàng chuẩn SGK cực đẹp!
+     * Nếu chỉ là **Bảng xét dấu** (chỉ có 2 hàng $x$ và $f'(x)$ hoặc $f(x)$ với dấu $+, -, 0, \\|$ mà KHÔNG có hàng mũi tên lên/xuống): vẫn có thể dùng \`"renderEngine": "svg"\` vẽ bảng xét dấu 2 hàng chuẩn SGK cực đẹp với cỡ chữ TO RÕ cân xứng văn bản Word (\`font-family="'Times New Roman', Times, serif"\`, nhãn cột trái \`24px\`, giá trị $x$ và số $0$ \`22px\`, dấu $+, -$ \`26px\`)!
 
 2. **NẾU LÀ ĐỒ THỊ HÀM SỐ, HÌNH HỌC 2D/3D, BIỂU ĐỒ, MIỀN NGHIỆM HOẶC HÌNH MINH HỌA THỰC TẾ** (\`figureType: "graph" | "geometry_2d" | "geometry_3d" | "chart" | "illustration"\`):
    - Đặt \`"renderEngine": "svg"\` và trả về chuỗi \`"svgCode"\` là DUY NHẤT MỘT THẺ \`<svg viewBox="0 0 W H" width="W" height="H" xmlns="http://www.w3.org/2000/svg">...</svg>\` đạt chuẩn xuất bản Sách giáo khoa:

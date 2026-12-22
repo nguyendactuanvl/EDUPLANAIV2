@@ -179,7 +179,7 @@ export function generateBbtSvg(data: BBTData): string {
     hasDerivativeRow ? primeLabel.length : 1,
     hasFunctionRow ? funcLabel.length : 1
   );
-  const leftLabelWidth = Math.max(76, Math.round(maxLeftLabelLen * 10.5 + 26));
+  const leftLabelWidth = Math.max(86, Math.round(maxLeftLabelLen * 13.5 + 34));
 
   const firstEdgeLen = Math.max(
     cleanMathText(points[0]?.x).length,
@@ -191,8 +191,8 @@ export function generateBbtSvg(data: BBTData): string {
     cleanMathText(points[numPoints - 1]?.yVal).length,
     cleanMathText(points[numPoints - 1]?.yLeftVal).length
   );
-  const paddingLeft = Math.max(54, Math.round(firstEdgeLen * 5.2 + 24));
-  const paddingRight = Math.max(54, Math.round(lastEdgeLen * 5.2 + 24));
+  const paddingLeft = Math.max(60, Math.round(firstEdgeLen * 7.2 + 28));
+  const paddingRight = Math.max(60, Math.round(lastEdgeLen * 7.2 + 28));
 
   const maxLabelLen = points.reduce((acc, pt) => {
     return Math.max(
@@ -202,14 +202,14 @@ export function generateBbtSvg(data: BBTData): string {
       cleanMathText(pt.yLeftVal).length + cleanMathText(pt.yRightVal).length
     );
   }, 4);
-  const minColSpacing = Math.max(128, Math.round(maxLabelLen * 9 + 46));
-  const colSpacing = Math.max(minColSpacing, Math.min(190, Math.round(540 / Math.max(numPoints - 1, 1))));
-  const contentWidth = Math.max(520, (numPoints - 1) * colSpacing + paddingLeft + paddingRight);
+  const minColSpacing = Math.max(134, Math.round(maxLabelLen * 11.5 + 54));
+  const colSpacing = Math.max(minColSpacing, Math.min(196, Math.round(550 / Math.max(numPoints - 1, 1))));
+  const contentWidth = Math.max(540, (numPoints - 1) * colSpacing + paddingLeft + paddingRight);
   const totalWidth = leftLabelWidth + contentWidth;
 
-  const rowXHeight = 42;
-  const rowYPrimeHeight = hasDerivativeRow ? 42 : 0;
-  const rowYHeight = hasFunctionRow ? 136 : 0;
+  const rowXHeight = 48;
+  const rowYPrimeHeight = hasDerivativeRow ? 48 : 0;
+  const rowYHeight = hasFunctionRow ? 152 : 0;
   const totalHeight = rowXHeight + rowYPrimeHeight + rowYHeight;
 
   const usableWidth = contentWidth - paddingLeft - paddingRight;
@@ -219,23 +219,23 @@ export function generateBbtSvg(data: BBTData): string {
 
   const getYPosValue = (pos?: 'top' | 'bottom' | 'middle') => {
     const yStart = rowXHeight + rowYPrimeHeight;
-    if (pos === 'top') return yStart + 24;
+    if (pos === 'top') return yStart + 31;
     if (pos === 'bottom') return yStart + rowYHeight - 16;
-    return yStart + rowYHeight / 2 + 4;
+    return yStart + rowYHeight / 2 + 7;
   };
 
   const getTextWidthEstimate = (txt?: string) => {
-    if (!txt) return 14;
+    if (!txt) return 18;
     const clean = cleanMathText(txt);
-    return Math.max(18, clean.length * 8.8);
+    return Math.max(24, clean.length * 12.2);
   };
 
   const svgParts: string[] = [];
 
   // 1. DEFS: Arrow markers and hatch patterns
   svgParts.push(`<defs>
-    <marker id="bbt-arrow-marker" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.4 L 8.5 5 L 0 8.6 z" fill="#0f172a" />
+    <marker id="bbt-arrow-marker" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 0 1.3 L 8.8 5 L 0 8.7 z" fill="#0f172a" />
     </marker>
     <pattern id="bbt-hatch-pattern" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
       <line x1="0" y1="0" x2="0" y2="8" stroke="#64748b" stroke-width="1.2" />
@@ -243,31 +243,31 @@ export function generateBbtSvg(data: BBTData): string {
   </defs>`);
 
   // 2. KHUNG NGOÀI & VÁCH NGĂN CHUẨN SGK (1 vách dọc, 2 vách ngang hoặc 1 vách ngang nếu 2 dòng)
-  svgParts.push(`<rect x="0.75" y="0.75" width="${totalWidth - 1.5}" height="${totalHeight - 1.5}" rx="3" fill="#ffffff" stroke="#111827" stroke-width="1.5" />`);
+  svgParts.push(`<rect x="0.85" y="0.85" width="${totalWidth - 1.7}" height="${totalHeight - 1.7}" rx="3" fill="#ffffff" stroke="#111827" stroke-width="1.65" />`);
   // Nền nhẹ cho cột nhãn trái giúp phân tách trực quan mà vẫn chuẩn SGK
-  svgParts.push(`<rect x="1.5" y="1.5" width="${leftLabelWidth - 1.5}" height="${totalHeight - 3}" fill="#f8fafc" />`);
+  svgParts.push(`<rect x="1.6" y="1.6" width="${leftLabelWidth - 1.6}" height="${totalHeight - 3.2}" fill="#f8fafc" />`);
   // Vách dọc duy nhất phân cách nhãn
-  svgParts.push(`<line x1="${leftLabelWidth}" y1="0.75" x2="${leftLabelWidth}" y2="${totalHeight - 0.75}" stroke="#111827" stroke-width="1.35" />`);
+  svgParts.push(`<line x1="${leftLabelWidth}" y1="0.85" x2="${leftLabelWidth}" y2="${totalHeight - 0.85}" stroke="#111827" stroke-width="1.45" />`);
   // Vách ngang 1 (dưới hàng x)
-  svgParts.push(`<line x1="0.75" y1="${rowXHeight}" x2="${totalWidth - 0.75}" y2="${rowXHeight}" stroke="#111827" stroke-width="1.35" />`);
+  svgParts.push(`<line x1="0.85" y1="${rowXHeight}" x2="${totalWidth - 0.85}" y2="${rowXHeight}" stroke="#111827" stroke-width="1.45" />`);
   // Vách ngang 2 (dưới hàng y' nếu có hàng đạo hàm VÀ có hàng hàm số y)
   if (hasDerivativeRow && hasFunctionRow) {
-    svgParts.push(`<line x1="0.75" y1="${rowXHeight + rowYPrimeHeight}" x2="${totalWidth - 0.75}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.35" />`);
+    svgParts.push(`<line x1="0.85" y1="${rowXHeight + rowYPrimeHeight}" x2="${totalWidth - 0.85}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#111827" stroke-width="1.45" />`);
   }
 
-  // 3. CỘT NHÃN TRÁI CHUẨN SGK: x, y' / g'(x), y / g(x) (Font Times New Roman nghiêng chuẩn toán)
-  svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${varLabel}</text>`);
+  // 3. CỘT NHÃN TRÁI CHUẨN SGK: x, y' / g'(x), y / g(x) (Font Times New Roman nghiêng to rõ chuẩn toán)
+  svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight / 2 + 8}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="24" font-style="italic" font-weight="700" fill="#0f172a">${varLabel}</text>`);
   if (hasDerivativeRow) {
-    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${primeLabel}</text>`);
+    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight / 2 + 8}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="24" font-style="italic" font-weight="700" fill="#0f172a">${primeLabel}</text>`);
   }
   if (hasFunctionRow) {
-    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight + rowYHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" font-weight="600" fill="#0f172a">${funcLabel}</text>`);
+    svgParts.push(`<text x="${leftLabelWidth / 2}" y="${rowXHeight + rowYPrimeHeight + rowYHeight / 2 + 8}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="24" font-style="italic" font-weight="700" fill="#0f172a">${funcLabel}</text>`);
   }
 
   // 4. HÀNG X: CÁC ĐIỂM MỐC
   points.forEach((pt, idx) => {
     const xPos = getPointX(idx);
-    svgParts.push(`<text x="${xPos}" y="${rowXHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16.5" fill="#0f172a">${cleanMathText(pt.x)}</text>`);
+    svgParts.push(`<text x="${xPos}" y="${rowXHeight / 2 + 8}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="22" font-weight="500" fill="#0f172a">${cleanMathText(pt.x)}</text>`);
   });
 
   // 5. MIỀN NGOÀI TẬP XÁC ĐỊNH (GẠCH CHÉO // XUYÊN SUỐT)
@@ -282,7 +282,7 @@ export function generateBbtSvg(data: BBTData): string {
   intervals.forEach((inter, idx) => {
     if (inter.isExcludedDomain || !inter.sign) return;
     const midX = (getPointX(idx) + getPointX(idx + 1)) / 2;
-    svgParts.push(`<text x="${midX}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="20" font-weight="bold" fill="#0f172a">${inter.sign}</text>`);
+    svgParts.push(`<text x="${midX}" y="${rowXHeight + rowYPrimeHeight / 2 + 9}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="26" font-weight="700" fill="#0f172a">${inter.sign}</text>`);
   });
 
   // 7. HÀNG Y': ĐIỂM 0 HOẶC VẠCH || TIỆM CẬN (MÀU ĐEN CHUẨN SGK)
@@ -291,14 +291,14 @@ export function generateBbtSvg(data: BBTData): string {
 
     if (pt.isAsymptote) {
       // Tiệm cận đứng: 2 vạch song song kéo dài từ hàng y' xuống tận đáy hàng y, màu đen chuẩn SGK
-      svgParts.push(`<line x1="${xPos - 2.2}" y1="${rowXHeight}" x2="${xPos - 2.2}" y2="${totalHeight - 0.75}" stroke="#0f172a" stroke-width="1.35" />`);
-      svgParts.push(`<line x1="${xPos + 2.2}" y1="${rowXHeight}" x2="${xPos + 2.2}" y2="${totalHeight - 0.75}" stroke="#0f172a" stroke-width="1.35" />`);
+      svgParts.push(`<line x1="${xPos - 2.6}" y1="${rowXHeight}" x2="${xPos - 2.6}" y2="${totalHeight - 0.85}" stroke="#0f172a" stroke-width="1.45" />`);
+      svgParts.push(`<line x1="${xPos + 2.6}" y1="${rowXHeight}" x2="${xPos + 2.6}" y2="${totalHeight - 0.85}" stroke="#0f172a" stroke-width="1.45" />`);
     } else if (pt.isDerivativeUndefinedOnly) {
       // Chỉ y' không xác định -> vạch || chỉ ở hàng y'
-      svgParts.push(`<line x1="${xPos - 2.2}" y1="${rowXHeight}" x2="${xPos - 2.2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.35" />`);
-      svgParts.push(`<line x1="${xPos + 2.2}" y1="${rowXHeight}" x2="${xPos + 2.2}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.35" />`);
+      svgParts.push(`<line x1="${xPos - 2.6}" y1="${rowXHeight}" x2="${xPos - 2.6}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.45" />`);
+      svgParts.push(`<line x1="${xPos + 2.6}" y1="${rowXHeight}" x2="${xPos + 2.6}" y2="${rowXHeight + rowYPrimeHeight}" stroke="#0f172a" stroke-width="1.45" />`);
     } else if (pt.yPrime === '0') {
-      svgParts.push(`<text x="${xPos}" y="${rowXHeight + rowYPrimeHeight / 2 + 6}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16.5" fill="#0f172a">0</text>`);
+      svgParts.push(`<text x="${xPos}" y="${rowXHeight + rowYPrimeHeight / 2 + 8}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="22" font-weight="500" fill="#0f172a">0</text>`);
     }
   });
 
@@ -447,29 +447,29 @@ export function generateBbtSvg(data: BBTData): string {
         }
       }
 
-      const y1 = getYPosValue(pos1);
-      const y2 = getYPosValue(pos2);
+      const y1 = getYPosValue(pos1) - 6;
+      const y2 = getYPosValue(pos2) - 6;
 
       let x1 = startX;
       if (p1.isAsymptote) {
         const rightW = getTextWidthEstimate(p1.yRightVal);
-        x1 = startX + 7 + rightW + 7;
+        x1 = startX + 9 + rightW + 9;
       } else if (p1.yVal) {
         const w = getTextWidthEstimate(p1.yVal);
-        x1 = startX + w / 2 + 8;
+        x1 = startX + w / 2 + 10;
       } else {
-        x1 = startX + 10;
+        x1 = startX + 12;
       }
 
       let x2 = endX;
       if (p2.isAsymptote) {
         const leftW = getTextWidthEstimate(p2.yLeftVal);
-        x2 = endX - 7 - leftW - 7;
+        x2 = endX - 9 - leftW - 9;
       } else if (p2.yVal) {
         const w = getTextWidthEstimate(p2.yVal);
-        x2 = endX - w / 2 - 8;
+        x2 = endX - w / 2 - 10;
       } else {
-        x2 = endX - 10;
+        x2 = endX - 12;
       }
 
       const dx = x2 - x1;
@@ -482,7 +482,7 @@ export function generateBbtSvg(data: BBTData): string {
         const ex = x2.toFixed(1);
         const ey = (y2 + (dy < 0 ? 1 : dy > 0 ? -1 : 0)).toFixed(1);
 
-        svgParts.push(`<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#0f172a" stroke-width="1.5" marker-end="url(#bbt-arrow-marker)" stroke-linecap="round" />`);
+        svgParts.push(`<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#0f172a" stroke-width="1.75" marker-end="url(#bbt-arrow-marker)" stroke-linecap="round" />`);
       }
     }
 
@@ -495,14 +495,14 @@ export function generateBbtSvg(data: BBTData): string {
         const yRight = getYPosValue(pt.yRightPos);
 
         if (pt.yLeftVal) {
-          svgParts.push(`<text x="${xPos - 7}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yLeftVal}</text>`);
+          svgParts.push(`<text x="${xPos - 9}" y="${yLeft}" text-anchor="end" font-family="'Times New Roman', Times, serif" font-size="22" font-weight="500" fill="#0f172a">${pt.yLeftVal}</text>`);
         }
         if (pt.yRightVal) {
-          svgParts.push(`<text x="${xPos + 7}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yRightVal}</text>`);
+          svgParts.push(`<text x="${xPos + 9}" y="${yRight}" text-anchor="start" font-family="'Times New Roman', Times, serif" font-size="22" font-weight="500" fill="#0f172a">${pt.yRightVal}</text>`);
         }
       } else if (pt.yVal) {
         const yCoord = getYPosValue(pt.yPos);
-        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="16" fill="#0f172a">${pt.yVal}</text>`);
+        svgParts.push(`<text x="${xPos}" y="${yCoord}" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-size="22" font-weight="500" fill="#0f172a">${pt.yVal}</text>`);
       }
     });
   }

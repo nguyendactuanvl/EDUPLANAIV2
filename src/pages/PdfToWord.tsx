@@ -1799,9 +1799,13 @@ export function PdfToWord() {
     if (!redrawRes?.svgCode) {
       throw new Error('AI không trả về dữ liệu vector SVG hợp lệ.');
     }
+    const targetMaxWidth =
+      redrawRes.figureType === 'bbt'
+        ? Math.max(560, Math.min(640, params.maxDisplayWidth || 600))
+        : Math.max(320, Math.min(540, params.maxDisplayWidth || 480));
     const rendered = await renderSvgStringToCrispPng(
       redrawRes.svgCode,
-      Math.max(320, Math.min(540, params.maxDisplayWidth || 480)),
+      targetMaxWidth,
       3
     );
     return { redrawRes, rendered };

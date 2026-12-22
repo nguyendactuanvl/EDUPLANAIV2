@@ -136,7 +136,11 @@ export default defineConfig(({ command }) => {
         treeshake: false,
         output: {
           manualChunks(id) {
-            if (id.includes('provincialExamTemplates2026')) return 'data-provincial-2026';
+            if (id.includes('provincialExamTemplates2026')) {
+              return /_batch(?:1[6-9]|2\d|3\d)/.test(id)
+                ? 'data-provincial-2026-b'
+                : 'data-provincial-2026-a';
+            }
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) return 'vendor-react';
             if (id.includes('three')) return 'vendor-three';
