@@ -908,8 +908,9 @@ export function wrapNakedLatexExpressions(text: string): string {
   };
 
   // Bảo vệ code block, khối math sẵn có, SVG, TikZ, bảng ảnh Markdown và thẻ HTML
+  // Bao gồm trọn vẹn \left[ ... \begin{aligned}...\end{aligned} \right. để không bao giờ tách rời \left[ khỏi môi trường
   s = s.replace(
-    /(```[\s\S]*?```|`[^`\n]+`|\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)[^$\n]+(?<!\\)\$(?!\$)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|<svg[\s\S]*?<\/svg>|<svg-wrapper[\s\S]*?<\/svg-wrapper>|<tikz-diagram[\s\S]*?<\/tikz-diagram>|\\begin\s*\{(?:tikzpicture|cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}[\s\S]*?\\end\s*\{(?:tikzpicture|cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}|!\[[^\]]*\]\([^)]*\)|<[^>]+>)/gi,
+    /(```[\s\S]*?```|`[^`\n]+`|\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)[^$\n]+(?<!\\)\$(?!\$)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|<svg[\s\S]*?<\/svg>|<svg-wrapper[\s\S]*?<\/svg-wrapper>|<tikz-diagram[\s\S]*?<\/tikz-diagram>|(?:\\left\s*(?:[\(\[\|\.]|\\[\{\}\|]|\\vert)\s*)?\\begin\s*\{(?:tikzpicture|cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}[\s\S]*?\\end\s*\{(?:tikzpicture|cases|aligned|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|split|gather|align)\*?\}(?:\s*\\right\s*(?:[\)\]\|\.]|\\[\{\}\|]|\\vert))?|!\[[^\]]*\]\([^)]*\)|<[^>]+>)/gi,
     putVault
   );
 
@@ -983,6 +984,7 @@ export function wrapNakedLatexExpressions(text: string): string {
       const anchorMatch = MATH_TRIGGER_RE.exec(slice);
       if (!anchorMatch || anchorMatch.index === undefined) {
         out += slice;
+        cursor = line.length;
         break;
       }
       const anchorIdx = cursor + anchorMatch.index;
@@ -1129,11 +1131,15 @@ export function wrapNakedLatexExpressions(text: string): string {
               const endB = readBalanced(line, pos, '{', '}');
               if (endB !== -1) pos = endB;
             }
-          } else if (cmd === '\\right') {
-            if (pos < line.length && '.|)]}'.includes(line[pos])) {
+          } else if (cmd === '\\left' || cmd === '\\right') {
+            while (pos < line.length && (line[pos] === ' ' || line[pos] === '\t')) pos++;
+            if (pos < line.length && '.|()[]{}'.includes(line[pos])) {
               pos++;
-            } else if (line.slice(pos, pos + 2) === '\\}') {
+            } else if (line.slice(pos, pos + 2) === '\\{' || line.slice(pos, pos + 2) === '\\}' || line.slice(pos, pos + 2) === '\\|') {
               pos += 2;
+            } else if (/^\\(?:vert|Vert|langle|rangle|lfloor|rfloor|lceil|rceil)\b/.test(line.slice(pos))) {
+              const dm = /^\\(?:vert|Vert|langle|rangle|lfloor|rfloor|lceil|rceil)\b/.exec(line.slice(pos));
+              if (dm) pos += dm[0].length;
             }
           }
           lastValidEnd = pos;
@@ -1145,6 +1151,7 @@ export function wrapNakedLatexExpressions(text: string): string {
           const endB = readBalanced(line, pos, '{', '}');
           if (endB === -1) break;
           const inner = line.slice(pos + 1, endB - 1);
+          if (inner.includes('\uE000') || inner.includes('\uE001') || inner.includes('$')) break;
           const clean = inner.replace(/\\(?:text|mathrm|textbf|textit)\s*\{[^{}]*\}/g, '');
           if (VN_DIACRITIC_RE.test(clean)) break;
           pos = endB;
@@ -1156,7 +1163,9 @@ export function wrapNakedLatexExpressions(text: string): string {
         if (ch === '(') {
           const endP = readBalanced(line, pos, '(', ')');
           if (endP === -1) break;
-          if (!isCleanMathGroup(line.slice(pos + 1, endP - 1))) break;
+          const innerP = line.slice(pos + 1, endP - 1);
+          if (innerP.includes('\uE000') || innerP.includes('\uE001') || innerP.includes('$')) break;
+          if (!isCleanMathGroup(innerP)) break;
           pos = endP;
           lastValidEnd = pos;
           continue;
@@ -1166,7 +1175,9 @@ export function wrapNakedLatexExpressions(text: string): string {
         if (ch === '[') {
           const endK = readBalanced(line, pos, '[', ']');
           if (endK === -1 || line[endK] === '(') break;
-          if (!isCleanMathGroup(line.slice(pos + 1, endK - 1))) break;
+          const innerK = line.slice(pos + 1, endK - 1);
+          if (innerK.includes('\uE000') || innerK.includes('\uE001') || innerK.includes('$')) break;
+          if (!isCleanMathGroup(innerK)) break;
           pos = endK;
           lastValidEnd = pos;
           continue;
@@ -1258,8 +1269,20 @@ export function wrapNakedLatexExpressions(text: string): string {
       if (lastValidEnd > anchorIdx) {
         const candidate = line.slice(start, lastValidEnd).trim();
         const plainCheck = candidate.replace(/\\(?:text|mathrm|textbf|textit)\s*\{[^{}]*\}/g, '');
+        const leftCnt = (candidate.match(/\\left\b/g) || []).length;
+        const rightCnt = (candidate.match(/\\right\b/g) || []).length;
+        const beginCnt = (candidate.match(/\\begin\s*\{/g) || []).length;
+        const endCnt = (candidate.match(/\\end\s*\{/g) || []).length;
+        const openBraces = (candidate.match(/(?<!\\)\{/g) || []).length;
+        const closeBraces = (candidate.match(/(?<!\\)\}/g) || []).length;
+        const hasBalancedStructure =
+          leftCnt === rightCnt &&
+          beginCnt === endCnt &&
+          openBraces === closeBraces &&
+          !/\\(?:left|right)\s*$/.test(candidate);
         if (
           candidate.length >= 2 &&
+          hasBalancedStructure &&
           MATH_TRIGGER_RE.test(candidate) &&
           !VN_DIACRITIC_RE.test(plainCheck)
         ) {

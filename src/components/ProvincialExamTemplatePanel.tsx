@@ -237,6 +237,25 @@ function repairAiMathJson(jsonStr: string): string {
   return out.replace(/,\s*([}\]])/g, "$1");
 }
 
+function deepHealParsedJsonLatex(val: any): any {
+  if (typeof val === "string") {
+    return val
+      .replace(/\x0c(?=[a-zA-Z])/g, "\\f")
+      .replace(/\x08(?=[a-zA-Z])/g, "\\b")
+      .replace(/\x0d(?=(?:ight|ho|angle|ceil|floor|m\b|egion|atio))/g, "\\r")
+      .replace(/\x09(?=(?:ext|an|imes|heta|au|frac|o\b|riangle|op))/g, "\\t");
+  }
+  if (Array.isArray(val)) return val.map(deepHealParsedJsonLatex);
+  if (val && typeof val === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = deepHealParsedJsonLatex(v);
+    }
+    return out;
+  }
+  return val;
+}
+
 function extractJsonObjectFromAiText(raw: string): any {
   const trimmed = (raw || "").trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -251,11 +270,11 @@ function extractJsonObjectFromAiText(raw: string): any {
   const jsonStr = candidate.slice(firstBrace, lastBrace + 1);
 
   try {
-    return JSON.parse(jsonStr);
+    return deepHealParsedJsonLatex(JSON.parse(jsonStr));
   } catch {
     const repaired = repairAiMathJson(jsonStr);
     try {
-      return JSON.parse(repaired);
+      return deepHealParsedJsonLatex(JSON.parse(repaired));
     } catch (e2: any) {
       throw new Error(
         `Không thể phân tích JSON từ AI (${e2?.message || "Lỗi cú pháp"}). Hãy bấm Sinh đề lại.`

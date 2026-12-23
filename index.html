@@ -374,7 +374,10 @@
           s = s.replace(/(?<!\$)(?:\\begin\s*\{cases\*?\}[\s\S]*?\\end\s*\{cases\*?\}(?:\s*(?:\\Leftrightarrow|\\Leftarrow|\\Rightarrow|\\iff|\\implies|<=>|=>)\s*\\begin\s*\{cases\*?\}[\s\S]*?\\end\s*\{cases\*?\})*)(?!\$)/gi, function(match) {
             return '\n\n$$\n' + match.trim() + '\n$$\n\n';
           });
-          s = s.replace(/\$\$\s*(\\Leftrightarrow|\\Leftarrow|\\Rightarrow|\\iff|\\implies|<=>|=>)\s*\$\$/g, ' \\\\ $1 ');
+          s = s.replace(/\$\$\s*(\\Leftrightarrow|\\Leftarrow|\\Rightarrow|\\iff|\\implies|<=>|=>)\s*\$\$/g, function(_m, arr) {
+            var texArr = arr === '<=>' ? '\\Leftrightarrow' : arr === '=>' ? '\\Rightarrow' : arr;
+            return '$$\n\n$$\n' + texArr + ' ';
+          });
         } else {
           // Extra close brace or missing open brace cleanup inside math
           var openB = (s.match(/(?<!\\)\{/g) || []).length;

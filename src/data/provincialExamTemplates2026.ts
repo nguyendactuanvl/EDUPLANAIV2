@@ -31,6 +31,7 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH24_GL9 } from "./provincialExamTemp
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2 } from "./provincialExamTemplates2026_batch25_ld_hsg2";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH26_SONLA } from "./provincialExamTemplates2026_batch26_sonla";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH27_BACNINH } from "./provincialExamTemplates2026_batch27_bacninh";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH28_VINHLOC } from "./provincialExamTemplates2026_batch28_vinhloc";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -120,7 +121,8 @@ export type ProvincialTemplateId =
   | "prov_sl_2026_toan12_ck1"
   | "prov_sl_2026_van12_ck1"
   | "prov_bn_2026_toan11_ck1"
-  | "prov_bn_2026_toan12_ck1";
+  | "prov_bn_2026_toan12_ck1"
+  | "prov_hue_vl_2026_toan11_ck1";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -372,7 +374,8 @@ export interface ProvincialExamTemplate {
     | "Tỉnh Bình Phước"
     | "Tỉnh Bắc Ninh"
     | "Tỉnh Thanh Hóa"
-    | "Tỉnh Sơn La";
+    | "Tỉnh Sơn La"
+    | "Trường THPT Vinh Lộc (TP. Huế)";
   departmentHeader: string; // e.g. "SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HUẾ"
   schoolSubHeader: string;
   examTitle: string;
@@ -476,6 +479,7 @@ export const PROVINCE_DIRECTORY_2026: ProvinceDirectoryEntry[] = [
   { code: "42", provinceShort: "Tỉnh Hà Tĩnh", region: "Miền Trung", northToSouthOrder: 14 },
   { code: "45", provinceShort: "Tỉnh Quảng Trị", region: "Miền Trung", northToSouthOrder: 15 },
   { code: "46", provinceShort: "TP. Huế", region: "Miền Trung", northToSouthOrder: 16 },
+  { code: "46-VL", provinceShort: "Trường THPT Vinh Lộc (TP. Huế)", region: "Miền Trung", northToSouthOrder: 16.5 },
   { code: "48", provinceShort: "TP. Đà Nẵng", region: "Miền Trung", northToSouthOrder: 17 },
   { code: "51", provinceShort: "Tỉnh Quảng Ngãi", region: "Miền Trung", northToSouthOrder: 18 },
   { code: "56", provinceShort: "Tỉnh Khánh Hòa", region: "Miền Trung", northToSouthOrder: 19 },
@@ -2560,6 +2564,7 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH25_LD_HSG2,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH26_SONLA,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH27_BACNINH,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH28_VINHLOC,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
