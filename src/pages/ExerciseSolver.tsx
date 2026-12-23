@@ -1945,9 +1945,9 @@ export function ExerciseSolver() {
           <button
             onClick={() => setShowCalculator(true)}
             className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-emerald-500/30"
-            title="Mở máy tính khoa học cầm tay Casio fx-580VN X"
+            title="Mở máy tính khoa học EduPlan AI"
           >
-            <Calculator className="w-3.5 h-3.5 text-white" /> Máy tính Casio fx-580VN X
+            <Calculator className="w-3.5 h-3.5 text-white" /> Máy tính EduPlan AI
           </button>
         </div>
       </div>
@@ -4864,7 +4864,7 @@ export function ExerciseSolver() {
         <button
           onClick={() => setShowCalculator(!showCalculator)}
           className="bg-slate-900 text-white hover:bg-slate-805 hover:scale-105 active:scale-95 p-4 rounded-full shadow-2xl flex items-center justify-center cursor-pointer transition-all border border-slate-750"
-          title="Mở Máy tính Khoa học Casio"
+          title="Mở Máy tính Khoa học EduPlan AI"
         >
           <Calculator className="w-6 h-6 text-emerald-400" />
         </button>

@@ -23,6 +23,18 @@ import {
   Cpu, Binary, ArrowRightLeft, Activity
 } from 'lucide-react';
 
+import {
+  CalcCursor,
+  CalcFractionToken,
+  CalcTextToken,
+  CalcToken,
+  deleteAtCursor,
+  evaluateCalcTokens,
+  insertFractionAtCursor,
+  insertTextToken,
+  moveCursor,
+} from './calculatorEngine';
+
 const math = {
   abs,
   arg,
@@ -46,7 +58,7 @@ interface CalculatorProps {
   onClose: () => void;
 }
 
-type CasioMode = 
+type CalcMode = 
   | 'calculate' 
   | 'complex' 
   | 'matrix' 
@@ -59,16 +71,20 @@ type CasioMode =
   | 'menu';
 
 export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }) => {
-  const [activeMode, setActiveMode] = useState<CasioMode>('calculate');
+  const [activeMode, setActiveMode] = useState<CalcMode>('calculate');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isShift, setIsShift] = useState(false);
   const [isAlpha, setIsAlpha] = useState(false);
   const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG');
   
-  // Natural display lines
-  const [displayExpr, setDisplayExpr] = useState('');
-  const [evalExpr, setEvalExpr] = useState('');
+  // Natural display structured token expression & cursor
+  const [tokens, setTokens] = useState<CalcToken[]>([]);
+  const [cursor, setCursor] = useState<CalcCursor>({ scope: 'root', index: 0 });
   const [result, setResult] = useState('0');
+  const [resultDecimal, setResultDecimal] = useState('0');
+  const [resultFraction, setResultFraction] = useState<string | null>(null);
+  const [showFractionResult, setShowFractionResult] = useState(false);
+  const [tableError, setTableError] = useState<string | null>(null);
 
   // Equation Solver state
   const [eqType, setEqType] = useState<'polynomial' | 'system'>('polynomial');
@@ -133,23 +149,35 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
 
   // Clears expressions
   const handleClear = () => {
-    setDisplayExpr('');
-    setEvalExpr('');
+    setTokens([]);
+    setCursor({ scope: 'root', index: 0 });
     setResult('0');
+    setResultDecimal('0');
+    setResultFraction(null);
+    setShowFractionResult(false);
+    setIsShift(false);
+    setIsAlpha(false);
   };
 
-  // Backspaces the last entered token
+  // Backspaces the last entered token at cursor
   const handleDelete = () => {
-    setDisplayExpr(prev => prev.slice(0, -1));
-    setEvalExpr(prev => prev.slice(0, -1));
+    setIsShift(false);
+    setIsAlpha(false);
+    const next = deleteAtCursor(tokens, cursor);
+    setTokens(next.tokens);
+    setCursor(next.cursor);
   };
 
-  // FACT (Prime factorization) state
+  // FACT (Prime factorization)
   const handleFact = () => {
+    setIsShift(false);
+    setIsAlpha(false);
     try {
-      const val = parseInt(result);
+      const val = parseInt(resultDecimal || result, 10);
       if (isNaN(val) || val <= 1) {
         setResult('Math ERROR');
+        setResultFraction(null);
+        setShowFractionResult(false);
         return;
       }
       let temp = val;
@@ -167,46 +195,69 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
         .map(([base, exp]) => (exp > 1 ? `${base}^${exp}` : `${base}`))
         .join(' × ');
       setResult(`${factStr}`);
+      setShowFractionResult(false);
     } catch {
       setResult('Error');
     }
   };
 
-  // Preprocess angle functions for evaluation
-  const wrapAngles = (expr: string): string => {
-    let processed = expr;
-    if (angleMode === 'DEG') {
-      processed = processed.replace(/sin\(([^)]+)\)/g, 'sin($1 * pi / 180)');
-      processed = processed.replace(/cos\(([^)]+)\)/g, 'cos($1 * pi / 180)');
-      processed = processed.replace(/tan\(([^)]+)\)/g, 'tan($1 * pi / 180)');
+  const handleEvaluate = () => {
+    setIsShift(false);
+    setIsAlpha(false);
+    if (tokens.length === 0) return;
+    const outcome = evaluateCalcTokens(tokens, angleMode, resultDecimal);
+    if (!outcome.ok) {
+      setResult(outcome.decimalStr);
+      setResultFraction(null);
+      setShowFractionResult(false);
+      return;
     }
-    return processed;
+    setResultDecimal(outcome.decimalStr);
+    setResultFraction(outcome.fractionStr);
+    if (outcome.preferFraction && outcome.fractionStr) {
+      setResult(outcome.fractionStr);
+      setShowFractionResult(true);
+    } else {
+      setResult(outcome.decimalStr);
+      setShowFractionResult(false);
+    }
   };
 
-  const handleEvaluate = () => {
-    if (!evalExpr.trim()) return;
-    try {
-      let runExpr = evalExpr;
-      runExpr = wrapAngles(runExpr);
-      
-      const evalRes = math.evaluate(runExpr);
-      if (typeof evalRes === 'number') {
-        setResult(parseFloat(evalRes.toFixed(10)).toString());
-      } else if (evalRes && typeof evalRes === 'object' && (evalRes as any).isComplex) {
-        setResult(`${(evalRes as any).re} + ${(evalRes as any).im}i`);
-      } else {
-        setResult(evalRes.toString());
-      }
-    } catch {
-      setResult('Syntax ERROR');
+  const handleToggleFormatSD = () => {
+    setIsShift(false);
+    setIsAlpha(false);
+    if (!resultFraction) return;
+    if (showFractionResult) {
+      setResult(resultDecimal);
+      setShowFractionResult(false);
+    } else {
+      setResult(resultFraction);
+      setShowFractionResult(true);
     }
   };
 
   const appendKey = (display: string, evalVal: string) => {
     setIsShift(false);
     setIsAlpha(false);
-    setDisplayExpr(prev => prev + display);
-    setEvalExpr(prev => prev + evalVal);
+    if (!display && !evalVal) return;
+    const next = insertTextToken(tokens, cursor, display, evalVal);
+    setTokens(next.tokens);
+    setCursor(next.cursor);
+  };
+
+  const handleFractionKey = () => {
+    const useMixed = isShift;
+    setIsShift(false);
+    setIsAlpha(false);
+    const next = insertFractionAtCursor(tokens, cursor, useMixed);
+    setTokens(next.tokens);
+    setCursor(next.cursor);
+  };
+
+  const handleMoveCursor = (direction: 'left' | 'right' | 'up' | 'down') => {
+    setIsShift(false);
+    setIsAlpha(false);
+    setCursor((prev) => moveCursor(tokens, prev, direction));
   };
 
   // Solve Polynomials
@@ -436,9 +487,10 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
         rows.push({ idx, x: parseFloat(x.toFixed(4)), fVal, gVal });
         idx++;
       }
+      setTableError(null);
       setTableRows(rows);
     } catch {
-      alert('Lỗi lập bảng giá trị. Vui lòng kiểm tra lại hàm số.');
+      setTableError('Lỗi lập bảng giá trị. Vui lòng kiểm tra lại hàm số.');
     }
   };
 
@@ -540,19 +592,19 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
         : 'bottom-20 right-4 sm:right-6 w-[92vw] sm:w-[420px] max-w-[420px]'
     }`}>
       
-      {/* Casio fx-580VN X Immersive Housing */}
+      {/* EduPlan AI Scientific Calculator Housing */}
       <div className={`bg-slate-900 border-4 border-slate-800 shadow-2xl flex flex-col transition-all duration-300 relative ${
         isFullscreen 
           ? 'w-full max-w-4xl h-[92vh] rounded-3xl p-6' 
           : 'w-full rounded-2xl p-3 sm:p-4'
       }`}>
         
-        {/* Casio Brand Watermark */}
+        {/* EduPlan AI Brand Header */}
         <div className="flex justify-between items-center text-slate-400 text-xs mb-3 font-mono">
-          <div className="flex items-center gap-1.5 font-bold tracking-wider text-[11px] text-slate-300">
-            <span>CASIO</span>
-            <span className="bg-slate-800 px-1 py-0.5 rounded text-slate-400 font-extrabold text-[10px]">fx-580VN X</span>
-            <span className="text-[8px] text-slate-500 font-bold uppercase tracking-wider">CLASSWIZ</span>
+          <div className="flex items-center gap-1.5 font-bold tracking-wider text-[11px] text-slate-100">
+            <span className="text-emerald-400 font-extrabold tracking-wide">EduPlan AI</span>
+            <span className="bg-slate-800 border border-slate-700 px-1.5 py-0.5 rounded text-cyan-300 font-extrabold text-[10px]">SCIENTIFIC</span>
+            <span className="text-[8px] text-slate-500 font-bold uppercase tracking-wider">SMART CAS</span>
           </div>
           <div className="flex items-center gap-2">
             <button 
@@ -580,7 +632,7 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
         </div>
 
         {/* Double-line LCD Screen Panel */}
-        <div className="bg-cyan-950/35 border-2 border-cyan-900/40 rounded-xl p-4 mb-4 relative flex flex-col justify-between font-mono h-32 shadow-inner overflow-hidden">
+        <div className="bg-cyan-950/35 border-2 border-cyan-900/40 rounded-xl p-3.5 mb-4 relative flex flex-col justify-between font-mono min-h-[140px] shadow-inner overflow-hidden">
           {/* LCD Status Indicators Bar */}
           <div className="flex items-center justify-between text-[9px] text-cyan-400/80 select-none border-b border-cyan-950/40 pb-1.5 mb-1.5">
             <div className="flex gap-2.5">
@@ -589,6 +641,9 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
               <span className={angleMode === 'DEG' ? 'text-cyan-300 font-bold' : 'opacity-20'}>D</span>
               <span className={angleMode === 'RAD' ? 'text-cyan-300 font-bold' : 'opacity-20'}>R</span>
               <span className="text-cyan-300 font-bold">MATH</span>
+              {resultFraction && (
+                <span className="text-emerald-400 font-bold">S⇔D</span>
+              )}
             </div>
             <span className="uppercase text-[8px] font-bold text-slate-500">{activeMode} Mode</span>
           </div>
@@ -625,15 +680,129 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
               </button>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col justify-between">
-              {/* Natural Input expression */}
-              <div className="text-right text-cyan-200 text-base tracking-wide whitespace-nowrap overflow-x-auto overflow-y-hidden select-all h-6 flex items-center justify-end">
-                {displayExpr || <span className="opacity-15">0</span>}
+            <div className="flex-1 flex flex-col justify-between gap-1.5">
+              {/* Natural Input expression with interactive stacked fractions */}
+              <div
+                onClick={() => setCursor({ scope: 'root', index: tokens.length })}
+                className="text-right text-cyan-200 text-base tracking-wide whitespace-nowrap overflow-x-auto overflow-y-hidden min-h-[42px] flex items-center justify-end gap-0.5 cursor-text"
+              >
+                {tokens.length === 0 ? (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="inline-block w-0.5 h-4 bg-cyan-300 animate-pulse" />
+                    <span className="opacity-20">0</span>
+                  </span>
+                ) : (
+                  <>
+                    {tokens.map((tok, tIdx) => {
+                      const showCaretBefore =
+                        cursor.scope === 'root' && cursor.index === tIdx;
+
+                      const renderTextSlot = (
+                        list: CalcTextToken[],
+                        fracId: string,
+                        part: 'whole' | 'num' | 'den'
+                      ) => {
+                        const isSlotActive =
+                          cursor.scope === 'fraction' &&
+                          cursor.fracId === fracId &&
+                          cursor.part === part;
+                        return (
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCursor({
+                                scope: 'fraction',
+                                fracId,
+                                part,
+                                index: list.length,
+                              });
+                            }}
+                            className={`inline-flex items-center justify-center min-w-[20px] px-1 rounded text-xs leading-tight cursor-pointer transition-colors ${
+                              isSlotActive
+                                ? 'bg-cyan-400/25 ring-1 ring-cyan-300 text-white'
+                                : list.length === 0
+                                ? 'bg-slate-800/70 border border-dashed border-cyan-500/50 text-cyan-500/70'
+                                : 'hover:bg-cyan-900/40 text-cyan-100'
+                            }`}
+                          >
+                            {list.length === 0 ? (
+                              isSlotActive ? (
+                                <span className="inline-block w-0.5 h-3 bg-cyan-300 animate-pulse" />
+                              ) : (
+                                <span className="text-[10px]">□</span>
+                              )
+                            ) : (
+                              <>
+                                {list.map((sub, sIdx) => (
+                                  <React.Fragment key={sIdx}>
+                                    {isSlotActive && cursor.index === sIdx && (
+                                      <span className="inline-block w-0.5 h-3 bg-cyan-300 animate-pulse mx-[0.5px]" />
+                                    )}
+                                    <span>{sub.display}</span>
+                                  </React.Fragment>
+                                ))}
+                                {isSlotActive && cursor.index === list.length && (
+                                  <span className="inline-block w-0.5 h-3 bg-cyan-300 animate-pulse ml-[0.5px]" />
+                                )}
+                              </>
+                            )}
+                          </span>
+                        );
+                      };
+
+                      return (
+                        <React.Fragment key={tok.kind === 'fraction' ? tok.id : `t_${tIdx}`}>
+                          {showCaretBefore && (
+                            <span className="inline-block w-0.5 h-4 bg-cyan-300 animate-pulse mx-[1px]" />
+                          )}
+                          {tok.kind === 'text' ? (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCursor({ scope: 'root', index: tIdx + 1 });
+                              }}
+                            >
+                              {tok.display}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 mx-0.5 align-middle">
+                              {tok.whole !== undefined &&
+                                renderTextSlot(tok.whole, tok.id, 'whole')}
+                              <span className="inline-flex flex-col items-center justify-center leading-none">
+                                {renderTextSlot(tok.num, tok.id, 'num')}
+                                <span className="w-full h-[1.5px] bg-cyan-300 my-[2px] min-w-[22px]" />
+                                {renderTextSlot(tok.den, tok.id, 'den')}
+                              </span>
+                            </span>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                    {cursor.scope === 'root' && cursor.index === tokens.length && (
+                      <span className="inline-block w-0.5 h-4 bg-cyan-300 animate-pulse ml-[1px]" />
+                    )}
+                  </>
+                )}
               </div>
 
-              {/* Evaluated calculation result */}
-              <div className="text-right text-cyan-300 text-2xl font-bold tracking-wider whitespace-nowrap overflow-x-auto overflow-y-hidden h-9 flex items-center justify-end">
-                {result}
+              {/* Evaluated calculation result (renders exact fraction cleanly when S<=>D active) */}
+              <div className="text-right text-cyan-300 text-2xl font-bold tracking-wider whitespace-nowrap overflow-x-auto overflow-y-hidden min-h-[38px] flex items-center justify-end gap-2">
+                {showFractionResult && resultFraction && resultFraction.includes('/') ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    {resultFraction.startsWith('-') && <span className="text-xl">−</span>}
+                    <span className="inline-flex flex-col items-center leading-none text-base">
+                      <span className="px-1">
+                        {resultFraction.replace(/^-/, '').split('/')[0]}
+                      </span>
+                      <span className="w-full h-[2px] bg-cyan-300 my-0.5" />
+                      <span className="px-1">
+                        {resultFraction.replace(/^-/, '').split('/')[1]}
+                      </span>
+                    </span>
+                  </span>
+                ) : (
+                  <span>{result}</span>
+                )}
               </div>
             </div>
           )}
@@ -887,6 +1056,11 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
                   </div>
                 </div>
                 <button onClick={handleGenerateTable} className="w-full bg-emerald-600 py-1.5 rounded font-bold text-center">LẬP BẢNG GIÁ TRỊ</button>
+                {tableError && (
+                  <div className="bg-rose-950/60 border border-rose-700/60 p-2 rounded text-rose-300 text-[11px] font-medium">
+                    {tableError}
+                  </div>
+                )}
                 {tableRows.length > 0 && (
                   <div className="max-h-[140px] overflow-y-auto border border-slate-700 rounded text-[10px] font-mono">
                     <table className="w-full text-center">
@@ -967,7 +1141,7 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
         )}
 
         {/* ======================================================== */}
-        {/* COMPREHENSIVE CASIO fx-580VN X HARDWARE KEYBOARD MATRIX */}
+        {/* COMPREHENSIVE EDUPLAN AI SCIENTIFIC KEYBOARD MATRIX      */}
         {/* ======================================================== */}
         <div className="flex flex-col gap-3 flex-1 select-none">
           
@@ -998,14 +1172,14 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
               </button>
             </div>
 
-            {/* Retro D-Pad navigation system */}
+            {/* Real Cursor D-Pad Navigation System (works with fractions & tokens) */}
             <div className="col-span-1 grid grid-cols-3 gap-0.5 items-center justify-center bg-slate-800 rounded p-0.5 text-center text-slate-300">
-              <button onClick={() => appendKey('◄', '')} className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px]">◄</button>
+              <button onClick={() => handleMoveCursor('left')} title="Sang trái" className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px]">◄</button>
               <div className="flex flex-col justify-center items-center">
-                <button onClick={() => appendKey('▲', '')} className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px] leading-none mb-0.5">▲</button>
-                <button onClick={() => appendKey('▼', '')} className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px] leading-none mt-0.5">▼</button>
+                <button onClick={() => handleMoveCursor('up')} title="Lên tử số" className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px] leading-none mb-0.5">▲</button>
+                <button onClick={() => handleMoveCursor('down')} title="Xuống mẫu số" className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px] leading-none mt-0.5">▼</button>
               </div>
-              <button onClick={() => appendKey('►', '')} className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px]">►</button>
+              <button onClick={() => handleMoveCursor('right')} title="Sang phải / thoát phân số" className="hover:text-cyan-400 hover:scale-105 active:scale-95 text-[8px]">►</button>
             </div>
 
             <button 
@@ -1028,16 +1202,16 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
 
             {/* Row 2 */}
             <button 
-              onClick={() => appendKey('OPTN', '')}
+              onClick={() => setActiveMode('menu')}
               className="py-1 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded"
-              title="Options"
+              title="Tùy chọn chế độ tính toán"
             >
               OPTN
             </button>
             <button 
-              onClick={() => appendKey('CALC', '')}
+              onClick={handleEvaluate}
               className="py-1 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded"
-              title="Calculate"
+              title="Tính giá trị biểu thức"
             >
               CALC
             </button>
@@ -1045,24 +1219,20 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
             <button 
               onClick={() => appendKey('x', 'x')}
               className="py-1 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded"
-              title="Variables"
+              title="Nhập biến x"
             >
               VARS
             </button>
             <button 
-              onClick={() => {
-                // S<=>D fraction conversion logic
-                if (result.includes('/')) {
-                  try {
-                    const parsed = math.evaluate(result);
-                    setResult(parsed.toString());
-                  } catch {}
-                }
-              }}
-              className="py-1 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded text-[9px]"
-              title="Format S<=>D"
+              onClick={handleToggleFormatSD}
+              className={`py-1 rounded text-[9px] transition-colors ${
+                resultFraction
+                  ? 'bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 border border-cyan-600/50'
+                  : 'bg-slate-800 hover:bg-slate-750 text-slate-300'
+              }`}
+              title="Đổi qua lại Phân số ⇔ Thập phân (S⇔D)"
             >
-              FORMAT
+              S⇔D
             </button>
           </div>
 
@@ -1070,43 +1240,47 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
           <div className="grid grid-cols-6 gap-x-1 gap-y-3.5">
             {/* Row 1 */}
             <div className="flex flex-col items-center">
-              <span className="text-[7px] text-amber-500 font-bold mb-0.5">a/b</span>
-              <button onClick={() => appendKey('(', '(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <span className="text-[7px] text-amber-500 font-bold mb-0.5">a b/c</span>
+              <button
+                onClick={handleFractionKey}
+                title="Nhập phân số (bấm lần 2 hoặc ▼ để nhập mẫu số; SHIFT + a/b để nhập hỗn số)"
+                className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-cyan-200 border border-cyan-800/50 rounded text-[10px] font-bold"
+              >
                 a/b
               </button>
             </div>
             
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">³√x</span>
-              <button onClick={() => isShift ? appendKey('cbrt(', 'cbrt(') : appendKey('sqrt(', 'sqrt(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('∛(', 'cbrt(') : appendKey('√(', 'sqrt(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 √x
               </button>
             </div>
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">x³</span>
-              <button onClick={() => appendKey('^(2)', '**2')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('^3', '^3') : appendKey('^2', '^2')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 x²
               </button>
             </div>
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">x<sup>-1</sup></span>
-              <button onClick={() => appendKey('^(', '**(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('^(-1)', '^(-1)') : appendKey('^(', '^(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 x<sup>y</sup>
               </button>
             </div>
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">log<sub>a</sub>b</span>
-              <button onClick={() => appendKey('log10(', 'log10(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('log(', 'log(') : appendKey('log10(', 'log10(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 log
               </button>
             </div>
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">e<sup>x</sup></span>
-              <button onClick={() => isShift ? appendKey('e^(', 'e**(') : appendKey('ln(', 'log(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('e^(', 'e^(') : appendKey('ln(', 'log(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 ln
               </button>
             </div>
@@ -1121,14 +1295,14 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">,,,</span>
-              <button onClick={() => appendKey('°', '')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
-                °'"
+              <button onClick={() => appendKey(',', ',')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+                ,
               </button>
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[7px] text-amber-500 font-bold mb-0.5">x⁻¹</span>
-              <button onClick={() => appendKey('^(-1)', '**-1')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <span className="text-[7px] text-amber-500 font-bold mb-0.5">x!</span>
+              <button onClick={() => isShift ? appendKey('!', '!') : appendKey('^(-1)', '^(-1)')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 x⁻¹
               </button>
             </div>
@@ -1164,7 +1338,7 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
 
             <div className="flex flex-col items-center">
               <span className="text-[7px] text-amber-500 font-bold mb-0.5">%</span>
-              <button onClick={() => appendKey(')', ')')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+              <button onClick={() => isShift ? appendKey('%', '%') : appendKey(')', ')')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
                 )
               </button>
             </div>
@@ -1184,9 +1358,9 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[7px] text-amber-500 font-bold mb-0.5">M-</span>
-              <button onClick={() => appendKey('M', 'M')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
-                M+
+              <span className="text-[7px] text-amber-500 font-bold mb-0.5">abs</span>
+              <button onClick={() => appendKey('abs(', 'abs(')} className="w-full py-1 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded text-[10px] font-bold">
+                |x|
               </button>
             </div>
 
@@ -1246,12 +1420,12 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
             
             <div className="relative group">
               <span className="absolute -top-3 left-4 text-[7px] text-amber-500 font-bold">e</span>
-              <button onClick={() => isShift ? appendKey('e', 'e') : appendKey(' ×10^(', '*10**(')} className="w-full p-3 bg-slate-800 hover:bg-slate-750 rounded-xl text-xs font-bold">×10ˣ</button>
+              <button onClick={() => isShift ? appendKey('e', 'e') : appendKey('×10^(', '*10^(')} className="w-full p-3 bg-slate-800 hover:bg-slate-750 rounded-xl text-xs font-bold">×10ˣ</button>
             </div>
 
             <div className="relative group">
               <span className="absolute -top-3 left-4 text-[7px] text-amber-500 font-bold">π</span>
-              <button onClick={() => isShift ? appendKey('π', 'pi') : appendKey('Ans', result)} className="w-full p-3 bg-slate-800 hover:bg-slate-750 rounded-xl text-xs">Ans</button>
+              <button onClick={() => isShift ? appendKey('π', 'pi') : appendKey('Ans', 'Ans')} className="w-full p-3 bg-slate-800 hover:bg-slate-750 rounded-xl text-xs">Ans</button>
             </div>
 
             <div className="relative group">
@@ -1270,7 +1444,7 @@ export const ScientificCalculatorModal: React.FC<CalculatorProps> = ({ onClose }
 
         {/* Footer LCD Tag */}
         <div className="mt-4 text-center text-[9px] text-slate-500 font-mono tracking-wider select-none uppercase">
-          NATURAL-V.P.A.M. DISPLAY / CLASSWIZ ADVANCED CAS ENGINE
+          NATURAL MATH DISPLAY / EDUPLAN AI ADVANCED CAS ENGINE
         </div>
 
       </div>

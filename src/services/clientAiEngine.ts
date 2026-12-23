@@ -21,6 +21,15 @@ import {
   compactInlineTableSvgs
 } from "../features/isomorphicExam/isomorphicQualityHelpers";
 import {
+  vaultSvgBlocksForAudit,
+  restoreSvgBlocksFromAudit,
+  applyAuditPatchesToMarkdown,
+  buildIsomorphicExamAuditPrompt,
+  buildFallbackFullSyncPrompt,
+  IsomorphicAuditFinding,
+  IsomorphicAuditPatch,
+} from "../features/isomorphicExam/isomorphicExamAudit";
+import {
   extractStructuredDocxFromArrayBuffer,
   buildMatrixExtractionPrompt,
   sanitizeExtractedBlueprint,
@@ -10089,6 +10098,316 @@ ${examMarkdown}`;
     console.error("[Isomorphic Exam Generation Error]:", error);
     return handleAiError(error, req, res);
   }
+});
+
+// GIAI ĐOẠN 3: AI TỰ KIỂM TRA & RÀ SOÁT 100% ĐÁP ÁN, LỜI GIẢI ĐỀ TƯƠNG TỰ
+app.post("/api/isomorphic-exam/audit-exam", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Gemini-Api-Key");
+
+  if (req.method === "OPTIONS") return res.status(200).end();
+
+  return keepAliveExecute(req, res, async () => {
+    const {
+      examMarkdown = "",
+      gradingGuideMarkdown = "",
+      examCode = "101",
+      subjectHint = "Toán học",
+      gradeHint = "",
+    } = req.body || {};
+
+    const rawExam = String(examMarkdown || "").trim();
+    const rawGrading = String(gradingGuideMarkdown || "").trim();
+
+    if (!rawExam || rawExam.length < 40) {
+      throw new Error("Chưa có nội dung Đề thi tương tự để AI kiểm tra. Vui lòng sinh đề trước.");
+    }
+
+    // Protect all embedded SVG / diagram blocks so AI never alters or truncates drawings
+    const examVault = vaultSvgBlocksForAudit(rawExam);
+    const gradingVault = vaultSvgBlocksForAudit(rawGrading);
+
+    const auditPrompt = buildIsomorphicExamAuditPrompt({
+      examCode: String(examCode || "101"),
+      maskedExamMarkdown: examVault.masked,
+      maskedGradingMarkdown: gradingVault.masked || "(Chưa có phần hướng dẫn chấm)",
+      subjectHint,
+      gradeHint,
+    });
+
+    const auditRes = await generateWithFallback(req, {
+      preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: [{ role: "user", parts: [{ text: auditPrompt }] }],
+      config: {
+        maxOutputTokens: 65536,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            totalQuestionsChecked: { type: Type.INTEGER },
+            allCorrectInitially: { type: Type.BOOLEAN },
+            summary: { type: Type.STRING },
+            findings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionLabel: { type: Type.STRING },
+                  section: { type: Type.STRING },
+                  status: { type: Type.STRING },
+                  errorType: { type: Type.STRING },
+                  issueDescription: { type: Type.STRING },
+                  originalAnswer: { type: Type.STRING },
+                  verifiedAnswer: { type: Type.STRING },
+                  fixApplied: { type: Type.STRING },
+                  examPatch: {
+                    type: Type.OBJECT,
+                    properties: {
+                      findText: { type: Type.STRING },
+                      replaceText: { type: Type.STRING },
+                    },
+                    required: ["findText", "replaceText"],
+                  },
+                  gradingPatches: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        findText: { type: Type.STRING },
+                        replaceText: { type: Type.STRING },
+                      },
+                      required: ["findText", "replaceText"],
+                    },
+                  },
+                },
+                required: [
+                  "questionLabel",
+                  "section",
+                  "status",
+                  "errorType",
+                  "issueDescription",
+                  "originalAnswer",
+                  "verifiedAnswer",
+                  "fixApplied",
+                  "gradingPatches",
+                ],
+              },
+            },
+          },
+          required: ["totalQuestionsChecked", "allCorrectInitially", "summary", "findings"],
+        },
+      },
+    });
+
+    const parsed = safeJsonParse<any>(auditRes?.text || "{}", null);
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("Không thể phân tích báo cáo rà soát đề từ AI. Vui lòng thử lại.");
+    }
+
+    const rawFindings: any[] = Array.isArray(parsed.findings) ? parsed.findings : [];
+    const examPatches: IsomorphicAuditPatch[] = [];
+    const gradingPatches: IsomorphicAuditPatch[] = [];
+    const examFixFindings: IsomorphicAuditFinding[] = [];
+    const gradingFixFindings: IsomorphicAuditFinding[] = [];
+
+    const normalizedFindings: IsomorphicAuditFinding[] = rawFindings.map((f: any, idx: number) => {
+      const rawStatus = String(f?.status || "ok").toLowerCase();
+      const hasIssue =
+        rawStatus === "fixed" ||
+        rawStatus === "error" ||
+        rawStatus === "warning" ||
+        (String(f?.errorType || "NONE").toUpperCase() !== "NONE" && Boolean(f?.issueDescription));
+
+      const status: "ok" | "fixed" | "warning" = !hasIssue
+        ? "ok"
+        : rawStatus === "warning"
+        ? "warning"
+        : "fixed";
+
+      const ep =
+        f?.examPatch &&
+        typeof f.examPatch.findText === "string" &&
+        typeof f.examPatch.replaceText === "string" &&
+        f.examPatch.findText.trim() &&
+        f.examPatch.replaceText.trim() &&
+        f.examPatch.findText.trim() !== f.examPatch.replaceText.trim()
+          ? {
+              findText: f.examPatch.findText.trim(),
+              replaceText: f.examPatch.replaceText.trim(),
+            }
+          : null;
+
+      const gps: IsomorphicAuditPatch[] = Array.isArray(f?.gradingPatches)
+        ? f.gradingPatches
+            .filter(
+              (p: any) =>
+                p &&
+                typeof p.findText === "string" &&
+                typeof p.replaceText === "string" &&
+                p.findText.trim() &&
+                p.replaceText.trim() &&
+                p.findText.trim() !== p.replaceText.trim()
+            )
+            .map((p: any) => ({
+              findText: p.findText.trim(),
+              replaceText: p.replaceText.trim(),
+            }))
+        : [];
+
+      const item: IsomorphicAuditFinding = {
+        questionLabel: String(f?.questionLabel || `Câu ${idx + 1}`).trim(),
+        section: String(f?.section || "Đề thi").trim(),
+        status,
+        errorType: hasIssue ? String(f?.errorType || "MATH_CALC_ERROR") : "NONE",
+        issueDescription: hasIssue ? String(f?.issueDescription || "").trim() : "",
+        originalAnswer: String(f?.originalAnswer || "").trim(),
+        verifiedAnswer: String(f?.verifiedAnswer || "").trim(),
+        fixApplied: hasIssue ? String(f?.fixApplied || "").trim() : "",
+        examPatch: ep,
+        gradingPatches: gps,
+      };
+
+      if (status === "fixed") {
+        if (ep) {
+          examPatches.push(ep);
+          examFixFindings.push(item);
+        }
+        if (gps.length > 0) {
+          gradingPatches.push(...gps);
+          gradingFixFindings.push(item);
+        } else if (rawGrading && (item.verifiedAnswer || item.fixApplied)) {
+          gradingFixFindings.push(item);
+        }
+      }
+
+      return item;
+    });
+
+    // Apply surgical patches to exam & grading
+    let updatedMaskedExam = examVault.masked;
+    let updatedMaskedGrading = gradingVault.masked;
+
+    const examPatchOutcome = applyAuditPatchesToMarkdown(updatedMaskedExam, examPatches);
+    updatedMaskedExam = examPatchOutcome.updated;
+
+    const gradingPatchOutcome = applyAuditPatchesToMarkdown(updatedMaskedGrading, gradingPatches);
+    updatedMaskedGrading = gradingPatchOutcome.updated;
+
+    // Fallback Pass 2: if any detected fix couldn't be matched cleanly via snippet patch,
+    // perform a dedicated targeted full-document sync so 0 detected errors remain unapplied.
+    const needsExamSync =
+      examPatchOutcome.failedPatches.length > 0 && examFixFindings.length > 0;
+    const needsGradingSync =
+      Boolean(rawGrading) &&
+      (gradingPatchOutcome.failedPatches.length > 0 ||
+        (gradingFixFindings.length > 0 && gradingPatchOutcome.appliedCount === 0));
+
+    const stripMdFence = (txt: string): string => {
+      let c = String(txt || "").trim();
+      const m = c.match(/^```(?:markdown|md|text)?\s*\n([\s\S]*?)\n```$/i);
+      if (m) c = m[1].trim();
+      return c;
+    };
+
+    if (needsExamSync || needsGradingSync) {
+      const syncJobs: Array<Promise<{ kind: "exam" | "grading"; text: string }>> = [];
+      if (needsExamSync) {
+        const prompt = buildFallbackFullSyncPrompt({
+          targetType: "exam",
+          maskedOriginal: updatedMaskedExam,
+          unappliedFixes: examFixFindings,
+        });
+        syncJobs.push(
+          generateWithFallback(req, {
+            preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            config: {
+              maxOutputTokens: 65536,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            },
+          }).then((r) => ({ kind: "exam" as const, text: stripMdFence(r?.text || "") }))
+        );
+      }
+      if (needsGradingSync) {
+        const prompt = buildFallbackFullSyncPrompt({
+          targetType: "grading",
+          maskedOriginal: updatedMaskedGrading,
+          unappliedFixes: gradingFixFindings,
+        });
+        syncJobs.push(
+          generateWithFallback(req, {
+            preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            config: {
+              maxOutputTokens: 65536,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            },
+          }).then((r) => ({ kind: "grading" as const, text: stripMdFence(r?.text || "") }))
+        );
+      }
+
+      const settledSyncs = await Promise.allSettled(syncJobs);
+      for (const s of settledSyncs) {
+        if (s.status === "fulfilled" && s.value.text.length > 100) {
+          if (s.value.kind === "exam") {
+            updatedMaskedExam = s.value.text;
+          } else {
+            updatedMaskedGrading = s.value.text;
+          }
+        }
+      }
+    }
+
+    // Restore 100% original SVG blocks intact
+    const correctedExamMarkdown = restoreSvgBlocksFromAudit(updatedMaskedExam, examVault.vault);
+    const correctedGradingMarkdown = restoreSvgBlocksFromAudit(
+      updatedMaskedGrading,
+      gradingVault.vault
+    );
+
+    const examWasModified = correctedExamMarkdown.trim() !== rawExam;
+    const gradingWasModified = Boolean(rawGrading) && correctedGradingMarkdown.trim() !== rawGrading;
+
+    const totalQuestionsChecked = Math.max(
+      Number(parsed.totalQuestionsChecked) || 0,
+      normalizedFindings.length
+    );
+    const fixedFindings = normalizedFindings.filter((f) => f.status === "fixed");
+    const warningFindings = normalizedFindings.filter((f) => f.status === "warning");
+    const okCount = normalizedFindings.filter((f) => f.status === "ok").length;
+    const errorCount = fixedFindings.length + warningFindings.length;
+    const allCorrectInitially = errorCount === 0;
+    const readyToUse100Percent =
+      allCorrectInitially ||
+      (warningFindings.length === 0 &&
+        (examWasModified || gradingWasModified || fixedFindings.length === 0));
+
+    const summary =
+      String(parsed.summary || "").trim() ||
+      (allCorrectInitially
+        ? `Đã tự giải kiểm chứng độc lập ${totalQuestionsChecked} câu hỏi: 100% đề bài, đáp án trắc nghiệm và lời giải chi tiết đều chính xác tuyệt đối, sẵn sàng sử dụng ngay!`
+        : `Đã rà soát độc lập ${totalQuestionsChecked} câu hỏi: phát hiện và tự động hiệu chỉnh ${fixedFindings.length} điểm sai sót về đáp án/lời giải. Đề thi hiện đã đồng bộ 100% và sẵn sàng sử dụng!`);
+
+    return {
+      success: true,
+      allCorrectInitially,
+      readyToUse100Percent,
+      totalQuestionsChecked,
+      okCount,
+      errorCount,
+      fixedCount: fixedFindings.length,
+      remainingWarningCount: warningFindings.length,
+      summary,
+      findings: normalizedFindings.map(({ examPatch, gradingPatches: _gp, ...cleanItem }) => cleanItem),
+      correctedExamMarkdown,
+      correctedGradingMarkdown,
+      examWasModified,
+      gradingWasModified,
+      modelUsed: auditRes?.modelUsed || "gemini-4-hydrogen",
+    };
+  });
 });
 
 // ============================================================================

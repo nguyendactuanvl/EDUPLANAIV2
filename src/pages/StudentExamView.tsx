@@ -2152,7 +2152,7 @@ export function StudentExamView({ examId, examRawData }: { examId?: string, exam
       <button
         onClick={() => setShowCalculator(!showCalculator)}
         className="fixed bottom-6 right-6 z-40 bg-slate-900 text-white hover:bg-slate-805 hover:scale-105 active:scale-95 p-4 rounded-full shadow-2xl flex items-center justify-center cursor-pointer transition-all border border-slate-750"
-        title="Mở Máy tính Khoa học Casio"
+        title="Mở Máy tính Khoa học EduPlan AI"
       >
         <Calculator className="w-6 h-6 text-emerald-400" />
       </button>

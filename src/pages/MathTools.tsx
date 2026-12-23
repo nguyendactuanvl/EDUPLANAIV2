@@ -1028,9 +1028,9 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             <button
               onClick={() => setShowCalculator(true)}
               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-emerald-500/30 shrink-0 whitespace-nowrap"
-              title="Mở máy tính khoa học cầm tay Casio fx-580VN X"
+              title="Mở máy tính khoa học EduPlan AI"
             >
-              <Calculator className="w-3.5 h-3.5 text-white shrink-0" /> Casio fx-580
+              <Calculator className="w-3.5 h-3.5 text-white shrink-0" /> Máy tính EduPlan AI
             </button>
 
             <div className="h-4 w-px bg-slate-700 mx-1 shrink-0" />
@@ -2311,7 +2311,7 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
         <button
           onClick={() => setShowCalculator(!showCalculator)}
           className="bg-slate-900 text-white hover:bg-slate-805 hover:scale-105 active:scale-95 p-4 rounded-full shadow-2xl flex items-center justify-center cursor-pointer transition-all border border-slate-750"
-          title="Mở Máy tính Khoa học Casio"
+          title="Mở Máy tính Khoa học EduPlan AI"
         >
           <Calculator className="w-6 h-6 text-emerald-400" />
         </button>

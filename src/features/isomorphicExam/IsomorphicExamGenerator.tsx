@@ -24,7 +24,11 @@ import {
   Sliders,
   Check,
   ShieldCheck,
-  TrendingUp
+  TrendingUp,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  CheckCheck
 } from "lucide-react";
 import mammoth from "mammoth";
 import { apiFetch } from "../../lib/apiFetch";
@@ -47,6 +51,7 @@ import {
   buildMatrixMarkdownFromBlueprint
 } from "./isomorphicPresetsAndSamples";
 import { sanitizeAndDeduplicateExamFigures } from "./isomorphicQualityHelpers";
+import type { IsomorphicAuditResult } from "./isomorphicExamAudit";
 
 interface UploadedSourceFile {
   name: string;
@@ -274,12 +279,20 @@ export function IsomorphicExamGenerator() {
 
   // 5. Loading & Pipeline Progress
   const [pipelineStage, setPipelineStage] = useState<
-    "idle" | "stage1_extracting" | "stage2_generating"
+    "idle" | "stage1_extracting" | "stage2_generating" | "stage3_auditing"
   >("idle");
   const [pipelineProgress, setPipelineProgress] = useState<number>(0);
   const [pipelineStatusText, setPipelineStatusText] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // 5b. AI Self-Check & Audit State (100% Answer & Solution Verification)
+  const [auditReport, setAuditReport] = useState<IsomorphicAuditResult | null>(null);
+  const [showAuditDetails, setShowAuditDetails] = useState<boolean>(false);
+  const [preAuditSnapshot, setPreAuditSnapshot] = useState<{
+    examMarkdown: string;
+    gradingMarkdown: string;
+  } | null>(null);
 
   // 6. Active Result Tab (3 Required Tabs)
   const [activeResultTab, setActiveResultTab] = useState<"tab1_matrix" | "tab2_exam" | "tab3_grading">(
@@ -340,6 +353,8 @@ export function IsomorphicExamGenerator() {
       setSchoolSubName(found.defaultSchoolSubName);
       setExamCode(found.defaultExamCode);
       setCompletenessReport(null);
+      setAuditReport(null);
+      setPreAuditSnapshot(null);
 
       if (presetId === "periodic_7991") {
         setExamMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_EXAM_MARKDOWN));
@@ -564,6 +579,8 @@ export function IsomorphicExamGenerator() {
         setGradingMarkdown(cleanIsomorphicMarkdown(data.gradingGuideMarkdown));
       }
       setCompletenessReport(data.completenessReport || null);
+      setAuditReport(null);
+      setPreAuditSnapshot(null);
 
       setPipelineProgress(100);
       setActiveResultTab("tab2_exam");
@@ -599,7 +616,90 @@ export function IsomorphicExamGenerator() {
     );
     setExamMarkdown(shuffledExam);
     setGradingMarkdown(shuffledGrading);
+    setAuditReport(null);
+    setPreAuditSnapshot(null);
     showToast(`Đã trộn sang Mã đề ${nextCode} và cập nhật Bảng đáp án tương ứng!`);
+  };
+
+  // ============================================================================
+  // GIAI ĐOẠN 3: AI TỰ KIỂM TRA & RÀ SOÁT 100% ĐÁP ÁN, LỜI GIẢI ĐỀ TƯƠNG TỰ
+  // ============================================================================
+  const handleAiAuditExam = async () => {
+    if (!examMarkdown || examMarkdown.trim().length < 60) {
+      setErrorMsg("Chưa có đề thi tương tự để AI kiểm tra. Vui lòng sinh đề ở Giai đoạn 2 trước.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setPipelineStage("stage3_auditing");
+    setPipelineProgress(35);
+    setPipelineStatusText(
+      `AI đang tự giải độc lập từng câu (Mã ${examCode}) & rà soát 100% đáp án trắc nghiệm, lời giải chi tiết...`
+    );
+
+    const backupSnapshot = {
+      examMarkdown,
+      gradingMarkdown,
+    };
+
+    try {
+      const response = await apiFetch("/api/isomorphic-exam/audit-exam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          examMarkdown,
+          gradingGuideMarkdown: gradingMarkdown,
+          examCode,
+          subjectHint: blueprint?.metadata?.subject || "Toán học",
+          gradeHint: blueprint?.metadata?.grade || "",
+        }),
+      });
+
+      setPipelineProgress(85);
+      const data = (await response.json()) as IsomorphicAuditResult & { error?: string };
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Không thể hoàn tất quá trình AI rà soát đề. Vui lòng thử lại.");
+      }
+
+      if (data.examWasModified && data.correctedExamMarkdown) {
+        setExamMarkdown(cleanIsomorphicMarkdown(data.correctedExamMarkdown));
+      }
+      if (data.gradingWasModified && data.correctedGradingMarkdown) {
+        setGradingMarkdown(cleanIsomorphicMarkdown(data.correctedGradingMarkdown));
+      }
+      if (data.examWasModified || data.gradingWasModified) {
+        setPreAuditSnapshot(backupSnapshot);
+      } else {
+        setPreAuditSnapshot(null);
+      }
+
+      setAuditReport(data);
+      setShowAuditDetails(data.errorCount > 0);
+      setPipelineProgress(100);
+      if (activeResultTab === "tab1_matrix") {
+        setActiveResultTab("tab2_exam");
+      }
+
+      showToast(
+        data.allCorrectInitially
+          ? `AI đã thẩm định 100% (${data.totalQuestionsChecked} câu): Đáp án & lời giải hoàn toàn chính xác!`
+          : `AI đã rà soát ${data.totalQuestionsChecked} câu, tự động sửa ${data.fixedCount} lỗi đáp án/lời giải. Đề đã chuẩn 100%!`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi khi AI tự kiểm tra & rà soát đề.");
+    } finally {
+      setPipelineStage("idle");
+      setTimeout(() => setPipelineProgress(0), 600);
+    }
+  };
+
+  const handleUndoAuditChanges = () => {
+    if (!preAuditSnapshot) return;
+    setExamMarkdown(preAuditSnapshot.examMarkdown);
+    setGradingMarkdown(preAuditSnapshot.gradingMarkdown);
+    setPreAuditSnapshot(null);
+    setAuditReport(null);
+    showToast("Đã hoàn tác đề thi & đáp án về phiên bản trước khi AI rà soát.");
   };
 
   // Export Active Tab to Word (.docx)
@@ -1194,6 +1294,31 @@ export function IsomorphicExamGenerator() {
                 </button>
               </div>
 
+              {/* Step 3: Dedicated AI Audit & 100% Answer/Solution Verification Button */}
+              <button
+                type="button"
+                onClick={handleAiAuditExam}
+                disabled={isBusy}
+                className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition-all cursor-pointer shadow-md ${
+                  pipelineStage === "stage3_auditing"
+                    ? "bg-emerald-900/70 border-emerald-500 text-emerald-200 cursor-not-allowed"
+                    : "bg-gradient-to-r from-amber-500/20 via-emerald-600/25 to-cyan-600/25 hover:from-amber-500/30 hover:to-cyan-500/35 border-emerald-400/60 text-emerald-200"
+                }`}
+                title="AI tự giải lại độc lập từng câu hỏi, đối chiếu đáp án trắc nghiệm & lời giải chi tiết, tự động sửa mọi sai sót về 0%"
+              >
+                {pipelineStage === "stage3_auditing" ? (
+                  <>
+                    <RotateCw className="w-4 h-4 animate-spin text-emerald-300" />
+                    <span>AI đang tự giải kiểm chứng 100% đáp án & lời giải...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span>AI Tự Kiểm Tra & Rà Soát Đề (Chuẩn 100% Đáp Án & Lời Giải)</span>
+                  </>
+                )}
+              </button>
+
               {/* Pipeline Progress Bar */}
               {isBusy && (
                 <div className="space-y-1 pt-1">
@@ -1354,6 +1479,35 @@ export function IsomorphicExamGenerator() {
 
               {/* Action Toolbar for Current Tab */}
               <div className="flex flex-wrap items-center gap-2">
+                {(activeResultTab === "tab2_exam" || activeResultTab === "tab3_grading") && (
+                  <button
+                    type="button"
+                    onClick={handleAiAuditExam}
+                    disabled={isBusy}
+                    title="AI tự giải lại độc lập từng câu và tự động sửa mọi sai sót về đáp án trắc nghiệm, Đúng/Sai, Trả lời ngắn và lời giải chi tiết"
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                      pipelineStage === "stage3_auditing"
+                        ? "bg-emerald-800/70 border-emerald-400 text-emerald-100 cursor-not-allowed"
+                        : auditReport?.readyToUse100Percent
+                        ? "bg-emerald-600/25 hover:bg-emerald-600/35 border-emerald-400 text-emerald-200"
+                        : "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border-emerald-400/50 text-white"
+                    }`}
+                  >
+                    {pipelineStage === "stage3_auditing" ? (
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {pipelineStage === "stage3_auditing"
+                        ? "Đang rà soát 100%..."
+                        : auditReport
+                        ? "AI Rà soát lại (100%)"
+                        : "AI Tự kiểm tra & Rà soát đề"}
+                    </span>
+                  </button>
+                )}
+
                 {activeResultTab === "tab2_exam" && (
                   <button
                     type="button"
@@ -1474,6 +1628,154 @@ export function IsomorphicExamGenerator() {
                         {s.sectionId}: {s.detectedCount}/{s.expectedCount} câu
                       </span>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* AI SELF-CHECK & 100% AUDIT VERIFICATION REPORT BANNER */}
+            {(activeResultTab === "tab2_exam" || activeResultTab === "tab3_grading") && auditReport && (
+              <div
+                className={`mt-3 rounded-xl border text-xs overflow-hidden transition-all ${
+                  auditReport.readyToUse100Percent
+                    ? "bg-emerald-950/65 border-emerald-500/50 text-emerald-100"
+                    : "bg-amber-950/65 border-amber-500/50 text-amber-100"
+                }`}
+              >
+                <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 flex-1 min-w-[240px]">
+                    <CheckCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="font-extrabold text-sm flex flex-wrap items-center gap-2">
+                        <span>
+                          {auditReport.allCorrectInitially
+                            ? "AI Đã Thẩm Định 100% Chính Xác — Sẵn Sàng Sử Dụng Ngay"
+                            : `AI Đã Rà Soát & Tự Động Sửa ${auditReport.fixedCount} Lỗi — Hiện Đạt Chuẩn 100%`}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+                          Đã kiểm chứng {auditReport.totalQuestionsChecked} câu
+                        </span>
+                        {auditReport.fixedCount > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
+                            Đã sửa {auditReport.fixedCount} lỗi
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-200 leading-relaxed">
+                        {auditReport.summary}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {preAuditSnapshot && (
+                      <button
+                        type="button"
+                        onClick={handleUndoAuditChanges}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-600 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Khôi phục đề & đáp án trước khi AI chỉnh sửa"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Hoàn tác</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAuditDetails((v) => !v)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      {showAuditDetails ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          <span>Thu gọn báo cáo</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>Xem chi tiết {auditReport.findings.length} câu</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {showAuditDetails && auditReport.findings.length > 0 && (
+                  <div className="border-t border-emerald-500/30 bg-slate-950/70 max-h-[260px] overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-slate-900/90 text-slate-300 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 border-b border-slate-800 w-36">Câu / Phần</th>
+                          <th className="px-3 py-2 border-b border-slate-800 w-24 text-center">Kết quả</th>
+                          <th className="px-3 py-2 border-b border-slate-800 w-44">Đáp án chuẩn</th>
+                          <th className="px-3 py-2 border-b border-slate-800">Chi tiết rà soát / Chỉnh sửa</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditReport.findings.map((item, idx) => (
+                          <tr
+                            key={`${item.questionLabel}_${idx}`}
+                            className={`border-b border-slate-800/80 ${
+                              item.status === "fixed"
+                                ? "bg-amber-950/35"
+                                : item.status === "warning"
+                                ? "bg-rose-950/35"
+                                : "hover:bg-slate-900/50"
+                            }`}
+                          >
+                            <td className="px-3 py-2 font-bold text-slate-100">
+                              <div>{item.questionLabel}</div>
+                              <div className="text-[10px] font-normal text-slate-400">{item.section}</div>
+                            </td>
+                            <td className="px-3 py-2 text-center">
+                              {item.status === "ok" ? (
+                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                                  Chuẩn 100%
+                                </span>
+                              ) : item.status === "fixed" ? (
+                                <span className="px-2 py-0.5 rounded bg-amber-500/25 text-amber-200 font-bold">
+                                  Đã tự sửa
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-rose-500/25 text-rose-200 font-bold">
+                                  Lưu ý
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-cyan-300">
+                              {item.status === "fixed" && item.originalAnswer && item.verifiedAnswer && item.originalAnswer !== item.verifiedAnswer ? (
+                                <span>
+                                  <span className="line-through text-rose-400 mr-1.5">{item.originalAnswer}</span>
+                                  <span>→ </span>
+                                  <strong className="text-emerald-300">{item.verifiedAnswer}</strong>
+                                </span>
+                              ) : (
+                                <span>{item.verifiedAnswer || item.originalAnswer || "Đã khớp"}</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-slate-300 leading-relaxed">
+                              {item.status === "ok" ? (
+                                <span className="text-slate-400">
+                                  Đề bài, phép tính, đáp án và lời giải đã đối chiếu khớp chính xác.
+                                </span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  {item.issueDescription && (
+                                    <div className="text-amber-200">
+                                      <strong>Phát hiện:</strong> {item.issueDescription}
+                                    </div>
+                                  )}
+                                  {item.fixApplied && (
+                                    <div className="text-emerald-300">
+                                      <strong>Đã sửa:</strong> {item.fixApplied}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>

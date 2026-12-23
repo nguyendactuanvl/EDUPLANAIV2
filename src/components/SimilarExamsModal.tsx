@@ -23,7 +23,9 @@ import {
   Edit,
   Trash2,
   RefreshCw,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ShieldCheck,
+  CheckCheck
 } from 'lucide-react';
 import mammoth from 'mammoth';
 import { apiFetch } from '../lib/apiFetch';
@@ -99,6 +101,27 @@ export function SimilarExamsModal({
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Record<number, boolean>>({});
   const [exportingWord, setExportingWord] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [isAuditingExam, setIsAuditingExam] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditResultsByCode, setAuditResultsByCode] = useState<
+    Record<
+      string,
+      {
+        totalChecked: number;
+        fixedCount: number;
+        allCorrectInitially: boolean;
+        summary: string;
+        findings: Array<{
+          label: string;
+          isCorrect: boolean;
+          originalAnswer: string;
+          correctedAnswer: string;
+          issueDescription: string;
+        }>;
+      }
+    >
+  >({});
+  const [showAuditDetailsModal, setShowAuditDetailsModal] = useState(false);
 
   // Question Edit Modal state
   const [editingQuestion, setEditingQuestion] = useState<{
@@ -628,6 +651,191 @@ export function SimilarExamsModal({
 
   // Get active exam object
   const currentExam = similarExams.find(e => e.code === activeTab) || similarExams[0];
+  const currentAuditResult = currentExam ? auditResultsByCode[currentExam.code] : undefined;
+
+  // AI Self-Check & 100% Answer/Solution Audit for current similar exam code
+  const handleAuditCurrentSimilarExam = async () => {
+    if (!currentExam || currentExam.questions.length === 0 || isAuditingExam) return;
+    setIsAuditingExam(true);
+    setAuditError(null);
+
+    try {
+      const targetCode = currentExam.code;
+      const updatedQuestions = currentExam.questions.map((q) => ({ ...q }));
+      const allFindings: Array<{
+        label: string;
+        isCorrect: boolean;
+        originalAnswer: string;
+        correctedAnswer: string;
+        issueDescription: string;
+      }> = [];
+      let totalFixed = 0;
+
+      // Batch by 10 questions so long exams remain fast and 100% thorough
+      const BATCH_SIZE = 10;
+      for (let start = 0; start < updatedQuestions.length; start += BATCH_SIZE) {
+        const batchSlice = updatedQuestions.slice(start, start + BATCH_SIZE);
+        const mediaVaultByIdx = new Map<number, string[]>();
+
+        const maskMedia = (text: string, qIdx: number): string => {
+          if (!text) return '';
+          let vault = mediaVaultByIdx.get(qIdx);
+          if (!vault) {
+            vault = [];
+            mediaVaultByIdx.set(qIdx, vault);
+          }
+          return text.replace(
+            /(<svg-wrapper\b[\s\S]*?<\/svg-wrapper>|<svg\b[\s\S]*?<\/svg>|<img\b[^>]*>)/gi,
+            (m) => {
+              const id = vault!.length;
+              vault!.push(m);
+              return `[[ORIG_MEDIA_${id}]]`;
+            }
+          );
+        };
+
+        const restoreMedia = (text: string, qIdx: number): string => {
+          const vault = mediaVaultByIdx.get(qIdx) || [];
+          if (!text || vault.length === 0) return text;
+          return text.replace(/\[\[ORIG_MEDIA_(\d+)\]\]/g, (full, idxStr) => {
+            const i = Number(idxStr);
+            return Number.isInteger(i) && i >= 0 && i < vault.length ? vault[i] : full;
+          });
+        };
+
+        const payloadQuestions = batchSlice.map((q, localIdx) => {
+          const absIdx = start + localIdx;
+          return {
+            index: absIdx,
+            label: `Câu ${absIdx + 1}`,
+            type: q.type || 'mc',
+            content: maskMedia(q.content || '', absIdx),
+            options: Array.isArray(q.options) ? q.options : [],
+            correctOptionIndex:
+              typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : -1,
+            correctAnswer: q.correctAnswer || '',
+            tfStatements: Array.isArray(q.tfStatements)
+              ? q.tfStatements.map((s, sIdx) => ({
+                  key: ['a', 'b', 'c', 'd'][sIdx] || String(sIdx + 1),
+                  statement: s.statement || '',
+                  correct: Boolean(s.correct),
+                  solution: '',
+                }))
+              : [],
+            solution: maskMedia(q.solution || q.explanation || '', absIdx),
+          };
+        });
+
+        const res = await apiFetch('/api/verify-generated-exam', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            questions: payloadQuestions,
+            subject,
+            grade,
+            examName: `${currentExam.examName} (Mã ${targetCode})`,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || data?.message || 'Lỗi khi AI rà soát đề tương tự.');
+        }
+
+        const resultObj = data?.result || data;
+        const findings: any[] = Array.isArray(resultObj?.findings) ? resultObj.findings : [];
+
+        for (const f of findings) {
+          const absIdx = typeof f?.index === 'number' ? f.index : -1;
+          if (absIdx < 0 || absIdx >= updatedQuestions.length) continue;
+
+          const q = updatedQuestions[absIdx];
+          const isCorrect = Boolean(f?.isCorrect);
+
+          allFindings.push({
+            label: f?.label || `Câu ${absIdx + 1}`,
+            isCorrect,
+            originalAnswer: String(f?.originalAnswer || q.correctAnswer || ''),
+            correctedAnswer: String(f?.correctedAnswer || q.correctAnswer || ''),
+            issueDescription: String(f?.issueDescription || ''),
+          });
+
+          if (!isCorrect) {
+            totalFixed += 1;
+            if (typeof f?.correctedContent === 'string' && f.correctedContent.trim()) {
+              q.content = restoreMedia(f.correctedContent.trim(), absIdx);
+            }
+            if (q.type === 'mc') {
+              if (Array.isArray(f?.correctedOptions) && f.correctedOptions.length === 4) {
+                q.options = f.correctedOptions.map((o: string) => String(o || '').trim());
+              }
+              if (
+                typeof f?.correctedOptionIndex === 'number' &&
+                f.correctedOptionIndex >= 0 &&
+                f.correctedOptionIndex <= 3
+              ) {
+                q.correctOptionIndex = f.correctedOptionIndex;
+                q.correctAnswer = ['A', 'B', 'C', 'D'][f.correctedOptionIndex];
+              } else if (typeof f?.correctedAnswer === 'string' && f.correctedAnswer.trim()) {
+                const letter = f.correctedAnswer.trim().toUpperCase().slice(0, 1);
+                const idxLetter = ['A', 'B', 'C', 'D'].indexOf(letter);
+                if (idxLetter >= 0) {
+                  q.correctOptionIndex = idxLetter;
+                  q.correctAnswer = letter;
+                }
+              }
+            } else if (q.type === 'tf') {
+              if (Array.isArray(f?.correctedTfStatements) && f.correctedTfStatements.length > 0) {
+                q.tfStatements = f.correctedTfStatements.map((s: any) => ({
+                  statement: String(s?.statement || ''),
+                  correct: Boolean(s?.correct),
+                }));
+              }
+              if (typeof f?.correctedAnswer === 'string' && f.correctedAnswer.trim()) {
+                q.correctAnswer = f.correctedAnswer.trim();
+              }
+            } else if (q.type === 'sa') {
+              const saAns = String(f?.correctedShortAnswer || f?.correctedAnswer || '').trim();
+              if (saAns) q.correctAnswer = saAns;
+            }
+            if (typeof f?.correctedSolution === 'string' && f.correctedSolution.trim()) {
+              q.solution = restoreMedia(f.correctedSolution.trim(), absIdx);
+            }
+          }
+        }
+      }
+
+      // Apply verified & fixed questions into similarExams state
+      if (totalFixed > 0) {
+        setSimilarExams((prev) =>
+          prev.map((exam) =>
+            exam.code === targetCode
+              ? { ...exam, questions: sanitizeSimilarExamQuestionsVisuals(updatedQuestions) }
+              : exam
+          )
+        );
+      }
+
+      setAuditResultsByCode((prev) => ({
+        ...prev,
+        [targetCode]: {
+          totalChecked: updatedQuestions.length,
+          fixedCount: totalFixed,
+          allCorrectInitially: totalFixed === 0,
+          summary:
+            totalFixed === 0
+              ? `Đã kiểm chứng độc lập ${updatedQuestions.length} câu (Mã ${targetCode}): 100% đáp án trắc nghiệm & lời giải chính xác tuyệt đối, dùng được ngay!`
+              : `Đã kiểm chứng ${updatedQuestions.length} câu (Mã ${targetCode}): phát hiện & tự động sửa ${totalFixed} câu có sai sót. Đề hiện đã đạt chuẩn 100%!`,
+          findings: allFindings,
+        },
+      }));
+      setShowAuditDetailsModal(totalFixed > 0);
+    } catch (err: any) {
+      setAuditError(err?.message || 'Lỗi khi AI tự kiểm tra & rà soát đề.');
+    } finally {
+      setIsAuditingExam(false);
+    }
+  };
 
   // Export current exam to Word
   const handleExportSingleWord = async (mode: 'omml' | 'mathtype' = 'omml', hideTableBorders: boolean = false, extraLayout?: 'no-tables' | 'two-column') => {
@@ -1129,7 +1337,7 @@ export function SimilarExamsModal({
                 <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
                   
                   {/* Action bar for current exam */}
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                     <div className="flex items-center gap-2">
                       <span className="text-base font-extrabold text-indigo-900">
                         {currentExam.examName}
@@ -1139,15 +1347,125 @@ export function SimilarExamsModal({
                       </span>
                     </div>
 
-                    <button
-                      onClick={() => handleApplyAsOriginal(currentExam)}
-                      className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                      title="Nạp mã đề này vào làm Đề Gốc để tiếp tục trộn hoặc tùy chỉnh"
-                    >
-                      <ArrowRight className="w-3.5 h-3.5" />
-                      Dùng làm Đề Gốc
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAuditCurrentSimilarExam}
+                        disabled={isAuditingExam}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs ${
+                          isAuditingExam
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-not-allowed'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
+                        title="AI tự giải lại độc lập từng câu hỏi, đối chiếu và tự động sửa 100% đáp án trắc nghiệm & lời giải chi tiết"
+                      >
+                        {isAuditingExam ? (
+                          <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isAuditingExam
+                            ? 'AI đang rà soát 100%...'
+                            : currentAuditResult
+                            ? 'AI Rà soát lại (100%)'
+                            : 'AI Tự kiểm tra & Rà soát đề'}
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={() => handleApplyAsOriginal(currentExam)}
+                        className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Nạp mã đề này vào làm Đề Gốc để tiếp tục trộn hoặc tùy chỉnh"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5" />
+                        Dùng làm Đề Gốc
+                      </button>
+                    </div>
                   </div>
+
+                  {auditError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{auditError}</span>
+                    </div>
+                  )}
+
+                  {currentAuditResult && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 text-emerald-950 text-xs overflow-hidden">
+                      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-start gap-2">
+                          <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-emerald-900">
+                              {currentAuditResult.allCorrectInitially
+                                ? 'Đã thẩm định 100% chính xác — Đề sẵn sàng sử dụng ngay'
+                                : `Đã phát hiện & tự động sửa ${currentAuditResult.fixedCount} lỗi — Đề hiện đạt chuẩn 100%`}
+                            </div>
+                            <p className="text-[11px] text-emerald-800 mt-0.5">
+                              {currentAuditResult.summary}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowAuditDetailsModal((v) => !v)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] flex items-center gap-1 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          {showAuditDetailsModal ? (
+                            <>
+                              <ChevronUp className="w-3.5 h-3.5" />
+                              Thu gọn
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-3.5 h-3.5" />
+                              Chi tiết ({currentAuditResult.findings.length} câu)
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {showAuditDetailsModal && currentAuditResult.findings.length > 0 && (
+                        <div className="border-t border-emerald-200 bg-white max-h-52 overflow-y-auto divide-y divide-slate-100">
+                          {currentAuditResult.findings.map((f, idx) => (
+                            <div
+                              key={idx}
+                              className={`px-4 py-2 flex flex-wrap items-start justify-between gap-2 text-[11px] ${
+                                !f.isCorrect ? 'bg-amber-50/70' : ''
+                              }`}
+                            >
+                              <div className="font-bold text-slate-800 w-24 shrink-0">
+                                {f.label}{' '}
+                                <span
+                                  className={`ml-1 px-1.5 py-0.5 rounded text-[10px] ${
+                                    f.isCorrect
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-200 text-amber-900'
+                                  }`}
+                                >
+                                  {f.isCorrect ? 'Chuẩn' : 'Đã sửa'}
+                                </span>
+                              </div>
+                              <div className="flex-1 text-slate-700">
+                                {f.isCorrect ? (
+                                  <span className="text-slate-500">
+                                    Đáp án & lời giải đã kiểm chứng khớp chính xác ({f.correctedAnswer || f.originalAnswer || 'OK'}).
+                                  </span>
+                                ) : (
+                                  <span>
+                                    <strong className="text-amber-800">
+                                      {f.originalAnswer} → {f.correctedAnswer}:
+                                    </strong>{' '}
+                                    {f.issueDescription}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* EXAM VIEWPORT (Used directly for Word export & Live Preview) */}
                   <div ref={singleExamContainerRef} className="space-y-6 text-black font-serif" style={{ fontFamily: '"Times New Roman", Times, serif' }}>

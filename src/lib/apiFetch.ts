@@ -1009,6 +1009,7 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/explain-mistake',
   '/api/isomorphic-exam/extract-blueprint',
   '/api/isomorphic-exam/generate-exam',
+  '/api/isomorphic-exam/audit-exam',
   '/api/on-thi-tn-thpt/generate',
 ]);
 

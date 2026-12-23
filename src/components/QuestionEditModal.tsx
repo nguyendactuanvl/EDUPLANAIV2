@@ -432,10 +432,10 @@ export const QuestionEditModal: React.FC<QuestionEditModalProps> = ({
                 type="button"
                 onClick={() => setShowCalculator(true)}
                 className="px-2.5 py-1 text-xs font-bold rounded-lg border shadow-2xs flex items-center gap-1 cursor-pointer transition-colors bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-300"
-                title="Mở máy tính Casio fx-580VN X"
+                title="Mở máy tính EduPlan AI"
               >
                 <Calculator className="w-3.5 h-3.5" />
-                <span>Máy tính</span>
+                <span>Máy tính EduPlan AI</span>
               </button>
               <button
                 type="button"
