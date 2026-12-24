@@ -122,6 +122,7 @@ export type ProvincialTemplateId =
   | "prov_sl_2026_van12_ck1"
   | "prov_bn_2026_toan11_ck1"
   | "prov_bn_2026_toan12_ck1"
+  | "prov_hue_vl_2026_toan10_ck1"
   | "prov_hue_vl_2026_toan11_ck1";
 
 export interface MatrixCellSpec {
