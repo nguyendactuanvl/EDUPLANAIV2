@@ -59,6 +59,19 @@ import {
   resolveRedrawnFigureToSvg,
   sanitizeAuditApiResponse,
 } from "../lib/pdfVisualRedrawAudit";
+import {
+  buildExerciseDevelopPrompt,
+  buildExerciseDevelopSystemInstruction,
+  buildExerciseRegenerateSinglePrompt,
+  buildExerciseOcrPrompt,
+  normalizeExerciseLatex,
+  normalizeDevelopedExercisesPayload,
+  normalizeRegeneratedExercisePayload,
+  FORMAT_2018_LABELS,
+  ExerciseDevMode,
+  TargetFormat2018,
+  CognitiveLevel,
+} from "../lib/exerciseDeveloperPrompts";
 
 let mammothPromise: Promise<any> | null = null;
 async function getMammoth() {
@@ -10661,6 +10674,311 @@ BỔ SUNG TUYỆT ĐỐI:
     });
   } catch (error: any) {
     console.error("[On Thi TN THPT Generate Error]:", error);
+    return handleAiError(error, req, res);
+  }
+});
+
+// ============================================================================
+// MODULE: PHÁT TRIỂN BÀI TẬP (OCR + GENERATE + REGENERATE SINGLE)
+// ============================================================================
+app.post("/api/exercise-developer/ocr", async (req, res) => {
+  try {
+    const { imageBase64 = "", mimeType = "image/png" } = req.body || {};
+    const cleanedBase64 = String(imageBase64 || "")
+      .replace(/^data:[^;]+;base64,/, "")
+      .trim();
+
+    if (!cleanedBase64) {
+      return res.status(400).json({ error: "Vui lòng cung cấp hình ảnh bài tập để nhận diện." });
+    }
+
+    const safeMime = /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(mimeType))
+      ? String(mimeType).toLowerCase() === "image/jpg"
+        ? "image/jpeg"
+        : String(mimeType).toLowerCase()
+      : "image/png";
+
+    const response = await generateWithFallback(req, {
+      preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
+            { text: buildExerciseOcrPrompt() },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: `Bạn là hệ thống OCR Toán học và Khoa học chính xác tuyệt đối.\n${MATH_FORMATTING_RULES}`,
+        maxOutputTokens: 8192,
+      },
+    });
+
+    const extractedText = normalizeExerciseLatex(String(response?.text || "").trim());
+    if (!extractedText) {
+      return res.status(502).json({ error: "Không thể trích xuất nội dung từ ảnh. Vui lòng thử ảnh rõ nét hơn." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      extractedText,
+    });
+  } catch (error: any) {
+    console.error("[Exercise Developer OCR Error]:", error);
+    return handleAiError(error, req, res);
+  }
+});
+
+app.post("/api/exercise-developer/generate", async (req, res) => {
+  try {
+    const {
+      sourceExercise = "",
+      mode = "similar",
+      targetFormat = "mc4",
+      targetCognitiveLevel = "VD",
+      quantity = 3,
+      preferNiceNumbers = true,
+      includeSolution = true,
+      includeTransformationNote = true,
+      customInstruction = "",
+    } = req.body || {};
+
+    if (!String(sourceExercise || "").trim()) {
+      return res.status(400).json({ error: "Vui lòng nhập hoặc tải ảnh bài tập gốc trước khi phát triển." });
+    }
+
+    const safeMode = (
+      ["similar", "convert_format", "cognitive_level", "real_world_stem", "scaffolding"].includes(mode)
+        ? mode
+        : "similar"
+    ) as ExerciseDevMode;
+    const safeFormat = (["mc4", "tf4", "sa"].includes(targetFormat) ? targetFormat : "mc4") as TargetFormat2018;
+    const safeLevel = (["NB", "TH", "VD", "VDC"].includes(targetCognitiveLevel)
+      ? targetCognitiveLevel
+      : "VD") as CognitiveLevel;
+    const safeQty = Math.max(1, Math.min(10, Math.round(Number(quantity) || 3)));
+
+    const promptText = buildExerciseDevelopPrompt({
+      sourceExercise: String(sourceExercise),
+      mode: safeMode,
+      targetFormat: safeFormat,
+      targetCognitiveLevel: safeLevel,
+      quantity: safeQty,
+      preferNiceNumbers: Boolean(preferNiceNumbers),
+      includeSolution: Boolean(includeSolution),
+      includeTransformationNote: Boolean(includeTransformationNote),
+      customInstruction: String(customInstruction || ""),
+    });
+
+    const systemInstruction = buildExerciseDevelopSystemInstruction(MATH_FORMATTING_RULES);
+
+    const response = await generateWithFallback(req, {
+      preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: [{ role: "user", parts: [{ text: promptText }] }],
+      config: {
+        systemInstruction,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            analysis: {
+              type: Type.OBJECT,
+              properties: {
+                subject: { type: Type.STRING },
+                grade: { type: Type.STRING },
+                topic: { type: Type.STRING },
+                level: { type: Type.STRING },
+              },
+              required: ["subject", "grade", "topic", "level"],
+            },
+            exercises: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  draftVerification: {
+                    type: Type.STRING,
+                    description:
+                      "Nháp nội bộ (không hiển thị): tự chọn số liệu, giải chi tiết từ đầu đến cuối, kiểm tra nghiệm và chốt đáp số khớp 100% TRƯỚC KHI viết question/options/answer/solution.",
+                  },
+                  id: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                  format: { type: Type.STRING },
+                  question: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  answer: { type: Type.STRING },
+                  solution: { type: Type.STRING },
+                  transformationNote: { type: Type.STRING },
+                },
+                required: [
+                  "draftVerification",
+                  "id",
+                  "title",
+                  "format",
+                  "question",
+                  "options",
+                  "answer",
+                  "solution",
+                  "transformationNote",
+                ],
+              },
+            },
+          },
+          required: ["analysis", "exercises"],
+        },
+        maxOutputTokens: 65536,
+      },
+    });
+
+    const rawText = String(response?.text || "").trim();
+    if (!rawText) {
+      return res.status(502).json({ error: "AI không trả về dữ liệu bài tập. Vui lòng thử lại." });
+    }
+
+    const fallbackFormat =
+      safeMode === "convert_format"
+        ? FORMAT_2018_LABELS[safeFormat]
+        : safeMode === "scaffolding"
+        ? "Phân rã dẫn dắt (Scaffolding)"
+        : "Tự luận";
+
+    const result = normalizeDevelopedExercisesPayload(rawText, fallbackFormat);
+    if (result.exercises.length === 0) {
+      return res.status(502).json({ error: "Không trích xuất được danh sách bài tập hợp lệ. Vui lòng thử lại." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error: any) {
+    console.error("[Exercise Developer Generate Error]:", error);
+    return handleAiError(error, req, res);
+  }
+});
+
+app.post("/api/exercise-developer/regenerate", async (req, res) => {
+  try {
+    const {
+      sourceExercise = "",
+      mode = "similar",
+      targetFormat = "mc4",
+      targetCognitiveLevel = "VD",
+      preferNiceNumbers = true,
+      includeSolution = true,
+      includeTransformationNote = true,
+      customInstruction = "",
+      exerciseIndex = 0,
+      existingExercises = [],
+      analysis = null,
+    } = req.body || {};
+
+    if (!String(sourceExercise || "").trim()) {
+      return res.status(400).json({ error: "Thiếu nội dung bài tập gốc." });
+    }
+
+    const safeMode = (
+      ["similar", "convert_format", "cognitive_level", "real_world_stem", "scaffolding"].includes(mode)
+        ? mode
+        : "similar"
+    ) as ExerciseDevMode;
+    const safeFormat = (["mc4", "tf4", "sa"].includes(targetFormat) ? targetFormat : "mc4") as TargetFormat2018;
+    const safeLevel = (["NB", "TH", "VD", "VDC"].includes(targetCognitiveLevel)
+      ? targetCognitiveLevel
+      : "VD") as CognitiveLevel;
+    const safeIndex = Math.max(0, Math.round(Number(exerciseIndex) || 0));
+
+    const promptText = buildExerciseRegenerateSinglePrompt({
+      sourceExercise: String(sourceExercise),
+      mode: safeMode,
+      targetFormat: safeFormat,
+      targetCognitiveLevel: safeLevel,
+      preferNiceNumbers: Boolean(preferNiceNumbers),
+      includeSolution: Boolean(includeSolution),
+      includeTransformationNote: Boolean(includeTransformationNote),
+      customInstruction: String(customInstruction || ""),
+      exerciseIndex: safeIndex,
+      existingExercises: Array.isArray(existingExercises) ? existingExercises : [],
+      analysis: analysis || null,
+    });
+
+    const systemInstruction = buildExerciseDevelopSystemInstruction(MATH_FORMATTING_RULES);
+
+    const response = await generateWithFallback(req, {
+      preferredModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: [{ role: "user", parts: [{ text: promptText }] }],
+      config: {
+        systemInstruction,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            exercise: {
+              type: Type.OBJECT,
+              properties: {
+                draftVerification: {
+                  type: Type.STRING,
+                  description:
+                    "Nháp nội bộ (không hiển thị): tự chọn số liệu, giải chi tiết từ đầu đến cuối và kiểm tra đáp số khớp 100% TRƯỚC KHI viết question/options/answer/solution.",
+                },
+                id: { type: Type.STRING },
+                title: { type: Type.STRING },
+                format: { type: Type.STRING },
+                question: { type: Type.STRING },
+                options: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                answer: { type: Type.STRING },
+                solution: { type: Type.STRING },
+                transformationNote: { type: Type.STRING },
+              },
+              required: [
+                "draftVerification",
+                "id",
+                "title",
+                "format",
+                "question",
+                "options",
+                "answer",
+                "solution",
+                "transformationNote",
+              ],
+            },
+          },
+          required: ["exercise"],
+        },
+        maxOutputTokens: 16384,
+      },
+    });
+
+    const rawText = String(response?.text || "").trim();
+    if (!rawText) {
+      return res.status(502).json({ error: "AI không trả về bài tập thay thế. Vui lòng thử lại." });
+    }
+
+    const fallbackFormat =
+      safeMode === "convert_format"
+        ? FORMAT_2018_LABELS[safeFormat]
+        : safeMode === "scaffolding"
+        ? "Phân rã dẫn dắt (Scaffolding)"
+        : "Tự luận";
+
+    const exercise = normalizeRegeneratedExercisePayload(rawText, safeIndex, fallbackFormat);
+    if (!exercise.question) {
+      return res.status(502).json({ error: "Không nhận được câu hỏi hợp lệ từ AI." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      exercise,
+    });
+  } catch (error: any) {
+    console.error("[Exercise Developer Regenerate Error]:", error);
     return handleAiError(error, req, res);
   }
 });

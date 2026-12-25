@@ -2,7 +2,7 @@ import {
   Trophy, BookOpen, Calendar, FileText, Sparkles, Clock,
   ClipboardList, FileEdit, FileCheck, Award,
   Calculator, HelpCircle, Sun, Moon, GraduationCap,
-  Dna, Zap, Shuffle, FlaskConical, Languages, Bot, Target, BookOpenCheck, Phone
+  Dna, Zap, Shuffle, FlaskConical, Languages, Bot, Target, BookOpenCheck, Phone, Wand2
 } from "lucide-react";
 import { cn } from "../lib/cn";
 
@@ -44,6 +44,7 @@ export function Sidebar({
         { id: "edu_ai_assistant", code: "00", label: "Trợ lí Giáo dục AI THPT", icon: Bot },
         { id: "worksheets", code: "01", label: "Phiếu học tập", icon: ClipboardList },
         { id: "exercise", code: "02", label: "Giải bài tập", icon: Sparkles },
+        { id: "exercise_developer", code: "2b", label: "Phát triển bài tập", icon: Wand2 },
         { id: "pdf2word", code: "03", label: "Chuyển PDF sang Word", icon: FileEdit },
         { id: "exam_shuffler", code: "04", label: "Khảo thí & Chấm OMR", icon: Shuffle },
         { id: "exam", code: "05", label: "Tạo & Trộn đề (Ma trận)", icon: FileCheck },

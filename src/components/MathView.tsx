@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
-import { normalizeMathText, preprocessMathText, cleanMathAndUnwrapHeadings, rehypeSanitizeEventHandlers, cleanProps, sanitizeSvgOrHtmlForReact, protectHtmlMediaTags, restoreHtmlMediaTags } from '../lib/globalMath';
+import { normalizeMathText, preprocessMathText, cleanMathAndUnwrapHeadings, cleanInnerMathLatex, rehypeSanitizeEventHandlers, cleanProps, sanitizeSvgOrHtmlForReact, protectHtmlMediaTags, restoreHtmlMediaTags } from '../lib/globalMath';
 import { convertBbtTableToSvg, unflattenMarkdownTables } from '../lib/bbtRenderer';
 import { TikzRenderer, getTikzSvg, extractLocalQuestionContext } from './TikzRenderer';
 import { typesetMathJax, safeMarkdownUrlTransform } from './MarkdownRenderer';
@@ -153,7 +153,7 @@ const REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSaniti
     const codeStr = String(children || '').replace(/\n$/, '');
     const isMath = className && (className.includes('math') || className.includes('language-math'));
     if (isMath) {
-      const cleanMath = codeStr.replace(/^\$+|\$+$/g, '').trim();
+      const cleanMath = cleanInnerMathLatex(codeStr.replace(/^\$+|\$+$/g, '').trim());
       const isDisplay = className.includes('math-display');
       return isDisplay ? (
         <div key={cleanMath} className="math-display my-2.5 text-center font-serif overflow-x-auto" data-latex={cleanMath}>
@@ -235,7 +235,7 @@ const REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSaniti
     span: ({ node, children, className, ...props }: any) => {
       if (className && className.includes('math-inline')) {
         const text = String(children || '').trim();
-        const cleanMath = text.replace(/^\$+|\$+$/g, '').trim();
+        const cleanMath = cleanInnerMathLatex(text.replace(/^\$+|\$+$/g, '').trim());
         return (
           <span key={cleanMath} className="math-inline font-serif" data-latex={cleanMath} {...cleanProps(props)}>
             {`$${cleanMath}$`}

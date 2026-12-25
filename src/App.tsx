@@ -66,6 +66,7 @@ const GraduationReviewPlanner = safeLazy(() => import('./features/graduationRevi
 const IsomorphicExamGenerator = safeLazy(() => import('./features/isomorphicExam/IsomorphicExamGenerator.tsx'), "IsomorphicExamGenerator");
 const StudyGuideMatrixPage = safeLazy(() => import('./pages/StudyGuideMatrixPage.tsx'), "StudyGuideMatrixPage");
 const OnThiTNTHPTModule = safeLazy(() => import('./components/OnThiTNTHPTModule.tsx'), "OnThiTNTHPTModule");
+const ExerciseDeveloper = safeLazy(() => import('./components/ExerciseDeveloper.tsx'), "ExerciseDeveloper");
 const SettingsModal = safeLazy(() => import("./components/SettingsModal.tsx"), "SettingsModal");
 const UserGuideModal = safeLazy(() => import("./components/UserGuideModal.tsx"), "UserGuideModal");
 
@@ -403,6 +404,7 @@ export default function App() {
               {activeTab === "on_thi_tn_thpt" && <OnThiTNTHPTModule />}
               {activeTab === "worksheets" && <Worksheets />}
               {activeTab === "exercise" && <ExerciseSolver />}
+              {activeTab === "exercise_developer" && <ExerciseDeveloper />}
               {activeTab === "math_tools" && <MathTools />}
               {(activeTab === "physics" || activeTab === "physics_toolkit") && <SubjectHubWorkspace initialSubject="physics" />}
               {(activeTab === "chemistry" || activeTab === "chemistry_toolkit") && <SubjectHubWorkspace initialSubject="chemistry" />}

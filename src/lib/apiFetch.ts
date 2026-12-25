@@ -1011,6 +1011,9 @@ const CLIENT_AI_ROUTES = new Set([
   '/api/isomorphic-exam/generate-exam',
   '/api/isomorphic-exam/audit-exam',
   '/api/on-thi-tn-thpt/generate',
+  '/api/exercise-developer/ocr',
+  '/api/exercise-developer/generate',
+  '/api/exercise-developer/regenerate',
 ]);
 
 function isKnownClientAiRoute(url: string): boolean {

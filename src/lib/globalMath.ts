@@ -359,6 +359,193 @@ export function autoWrapNakedMathExpression(text: string): string {
   return t;
 }
 
+const LR_DELIM_PREFIX_RE =
+  /^\s*(?:\\(?:[\{\}\|]|vert|Vert|langle|rangle|lfloor|rfloor|lceil|rceil|lbrace|rbrace|backslash)|[\(\[\{\|\.\)\]\}\/])/;
+
+function normalizeLrDelimiter(rawDelim: string): string {
+  const d = rawDelim.trim();
+  if (d === '{') return '\\{';
+  if (d === '}') return '\\}';
+  return d;
+}
+
+function demoteLrDelimiterToPlain(delim: string): string {
+  const d = delim.trim();
+  if (d === '.' || !d) return '';
+  return d;
+}
+
+/**
+ * Stack-aware, brace- & environment-scoped balancer for `\left` and `\right` inside a single TeX math expression.
+ * Guarantees MathJax 3 will NEVER emit "Missing \left or extra \right", "Extra \left or missing \right",
+ * or "Missing or unrecognized delimiter for \left".
+ */
+export function balanceLeftRightStackInTex(rawTex: string): string {
+  if (!rawTex) return rawTex;
+  // 0. Heal JSON-corrupted control characters before LaTeX commands
+  let tex = String(rawTex)
+    .replace(/\x0c(?=rac\b|orall\b)/g, '\\f')
+    .replace(/\x08(?=egin\b|ar\b|eta\b|ig\b|igg\b|iggl\b|iggr\b|inom\b|oxed\b|igcup\b|igcap\b|ullet\b)/g, '\\b')
+    .replace(/\x0d(?=ight\b|ho\b|ightarrow\b|ightleftharpoons\b)/g, '\\r')
+    .replace(/\x09(?=ext\b|extbf\b|extit\b|an\b|imes\b|heta\b|o\b|au\b|riangle\b)/g, '\\t')
+    .replace(/\\le\s+ft\b/g, '\\left')
+    .replace(/\\right\s+\\right\./g, '\\right]');
+
+  if (!tex.includes('\\left') && !tex.includes('\\right')) return tex;
+
+  // Demote simple \left( ... \right) without fractions/integrals/matrices
+  tex = tex.replace(/\\left\s*\(([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\)/g, '($1)');
+  tex = tex.replace(/\\left\s*\[([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\]/g, '[$1]');
+  tex = tex.replace(/\\left\s*\\\{([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\\\}/g, '\\{$1\\}');
+
+  // Convert \left\{ ... \right. systems to \begin{cases}...\end{cases}
+  tex = tex.replace(
+    /\\left\s*\\?\{\s*(?:\\begin\s*\{(?:matrix|array|aligned)\}(?:\{[^}]*\})?)?([\s\S]*?)(?:\\end\s*\{(?:matrix|array|aligned)\})?\s*\\right\s*\./g,
+    (_m, body) => `\\begin{cases} ${String(body).trim()} \\end{cases}`
+  );
+  tex = tex.replace(/\\left\s*\\?\{\s*(\\begin\s*\{cases\}[\s\S]*?\\end\s*\{cases\})\s*(?:\\right\s*\.)?/g, '$1');
+  tex = tex.replace(/\\left\s+\\right\s*\./g, '');
+
+  if (!tex.includes('\\left') && !tex.includes('\\right')) return tex;
+
+  type PendingLeft = { outIdx: number; delim: string; followedByEnv: boolean };
+  const groupStack: PendingLeft[][] = [[]];
+  const outTokens: string[] = [];
+
+  const flushTopGroup = () => {
+    const top = groupStack[groupStack.length - 1];
+    while (top.length > 0) {
+      const unclosed = top.pop()!;
+      if (unclosed.followedByEnv) {
+        outTokens.push(' \\right.');
+      } else {
+        outTokens[unclosed.outIdx] = demoteLrDelimiterToPlain(unclosed.delim);
+      }
+    }
+  };
+
+  let i = 0;
+  const len = tex.length;
+  while (i < len) {
+    // Check escaped sequence starting with backslash
+    if (tex[i] === '\\') {
+      // Double backslash \\ (line break inside aligned/cases/array)
+      if (i + 1 < len && tex[i + 1] === '\\') {
+        flushTopGroup();
+        outTokens.push('\\\\');
+        i += 2;
+        continue;
+      }
+
+      // Escaped literal brace \{ or \}
+      if (i + 1 < len && (tex[i + 1] === '{' || tex[i + 1] === '}')) {
+        outTokens.push(tex.slice(i, i + 2));
+        i += 2;
+        continue;
+      }
+
+      // \begin{env}
+      const beginMatch = tex.slice(i).match(/^\\begin\s*\{[^{}]+\}/);
+      if (beginMatch) {
+        outTokens.push(beginMatch[0]);
+        groupStack.push([]);
+        i += beginMatch[0].length;
+        continue;
+      }
+
+      // \end{env}
+      const endMatch = tex.slice(i).match(/^\\end\s*\{[^{}]+\}/);
+      if (endMatch) {
+        flushTopGroup();
+        if (groupStack.length > 1) groupStack.pop();
+        outTokens.push(endMatch[0]);
+        i += endMatch[0].length;
+        continue;
+      }
+
+      // \left (not \leftarrow, \leftrightarrow, \leftharpoon...)
+      if (tex.startsWith('\\left', i) && !/[a-zA-Z]/.test(tex[i + 5] || '')) {
+        const rest = tex.slice(i + 5);
+        const delimMatch = rest.match(LR_DELIM_PREFIX_RE);
+        if (delimMatch) {
+          const normDelim = normalizeLrDelimiter(delimMatch[0]);
+          const afterDelim = rest.slice(delimMatch[0].length);
+          const followedByEnv = /^\s*\\begin\s*\{/.test(afterDelim);
+          const outIdx = outTokens.length;
+          outTokens.push(`\\left${normDelim}`);
+          groupStack[groupStack.length - 1].push({ outIdx, delim: normDelim, followedByEnv });
+          i += 5 + delimMatch[0].length;
+        } else {
+          // Invalid \left without a legal delimiter -> strip it cleanly
+          i += 5;
+        }
+        continue;
+      }
+
+      // \right (not \rightarrow, \rightleftharpoons, ...)
+      if (tex.startsWith('\\right', i) && !/[a-zA-Z]/.test(tex[i + 6] || '')) {
+        const rest = tex.slice(i + 6);
+        const delimMatch = rest.match(LR_DELIM_PREFIX_RE);
+        if (delimMatch) {
+          const normDelim = normalizeLrDelimiter(delimMatch[0]);
+          const top = groupStack[groupStack.length - 1];
+          if (top.length > 0) {
+            top.pop();
+            outTokens.push(`\\right${normDelim}`);
+          } else {
+            // Unmatched \right -> demote to plain delimiter so MathJax NEVER throws "Missing \left or extra \right"
+            outTokens.push(demoteLrDelimiterToPlain(normDelim));
+          }
+          i += 6 + delimMatch[0].length;
+        } else {
+          // Invalid \right without a legal delimiter -> strip it cleanly
+          i += 6;
+        }
+        continue;
+      }
+
+      // Any other TeX command \cmd or single escaped char
+      const cmdMatch = tex.slice(i).match(/^\\(?:[a-zA-Z]+|.)/);
+      if (cmdMatch) {
+        outTokens.push(cmdMatch[0]);
+        i += cmdMatch[0].length;
+        continue;
+      }
+    }
+
+    const ch = tex[i];
+    if (ch === '{') {
+      groupStack.push([]);
+      outTokens.push('{');
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      flushTopGroup();
+      if (groupStack.length > 1) groupStack.pop();
+      outTokens.push('}');
+      i++;
+      continue;
+    }
+    if (ch === '&') {
+      flushTopGroup();
+      outTokens.push('&');
+      i++;
+      continue;
+    }
+
+    outTokens.push(ch);
+    i++;
+  }
+
+  while (groupStack.length > 0) {
+    flushTopGroup();
+    groupStack.pop();
+  }
+
+  return outTokens.join('');
+}
+
 export function fixUnbalancedLeftRight(mathStr: string): string {
   if (!mathStr) return mathStr;
   let s = mathStr;
@@ -366,56 +553,19 @@ export function fixUnbalancedLeftRight(mathStr: string): string {
   s = s.replace(/\\le\s+ft\b/g, '\\left');
   s = s.replace(/\\right\s+\\right\.\$\s*[\r\n]*\s*\]\$/g, '\\right]$');
   s = s.replace(/\\right\s+\\right\./g, '\\right]');
-  if (!s.includes('\\left') && !s.includes('\\right')) return s;
+  if (!s.includes('\\left') && !s.includes('\\right') && !/\x0dight\b/.test(s)) return s;
 
-  // 0. Sửa các ngoặc đơn giản \left( SCD \right) -> (SCD), \left[ a; b \right] -> [a; b] không chứa phân số phức tạp
-  s = s.replace(/\\left\s*\(([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\)/g, '($1)');
-  s = s.replace(/\\left\s*\[([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\]/g, '[$1]');
-  s = s.replace(/\\left\s*\\\{([a-zA-Z0-9\s,;._\+\-\*\/]+?)\\right\s*\\\}/g, '\\{$1\\}');
-
-  // 1. Sửa ngoặc nhọn unescaped sau \left / \right (vd: \left{ -> \left\{, \right} -> \right\})
-  s = s.replace(/\\left\s*\{/g, '\\left\\{');
-  s = s.replace(/\\right\s*\}/g, '\\right\\}');
-  s = s.replace(/\\left\s*\}/g, '\\left\\}');
-  s = s.replace(/\\right\s*\{/g, '\\right\\{');
-
-  // 1.5. Chuyển đổi hệ phương trình / hàm số từng khúc từ \left\{ ... \right. sang \begin{cases} ... \end{cases}
-  // Giúp KaTeX và MathJax hiển thị trơn tru, triệt tiêu 100% lỗi "Missing \left or extra \right"
-  s = s.replace(/\\left\s*\\\{\s*(?:\\begin\s*\{(?:matrix|array|aligned)\}(?:\{[^}]*\})?)?([\s\S]*?)(?:\\end\s*\{(?:matrix|array|aligned)\})?\s*\\right\s*\./g, (_m, body) => {
-    return `\\begin{cases} ${body.trim()} \\end{cases}`;
-  });
-  s = s.replace(/\\left\s*\\\{\s*(\\begin\s*\{cases\}[\s\S]*?\\end\s*\{cases\})\s*(?:\\right\s*\.)?/g, '$1');
-
-  // 1.8. Dọn dẹp các chuỗi \left \right. bị hỏng từ trước (thiếu delimiter sau \left)
-  s = s.replace(/\\left\s+\\right\s*\./g, '');
-
-  const LEFT_WITH_DELIM_RE = /\\left\s*(?:[\(\[\{\|\.\)\]\}\/]|\\[\{\}\|]|\\vert|\\Vert|\\langle|\\rangle|\\lfloor|\\rfloor|\\lceil|\\rceil)/g;
-  const RIGHT_WITH_DELIM_RE = /\\right\s*(?:[\(\[\{\|\.\)\]\}\/]|\\[\{\}\|]|\\vert|\\Vert|\\langle|\\rangle|\\lfloor|\\rfloor|\\lceil|\\rceil)/g;
-
-  const balanceInner = (rawInner: string): string => {
-    // Nếu có \left đứng trơ ở cuối hoặc không có delimiter hợp lệ theo sau -> xóa thay vì chèn \right. gây lỗi MathJax
-    let inner = rawInner.replace(/\\left(?=\s*(?:\\right\b|$))/g, '');
-    const lefts = (inner.match(LEFT_WITH_DELIM_RE) || []).length;
-    const rights = (inner.match(RIGHT_WITH_DELIM_RE) || []).length;
-    if (lefts > rights) {
-      return `${inner}${' \\right.'.repeat(lefts - rights)}`;
-    } else if (rights > lefts) {
-      return `${'\\left.'.repeat(rights - lefts)} ${inner}`;
-    }
-    return inner;
-  };
-
-  // 2. Tự động cân bằng số lượng \left và \right trong từng khối $$...$$ hoặc $...$ (không bao giờ cắt ngang cặp $$)
+  // 1. Tự động cân bằng \left và \right theo ngữ cảnh ngoặc/môi trường trong từng khối $$...$$ hoặc $...$
   s = s.replace(/(\$\$[\s\S]*?\$\$|(?<!\$)\$(?!\$)[^\$\n]+?(?<!\$)\$(?!\$))/g, (match) => {
     const delim = match.startsWith('$$') ? '$$' : '$';
     const inner = match.slice(delim.length, -delim.length);
-    if (!inner.includes('\\left') && !inner.includes('\\right')) return match;
-    return `${delim}${balanceInner(inner)}${delim}`;
+    if (!inner.includes('\\left') && !inner.includes('\\right') && !/\x0dight\b/.test(inner)) return match;
+    return `${delim}${balanceLeftRightStackInTex(inner)}${delim}`;
   });
 
-  // 3. Nếu chuỗi không chứa $ nhưng có \left và \right không cân bằng
+  // 2. Nếu chuỗi không chứa $ nhưng có \left hoặc \right
   if (!s.includes('$')) {
-    s = balanceInner(s);
+    s = balanceLeftRightStackInTex(s);
   }
 
   return s;
@@ -3555,6 +3705,8 @@ export function cleanInnerMathLatex(tex: any): string {
   } else if (openCount > closeCount) {
     s = s + '}'.repeat(Math.min(50, openCount - closeCount));
   }
+  // Cân bằng tuyệt đối mọi cặp \left / \right theo ngăn xếp (triệt tiêu 100% lỗi chữ vàng "Missing \left or extra \right")
+  s = balanceLeftRightStackInTex(s);
   return s;
 }
 
