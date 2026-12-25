@@ -1,4 +1,5 @@
 import { exportHtmlToWord } from '../lib/exportUtils';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import React, { useState, useEffect, useRef } from "react";
 import {
   getHistory,
@@ -272,6 +273,12 @@ export function HistoryPage() {
                   <Download className="w-4 h-4" />
                   <span>Xuất Word (MathType)</span>
                 </button>
+                <SplitWordExportButton
+                  targetRef={exportRef}
+                  documentTitle={viewingItem.lessonName || "Tài liệu lưu trữ"}
+                  label="Tải Word từng phần"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 transition-colors shadow-sm text-xs font-bold cursor-pointer"
+                />
                 <button
                   onClick={() => handleExportWord(viewingItem, 'omml', true)}
                   className="flex items-center gap-1.5 px-3 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors shadow-sm text-xs font-bold cursor-pointer"

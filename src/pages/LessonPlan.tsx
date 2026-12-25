@@ -1,6 +1,7 @@
 import { apiFetch } from '../lib/apiFetch';
 import { useSubjects } from '../lib/subjects';
 import { exportHtmlToWord, generateDocxBlobFromElement } from '../lib/exportUtils';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Sparkles, Save, BookOpen, Download, FileText, AlertCircle, Upload, Edit3, Eye, Presentation, TrendingUp, BarChart2, X, Box, BarChart3, Wand2, Cloud, LayoutTemplate, Layers, Cpu, ArrowRight, ShieldCheck, Flag } from "lucide-react";
 import { GoogleDriveSaveModal } from "../components/GoogleDriveSaveModal";
@@ -1388,6 +1389,13 @@ export function LessonPlan() {
             <Download className="h-4 w-4" />
             <span>Xuất Word (MathType)</span>
           </button>
+          <SplitWordExportButton
+            targetRef={exportRef}
+            documentTitle={(activeTab === 'system' && selectedLesson ? selectedLesson.lesson : customLessonName) || 'Kế hoạch bài dạy'}
+            disabled={!suggestion}
+            label="Tải Word từng phần"
+            className="px-3 py-1.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-md transition-all flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer active:scale-95"
+          />
           <button 
             className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-md transition-all flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer active:scale-95"
             title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng"

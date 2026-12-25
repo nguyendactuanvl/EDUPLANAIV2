@@ -30,6 +30,7 @@ import {
   PROVINCIAL_EXAM_TEMPLATES_2026,
   type ProvincialExamTemplate,
 } from '../data/provincialExamTemplates2026';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import {
   STUDY_GUIDE_FORMATS,
   STUDY_GUIDE_LEVELS,
@@ -1728,6 +1729,15 @@ export function StudyGuideMatrixPage() {
                     )}
                     <span>Word 2 cột (Tiết kiệm giấy)</span>
                   </button>
+
+                  <SplitWordExportButton
+                    targetRef={studyGuideExportRef}
+                    documentTitle={`${outlineMeta.title || 'Đề cương ôn tập'}${outlineMeta.subject ? ` - ${outlineMeta.subject}` : ''}${outlineMeta.grade ? ` ${outlineMeta.grade}` : ''}`}
+                    defaultMathMode={wordMathMode}
+                    disabled={isExportDisabled}
+                    label="Tải Word từng phần"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  />
 
                   <span className="ml-auto text-[11px] text-slate-400 hidden xl:inline">
                     Xuất theo đúng cấu hình: {wordMathMode === 'mathtype' ? 'MathType' : 'OMML'} ·{' '}

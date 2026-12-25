@@ -1,5 +1,6 @@
 import { apiFetch, getActiveApiKeyPool } from '../lib/apiFetch';
 import { exportHtmlToWord, exportToLatexTexFile } from '../lib/exportUtils';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Upload, X, FileText, Loader2, Download, AlertCircle, 
@@ -3046,6 +3047,13 @@ export function PdfToWord() {
                 >
                   <Download className="w-4 h-4" /> Xuất Word (MathType)
                 </button>
+                <SplitWordExportButton
+                  targetRef={exportRef}
+                  documentTitle={getResolvedExportBaseName()}
+                  disabled={isUploading || !resultText}
+                  label="Tải Word từng phần"
+                  className="flex items-center gap-2 px-4 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm font-bold text-xs cursor-pointer"
+                />
                 <button 
                   onClick={handleExportWordTwoColumn}
                   disabled={isUploading}

@@ -17,6 +17,7 @@ import {
   getCachedToken 
 } from "../lib/googleAuth";
 import { MathView } from "../components/MathView";
+import { SplitWordExportButton } from "../components/SplitWordExportButton";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { HeaderConfig, getHeaderConfig, saveHeaderConfig } from "../lib/headerConfig";
@@ -3997,6 +3998,18 @@ export function Worksheets() {
                   <Download className="w-4 h-4 text-indigo-100" />
                   <span>Xuất Word (MathType)</span>
                 </button>
+
+                <SplitWordExportButton
+                  targetRef={exportRef}
+                  documentTitle={customLessonName || "Phiếu học tập"}
+                  label="Tải Word từng phần"
+                  onBeforeScan={async () => {
+                    if (exportRef.current) {
+                      await ensureMathRendered(exportRef.current);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 sm:py-2 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 shadow-md transition-all bg-violet-600 hover:bg-violet-700 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ring-2 ring-violet-400/30"
+                />
 
                 {/* Export Word 2 cột in tiết kiệm giấy (có đường chia cột & đánh số trang) */}
                 <button

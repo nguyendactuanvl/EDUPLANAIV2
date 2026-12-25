@@ -14,6 +14,7 @@ import remarkMath from 'remark-math';
 import LZString from 'lz-string';
 import { Link } from 'lucide-react';
 import { exportHtmlToWord, downloadAllExamImagesFromElement } from '../lib/exportUtils';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import { useMathTypeExport } from '../utils/mathTypeExport';
 import { cn, fixMath, cleanQuestionStem, parseApiResponse, cleanOptionText, getPublicAppUrl, isRealWorldQuestion, sanitizeShortAnswerInput, validateShortAnswer, compareShortAnswers, sanitizeLatexString, safePrompt } from '../lib/utils';
 import { ensureMathRendered } from '../lib/print';
@@ -5592,6 +5593,12 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                             <button disabled={isExportingMathType} onClick={() => handleExportWordLatex(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Xuất đề kiểm tra sang tệp Word (.docx) công thức chuẩn Word MathType">
                               {isExportingMathType ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} {isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType)'}
                             </button>
+                            <SplitWordExportButton
+                              getTargetElement={() => document.getElementById(`print-exam-${exam.code}`)}
+                              documentTitle={`${examName || `Đề kiểm tra ${subject || 'Toán học'}${grade ? ` lớp ${grade}` : ''}`} - Mã đề ${exam.code}`}
+                              label="Tải Word từng phần"
+                              className="px-3.5 py-1.5 bg-violet-600 hover:bg-violet-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                            />
                             <button onClick={() => handleExportWordBorderless(`print-exam-${exam.code}`, exam.code)} className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm rounded shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95" title="Tải file Word (.docx) công thức chuẩn Equation (OMML) và ẩn toàn bộ đường kẻ bảng">
                               <FileText className="w-4 h-4" /> Word (Không kẻ bảng)
                             </button>

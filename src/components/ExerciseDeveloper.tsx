@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../lib/apiFetch";
 import { exportHtmlToWord } from "../lib/exportUtils";
+import { SplitWordExportButton } from "./SplitWordExportButton";
 import { useMathTypeExport } from "../utils/mathTypeExport";
 import { printElement } from "../lib/print";
 import { saveToHistory } from "../lib/history";
@@ -1259,6 +1260,28 @@ export function ExerciseDeveloper() {
                     )}
                     Xuất Word (MathType)
                   </button>
+
+                  <SplitWordExportButton
+                    targetRef={exportContainerRef}
+                    documentTitle={analysis?.topic || "Phát triển bài tập"}
+                    disabled={isExportingWord || isExportingMathType || exercises.length === 0}
+                    label="Tải Word từng phần"
+                    layoutOpts={
+                      wordLayout === "no-tables"
+                        ? { noTables: true }
+                        : wordLayout === "two-column"
+                        ? { layout: "two-column", showPageNumbers: true }
+                        : wordLayout === "hide-borders"
+                        ? { hideTableBorders: true }
+                        : undefined
+                    }
+                    onBeforeScan={async () => {
+                      if (exportContainerRef.current) {
+                        await typesetMathJax(exportContainerRef.current);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  />
 
                   <button
                     type="button"

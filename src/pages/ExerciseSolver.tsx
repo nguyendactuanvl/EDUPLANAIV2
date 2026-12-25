@@ -1,5 +1,6 @@
 import { apiFetch, API_KEY_STORAGE } from '../lib/apiFetch';
 import { exportHtmlToWord } from '../lib/exportUtils';
+import { SplitWordExportButton } from '../components/SplitWordExportButton';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { 
   Copy, Save, Upload, X, Sparkles, Loader2, Download, Presentation, 
@@ -3184,6 +3185,13 @@ export function ExerciseSolver() {
                     <Download className="w-3.5 h-3.5" />
                     <span>Xuất Word (MathType)</span>
                   </button>
+                  <SplitWordExportButton
+                    targetRef={exportRef}
+                    documentTitle={getResolvedExportBaseName()}
+                    disabled={!solution}
+                    label="Tải Word từng phần"
+                    className="flex items-center gap-1.5 px-3 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"
+                  />
                   <button 
                     onClick={() => handleExportWord(false, true)}
                     className="flex items-center gap-1.5 px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-all shadow-xs text-xs font-bold cursor-pointer active:scale-95"

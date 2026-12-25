@@ -35,6 +35,7 @@ import { apiFetch } from "../../lib/apiFetch";
 import { MarkdownRenderer, typesetMathJax } from "../../components/MarkdownRenderer";
 import { FeatureQuickGuideBanner } from "../../components/FeatureQuickGuideBanner";
 import { exportHtmlToWord } from "../../lib/exportUtils";
+import { SplitWordExportButton } from "../../components/SplitWordExportButton";
 import { printElement } from "../../lib/print";
 import { unflattenMarkdownTables } from "../../lib/bbtRenderer";
 import { wrapNakedLatexExpressions, fixDisplayMathTrailingPunctuation } from "../../lib/utils";
@@ -1551,6 +1552,25 @@ export function IsomorphicExamGenerator() {
                   <Download className="w-3.5 h-3.5" />
                   <span>Xuất Word (MathType)</span>
                 </button>
+
+                <SplitWordExportButton
+                  targetRef={tabContentRef}
+                  documentTitle={
+                    activeResultTab === "tab1_matrix"
+                      ? "Ma trận & Đặc tả đề đẳng cấu"
+                      : activeResultTab === "tab2_exam"
+                      ? `Đề đẳng cấu - Mã đề ${examCode}`
+                      : `Đáp án & Hướng dẫn chấm - Mã đề ${examCode}`
+                  }
+                  disabled={isExportingWord}
+                  label="Tải Word từng phần"
+                  onBeforeScan={async () => {
+                    if (tabContentRef.current) {
+                      await typesetMathJax(tabContentRef.current);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                />
 
                 <button
                   type="button"

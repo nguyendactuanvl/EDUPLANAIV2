@@ -34,6 +34,7 @@ import {
 } from "../data/tnThptCurriculumTree";
 import { MarkdownRenderer, typesetMathJax } from "./MarkdownRenderer";
 import { exportHtmlToWord } from "../lib/exportUtils";
+import { SplitWordExportButton } from "./SplitWordExportButton";
 import { printElement } from "../lib/print";
 import { apiFetch } from "../lib/apiFetch";
 import { unflattenMarkdownTables } from "../lib/bbtRenderer";
@@ -868,6 +869,23 @@ export function OnThiTNTHPTModule() {
                 )}
                 <span>Xuất Word (MathType)</span>
               </button>
+
+              <SplitWordExportButton
+                targetRef={previewRef}
+                documentTitle={documentTitle || "Ôn thi TN THPT môn Toán"}
+                disabled={isExportingWord || !cleanedMarkdown}
+                label="Tải Word từng phần"
+                onBeforeScan={async () => {
+                  if (viewMode === "source") {
+                    setViewMode("preview");
+                    await new Promise((r) => setTimeout(r, 250));
+                  }
+                  if (previewRef.current) {
+                    await typesetMathJax(previewRef.current);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              />
 
               <button
                 type="button"

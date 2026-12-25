@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { MarkdownRenderer, typesetMathJax } from "../../components/MarkdownRenderer";
 import { exportHtmlToWord } from "../../lib/exportUtils";
+import { SplitWordExportButton } from "../../components/SplitWordExportButton";
 import { printElement } from "../../lib/print";
 import { apiFetch, getNextApiKey, setCustomApiKey } from "../../lib/apiFetch";
 import { cleanDocumentContent } from "../../pages/Worksheets";
@@ -1367,6 +1368,19 @@ ${subjectFormatInstructions}`;
                     )}
                     <span>Xuất Word (MathType)</span>
                   </button>
+
+                  <SplitWordExportButton
+                    targetRef={previewContainerRef}
+                    documentTitle={`Ôn thi TN THPT ${currentSubject.name} - ${effectiveTopicName}`}
+                    disabled={isExportingWord}
+                    label="Tải Word từng phần"
+                    onBeforeScan={async () => {
+                      if (previewContainerRef.current) {
+                        await typesetMathJax(previewContainerRef.current);
+                      }
+                    }}
+                    className="p-2 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white transition-all text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-violet-600/30 cursor-pointer"
+                  />
 
                   <button
                     type="button"

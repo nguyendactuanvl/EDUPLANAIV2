@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../lib/apiFetch";
 import { exportHtmlToWord } from "../lib/exportUtils";
+import { SplitWordExportButton } from "../components/SplitWordExportButton";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 
 interface Message {
@@ -447,12 +448,12 @@ export function EduAiAssistantWorkspace() {
                 </div>
               )}
 
-              <div className="markdown-body">
+              <div id={`edu-ai-msg-${msg.id}`} className="markdown-body">
                 <MarkdownRenderer content={msg.content} />
               </div>
 
               {msg.role === 'assistant' && (
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
                   <button
                     onClick={() => handleCopyText(msg.content)}
                     className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
@@ -476,6 +477,12 @@ export function EduAiAssistantWorkspace() {
                     <Download className="w-3.5 h-3.5" />
                     <span>Xuất Word (MathType)</span>
                   </button>
+                  <SplitWordExportButton
+                    getTargetElement={() => document.getElementById(`edu-ai-msg-${msg.id}`)}
+                    documentTitle="Sản phẩm Giáo dục AI THPT"
+                    label="Tải Word từng phần"
+                    className="px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                  />
                   <button
                     onClick={() => handleExportDocx(msg.content, "SanPham_GiaoDuc_AI_THPT", "omml", true)}
                     className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"

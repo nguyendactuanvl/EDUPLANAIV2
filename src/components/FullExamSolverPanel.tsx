@@ -8,6 +8,7 @@ import {
 import mammoth from 'mammoth';
 import { apiFetch, API_KEY_STORAGE } from '../lib/apiFetch';
 import { exportHtmlToWord } from '../lib/exportUtils';
+import { SplitWordExportButton } from './SplitWordExportButton';
 import { useMathTypeExport } from '../utils/mathTypeExport';
 import { printElement } from '../lib/print';
 import { saveToHistory } from '../lib/history';
@@ -2182,6 +2183,12 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
               >
                 <Download className="w-3.5 h-3.5" /> <span>{isExportingMathType ? 'Đang xuất MathType...' : 'Xuất Word (MathType)'}</span>
               </button>
+              <SplitWordExportButton
+                targetRef={exportContainerRef}
+                documentTitle={getResolvedExportBaseName()}
+                label="Tải Word từng phần"
+                className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs transition-all active:scale-95"
+              />
               <button
                 type="button"
                 onClick={() => handleExportWord(true)}
