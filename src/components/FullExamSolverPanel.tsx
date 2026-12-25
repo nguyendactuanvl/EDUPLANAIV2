@@ -19,6 +19,8 @@ import { MathView } from './MathView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ApiErrorBanner } from './ApiErrorBanner';
 import { run1ClickMathFix } from './math-tools/MathFormulaFixer';
+import { ExerciseFigureStudioPanel, ExerciseSourcePageItem } from './ExerciseFigureStudioPanel';
+import { scanExerciseFigures } from '../lib/exerciseFigureManager';
 
 interface FullExamSolverPanelProps {
   onPresentContent: (content: string, title?: string) => void;
@@ -719,6 +721,7 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
   const [fixedNotice, setFixedNotice] = useState<boolean>(false);
+  const [showFigureStudio, setShowFigureStudio] = useState<boolean>(false);
 
   const [solveStatus, setSolveStatus] = useState<'idle' | 'solving' | 'partial' | 'complete'>('idle');
   const [statusDetail, setStatusDetail] = useState<string>('');
@@ -1638,6 +1641,25 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
     return { answerTablesMd, questions };
   }, [fullSolution]);
 
+  const fullExamFigureCount = useMemo(() => scanExerciseFigures(fullSolution).length, [fullSolution]);
+
+  const fullExamSourcePages = useMemo<ExerciseSourcePageItem[]>(() => {
+    const map = examSessionRef.current.pageImagesMap || {};
+    return Object.entries(map)
+      .map(([k, dataUrl]) => ({
+        pageNumber: Number(k),
+        label: `Trang ${k}`,
+        dataUrl,
+      }))
+      .filter((p) => Boolean(p.dataUrl))
+      .sort((a, b) => a.pageNumber - b.pageNumber);
+  }, [fullSolution, showFigureStudio, completedBatchesCount]);
+
+  const handleFullExamStudioMarkdownChange = (nextMd: string) => {
+    setFullSolution(nextMd);
+    examSessionRef.current.combinedSections = nextMd.split('\n\n---\n\n');
+  };
+
   const handleCopy = async () => {
     if (!fullSolution) return;
     try {
@@ -2113,6 +2135,21 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
 
               <button
                 type="button"
+                disabled={isSolving}
+                onClick={() => setShowFigureStudio((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-all active:scale-95 disabled:opacity-60 ${
+                  showFigureStudio
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white'
+                }`}
+                title="Mở Xưởng Hình vẽ: AI vẽ lại hình sắc nét, vẽ hình mới, cắt lại từ bất kỳ trang nào của đề gốc hoặc xóa hình thừa"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                <span>AI Vẽ lại / Cắt / Xóa hình ({fullExamFigureCount})</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onPresentContent(fullSolution, examTitle)}
                 className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
                 title="Mở chế độ trình chiếu toàn màn hình (zoom tùy biến & đổi màu nền/chữ)"
@@ -2399,6 +2436,20 @@ export const FullExamSolverPanel: React.FC<FullExamSolverPanelProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Flexible Figure Management Studio (AI Redraw / Re-crop / Delete) */}
+          {showFigureStudio && (
+            <div className="mx-4 md:mx-6 mt-4">
+              <ExerciseFigureStudioPanel
+                markdown={fullSolution}
+                onChangeMarkdown={handleFullExamStudioMarkdownChange}
+                sourcePages={fullExamSourcePages}
+                mode="full_exam"
+                problemTextFallback={pastedExamText || ''}
+                onClose={() => setShowFigureStudio(false)}
+              />
             </div>
           )}
 

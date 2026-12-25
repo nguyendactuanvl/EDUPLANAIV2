@@ -48,6 +48,7 @@ import {
 } from "../src/lib/onlinePdfAnswerAudit";
 import {
   buildPdfFigureRedrawPrompt,
+  buildExerciseFigureFromTextPrompt,
   buildPdfFigureAuditPrompt,
   extractJsonObjectFromAiText,
   resolveRedrawnFigureToSvg,
@@ -4887,11 +4888,15 @@ app.all("/api/pdf-redraw-figure", async (req, res) => {
       previousRenderedImage,
       questionContext = '',
       figureHint = '',
+      customInstruction = '',
       auditFeedback = null,
     } = req.body || {};
 
-    if (!originalImage || typeof originalImage !== 'string') {
-      return res.status(400).json({ error: 'Thiếu ảnh gốc để AI vẽ lại.' });
+    const hasOriginalImage = Boolean(originalImage && typeof originalImage === 'string' && originalImage.trim().length > 20);
+    const hasTextBasis = Boolean(String(questionContext || '').trim() || String(customInstruction || '').trim());
+
+    if (!hasOriginalImage && !hasTextBasis) {
+      return res.status(400).json({ error: 'Thiếu ảnh gốc hoặc nội dung đề bài để AI vẽ hình.' });
     }
 
     const extractInline = (dataUrl: string) => {
@@ -4900,15 +4905,16 @@ app.all("/api/pdf-redraw-figure", async (req, res) => {
       return { mimeType: 'image/png', data: dataUrl.replace(/^data:[^;]+;base64,/, '') };
     };
 
-    const origInline = extractInline(originalImage);
-    const parts: any[] = [
-      {
+    const parts: any[] = [];
+    if (hasOriginalImage) {
+      const origInline = extractInline(originalImage);
+      parts.push({
         inlineData: {
           mimeType: origInline.mimeType,
           data: origInline.data,
         },
-      },
-    ];
+      });
+    }
 
     if (previousRenderedImage && typeof previousRenderedImage === 'string' && auditFeedback) {
       const prevInline = extractInline(previousRenderedImage);
@@ -4920,11 +4926,21 @@ app.all("/api/pdf-redraw-figure", async (req, res) => {
       });
     }
 
-    const prompt = buildPdfFigureRedrawPrompt({
-      questionContext: String(questionContext || ''),
-      figureHint: String(figureHint || ''),
-      auditFeedback: auditFeedback || null,
-    });
+    const combinedHint = [String(figureHint || '').trim(), String(customInstruction || '').trim() ? `Yêu cầu chỉnh sửa từ giáo viên: ${String(customInstruction).trim()}` : '']
+      .filter(Boolean)
+      .join(' | ');
+
+    const prompt = hasOriginalImage
+      ? buildPdfFigureRedrawPrompt({
+          questionContext: String(questionContext || ''),
+          figureHint: combinedHint,
+          auditFeedback: auditFeedback || null,
+        })
+      : buildExerciseFigureFromTextPrompt({
+          questionContext: String(questionContext || ''),
+          customInstruction: String(customInstruction || ''),
+          figureHint: String(figureHint || ''),
+        });
     parts.push({ text: prompt });
 
     const response = await generateWithFallback(req, {

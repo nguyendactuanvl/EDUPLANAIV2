@@ -189,6 +189,44 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT 1 ĐỐI TƯỢNG JSON HỢP LỆ (không kè
 }`;
 }
 
+export function buildExerciseFigureFromTextPrompt(params: {
+  questionContext?: string;
+  customInstruction?: string;
+  figureHint?: string;
+}): string {
+  const ctx = (params.questionContext || '').trim().slice(0, 3200);
+  const custom = (params.customInstruction || '').trim().slice(0, 1000);
+  const hint = (params.figureHint || '').trim();
+
+  return `Bạn là Chuyên gia Đồ họa Sư phạm Toán học (chuẩn Sách giáo khoa GDPT 2018, GeoGebra, TikZ/PGFPlots) với yêu cầu CHÍNH XÁC 100% VỀ MẶT TOÁN HỌC VÀ THẨM MỸ SẮC NÉT.
+
+NHIỆM VỤ:
+Dựa trên **ĐỀ BÀI / LỜI GIẢI** (và yêu cầu bổ sung của giáo viên nếu có), hãy **TỰ THIẾT KẾ VÀ VẼ MỚI 100%** hình vẽ minh họa phù hợp nhất cho bài toán (Hình học phẳng 2D, Hình học không gian 3D, Đồ thị hàm số, Bảng biến thiên, Biểu đồ hoặc Minh họa thực tế) bằng đồ họa vector sắc nét chuẩn in ấn SGK/đề thi:
+- Đúng tuyệt đối 100% giả thiết hình học/giải tích trong đề bài (tên đỉnh $S, A, B, C, D, H, O, M, N...$, cạnh vuông góc, trung điểm, đường cao, góc, kích thước, hệ trục $Oxy/Oxyz$, đường cong đồ thị đi qua đúng cực trị/giao trục/tiệm cận, dấu đạo hàm & chiều mũi tên BBT).
+- Nền trắng tinh \`#ffffff\`, lề an toàn tối thiểu \`26px\` mọi phía, KHÔNG BAO GIỜ bị cắt nhãn chữ ở mép hay chữ đè lên nét vẽ.
+- Hình học 3D: cạnh nhìn thấy nét liền \`#0f172a\` (\`stroke-width="1.8"\`), cạnh khuất BẮT BUỘC nét đứt \`#475569\` (\`stroke-dasharray="6,4"\`), ký hiệu góc vuông phối cảnh chuẩn xác.
+- Đồ thị hàm số: trục $Ox, Oy$ có mũi tên, vạch chia đều, đường cong xanh lam \`#1d4ed8\` (\`stroke-width="2.4"\`) mượt mà đi qua chính xác các điểm đặc biệt, đường gióng và tiệm cận nét đứt.
+- KHÔNG dùng \`<image>\`, KHÔNG dùng \`<script>\`, KHÔNG để thẻ \`<text>\` chứa mã LaTeX thô có dấu \`$\` hay \`\\frac\` (hãy dùng Unicode chuẩn đẹp: \`-∞\`, \`+∞\`, \`π\`, \`√2\`, \`x²\`, \`y'\`, \`30°\`).
+${hint ? `\nLOẠI HÌNH / GỢI Ý: ${hint}` : ''}
+${custom ? `\nYÊU CẦU CỤ THỂ CỦA GIÁO VIÊN (ƯU TIÊN CAO NHẤT):\n"""\n${custom}\n"""` : ''}
+${ctx ? `\nNỘI DUNG ĐỀ BÀI / NGỮ CẢNH TOÁN HỌC:\n"""\n${ctx}\n"""` : ''}
+
+QUY TẮC CHỌN ĐỘNG CƠ VẼ:
+1. Nếu cần vẽ **Bảng biến thiên** (\`figureType: "bbt"\`): đặt \`"renderEngine": "bbt_structured"\` và điền đầy đủ \`"bbtData"\` chuẩn xác (\`varLabel\`, \`derivativeLabel\`, \`functionLabel\`, \`showDerivative\`, \`points\`, \`intervals\`), đảm bảo dấu \`+\` đi với \`"increasing"\`, dấu \`-\` đi với \`"decreasing"\`.
+2. Với **Hình học 2D/3D, Đồ thị hàm số, Biểu đồ, Minh họa thực tế** (\`figureType: "graph" | "geometry_2d" | "geometry_3d" | "chart" | "illustration"\`): đặt \`"renderEngine": "svg"\` và xuất duy nhất 1 thẻ \`<svg viewBox="0 0 W H" width="W" height="H" xmlns="http://www.w3.org/2000/svg">...</svg>\` (ưu tiên kích thước cân đối \`460x340\` hoặc \`440x360\`).
+
+BẮT BUỘC TRẢ VỀ DUY NHẤT 1 ĐỐI TƯỢNG JSON HỢP LỆ (không kèm văn bản ngoài JSON):
+{
+  "figureType": "bbt" | "graph" | "geometry_2d" | "geometry_3d" | "chart" | "illustration",
+  "title": "Tên mô tả ngắn gọn của hình vẽ (tiếng Việt)",
+  "renderEngine": "bbt_structured" | "svg",
+  "bbtData": null,
+  "svgCode": "<svg viewBox=\\"0 0 460 340\\" width=\\"460\\" height=\\"340\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>",
+  "mathCheckSummary": "Tóm tắt ngắn gọn các yếu tố toán học đã dựng đúng theo đề bài",
+  "detectedLabels": ["Danh sách các đỉnh/nhãn chính trên hình"]
+}`;
+}
+
 export function buildPdfFigureAuditPrompt(params: {
   mode: 'compare_redrawn' | 'audit_crop';
   questionContext?: string;

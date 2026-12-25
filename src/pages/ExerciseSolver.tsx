@@ -19,9 +19,12 @@ import { ScientificCalculatorModal } from "../components/math-tools/ScientificCa
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { FullExamSolverPanel } from "../components/FullExamSolverPanel";
 import { PresentationDrawingOverlay } from "../components/PresentationDrawingOverlay";
+import { ExerciseFigureStudioPanel, ExerciseSourcePageItem } from "../components/ExerciseFigureStudioPanel";
 
 import { getPdfTotalPages, openPdfDocument, renderLoadedPdfPageWithFigures, renderPdfPageWithFigures, PdfDetectedFigure } from "../lib/pdfUtils";
 import { enrichExerciseSolutionWithOriginalFigures, resolveCropFigMarkers } from "../lib/figureExtraction";
+import { ensureRasterPngForAi, scanExerciseFigures } from "../lib/exerciseFigureManager";
+import { renderSvgStringToCrispPng } from "../lib/pdfVisualRedrawAudit";
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
@@ -408,6 +411,10 @@ export function ExerciseSolver() {
   const [selectedPdfPageIdx, setSelectedPdfPageIdx] = useState(0);
   const [isLoadingPdfPages, setIsLoadingPdfPages] = useState(false);
   const [showInBothQuestionAndAnswer, setShowInBothQuestionAndAnswer] = useState(true);
+  const [showFigureStudio, setShowFigureStudio] = useState(false);
+  const [isRedrawingPreCrop, setIsRedrawingPreCrop] = useState(false);
+  const [preCropRedrawError, setPreCropRedrawError] = useState<string | null>(null);
+  const [preCropOriginalBackup, setPreCropOriginalBackup] = useState<string | null>(null);
 
   const [exportFileName, setExportFileName] = useState<string>('');
   const isCustomFileNameRef = useRef<boolean>(false);
@@ -594,6 +601,8 @@ export function ExerciseSolver() {
 
   const handleRemoveCroppedImage = () => {
     setCroppedImage(null);
+    setPreCropOriginalBackup(null);
+    setPreCropRedrawError(null);
     const stripImg = (txt: string) =>
       txt.replace(/<img[^>]*alt=["'](?:Hình vẽ \/ Đồ thị bài toán|Đồ thị \/ Hình vẽ minh họa lời giải|Hình minh họa đề bài|cropped_figure|Problem figure \/ graph)[^>]*\/?>\s*/gi, '');
     if (solution) {
@@ -602,6 +611,81 @@ export function ExerciseSolver() {
         vi: prev.vi ? stripImg(prev.vi) : prev.vi,
         en: prev.en ? stripImg(prev.en) : prev.en,
       }));
+    }
+  };
+
+  const solutionFigureCount = useMemo(() => scanExerciseFigures(solution).length, [solution]);
+
+  const studioSourcePages = useMemo<ExerciseSourcePageItem[]>(() => {
+    if (pdfPages.length > 0) {
+      return pdfPages.map((dataUrl, idx) => ({
+        pageNumber: idx + 1,
+        label: `Trang ${idx + 1}`,
+        dataUrl,
+      }));
+    }
+    const mapEntries = Object.entries(lastSourceFiguresRef.current.pageImagesMap || {});
+    if (mapEntries.length > 0) {
+      return mapEntries
+        .map(([k, dataUrl]) => ({ pageNumber: Number(k), label: `Trang ${k}`, dataUrl }))
+        .sort((a, b) => a.pageNumber - b.pageNumber);
+    }
+    if (cropperSourceImage) {
+      return [{ pageNumber: 1, label: selectedFile?.name || 'Ảnh đề gốc', dataUrl: cropperSourceImage }];
+    }
+    return [];
+  }, [pdfPages, cropperSourceImage, selectedFile, solution, showFigureStudio]);
+
+  const handleStudioSolutionChange = (nextMd: string) => {
+    setSolution(nextMd);
+    setSolutionByLang((prev) => ({
+      ...prev,
+      [solveLanguage]: nextMd,
+    }));
+    if (scanExerciseFigures(nextMd).length === 0) {
+      setCroppedImage(null);
+    }
+  };
+
+  const handlePreCropAiRedraw = async () => {
+    if (!croppedImage || isRedrawingPreCrop) return;
+    setIsRedrawingPreCrop(true);
+    setPreCropRedrawError(null);
+    try {
+      const refSrc = preCropOriginalBackup || croppedImage;
+      const rasterRef = await ensureRasterPngForAi(refSrc);
+      const resp = await apiFetch('/api/pdf-redraw-figure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          originalImage: rasterRef,
+          questionContext: pastedProblemText || '',
+          figureHint: 'Hình vẽ / đồ thị cắt từ đề bài tập Toán học',
+        }),
+      });
+      const rawText = await resp.text();
+      const data = parseApiResponse<any>(rawText);
+      if (data?.customKeyFailed) localStorage.removeItem(API_KEY_STORAGE);
+      if (!resp.ok || !data?.result?.svgCode) {
+        throw new Error(data?.error || 'AI chưa vẽ lại được hình cắt này. Vui lòng thử lại.');
+      }
+      const { pngDataUrl } = await renderSvgStringToCrispPng(data.result.svgCode, 480, 3);
+      if (!preCropOriginalBackup) {
+        setPreCropOriginalBackup(croppedImage);
+      }
+      setCroppedImage(pngDataUrl);
+      if (solution) {
+        const updated = injectCroppedImageIntoSolution(solution, pngDataUrl, showInBothQuestionAndAnswer);
+        setSolution(updated);
+        setSolutionByLang((prev) => ({
+          vi: prev.vi ? injectCroppedImageIntoSolution(prev.vi, pngDataUrl, showInBothQuestionAndAnswer) : prev.vi,
+          en: prev.en ? injectCroppedImageIntoSolution(prev.en, pngDataUrl, showInBothQuestionAndAnswer) : prev.en,
+        }));
+      }
+    } catch (err: any) {
+      setPreCropRedrawError(err?.message || 'Không thể vẽ lại hình lúc này.');
+    } finally {
+      setIsRedrawingPreCrop(false);
     }
   };
 
@@ -2400,29 +2484,58 @@ export function ExerciseSolver() {
                   {/* Cropped Image Result Preview */}
                   {croppedImage && (
                     <div className="mb-4 p-4 bg-emerald-50/80 border border-emerald-300 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          Đã cắt ảnh câu hỏi / đồ thị thành công!
+                          {preCropOriginalBackup ? 'AI đã vẽ lại hình sắc nét chuẩn SGK!' : 'Đã cắt ảnh câu hỏi / đồ thị thành công!'}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handlePreCropAiRedraw}
+                            disabled={isRedrawingPreCrop}
+                            className="px-2.5 py-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-md flex items-center gap-1 cursor-pointer shadow-2xs transition-colors"
+                            title="Dùng AI vẽ mới 100% hình cắt này bằng đồ họa vector siêu sắc nét chuẩn SGK"
+                          >
+                            {isRedrawingPreCrop ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                            <span>{isRedrawingPreCrop ? 'AI đang vẽ lại...' : 'AI Vẽ lại sắc nét'}</span>
+                          </button>
+                          {preCropOriginalBackup && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCroppedImage(preCropOriginalBackup);
+                                setPreCropOriginalBackup(null);
+                              }}
+                              className="px-2 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md flex items-center gap-1 cursor-pointer"
+                              title="Khôi phục lại ảnh cắt gốc ban đầu"
+                            >
+                              <RotateCcw className="w-3 h-3" /> Ảnh gốc
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setIsCropperOpen(true)}
-                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 rounded flex items-center gap-1"
+                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 rounded flex items-center gap-1 cursor-pointer"
                           >
                             <Crop className="w-3.5 h-3.5" /> Cắt lại
                           </button>
                           <button
                             type="button"
                             onClick={handleRemoveCroppedImage}
-                            className="px-2 py-1 text-xs font-semibold text-slate-500 hover:text-rose-600 rounded flex items-center gap-1"
+                            className="px-2 py-1 text-xs font-semibold text-slate-500 hover:text-rose-600 rounded flex items-center gap-1 cursor-pointer"
                             title="Xóa ảnh cắt, dùng toàn bộ file gốc"
                           >
-                            <Trash2 className="w-3.5 h-3.5" /> Hủy cắt
+                            <Trash2 className="w-3.5 h-3.5" /> Xóa hình
                           </button>
                         </div>
                       </div>
+
+                      {preCropRedrawError && (
+                        <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+                          {preCropRedrawError}
+                        </p>
+                      )}
                       
                       <div className="bg-white p-2 rounded-lg border border-emerald-200 shadow-2xs flex justify-center">
                         <img src={croppedImage || undefined} alt="Ảnh đã cắt" className="max-h-48 object-contain rounded" />
@@ -2932,6 +3045,21 @@ export function ExerciseSolver() {
                     <Download className="w-3.5 h-3.5 text-cyan-700" />
                   )}
                   <span>Xuất từ vựng (.docx)</span>
+                </button>
+
+                {/* Flexible Figure Studio: AI Redraw, Delete, Re-crop from Source */}
+                <button
+                  type="button"
+                  onClick={() => setShowFigureStudio((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-all shadow-xs cursor-pointer active:scale-95 ${
+                    showFigureStudio
+                      ? 'bg-indigo-700 border-indigo-700 text-white'
+                      : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 border-indigo-600 text-white'
+                  }`}
+                  title="Mở Xưởng Hình vẽ: AI vẽ lại hình sắc nét, vẽ hình mới từ đề bài, cắt hình linh hoạt từ bất kỳ trang nào của đề gốc hoặc xóa hình"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                  <span>AI Vẽ lại / Cắt / Xóa hình ({solutionFigureCount})</span>
                 </button>
 
                 {/* Crop or change image trigger */}
@@ -3940,6 +4068,18 @@ export function ExerciseSolver() {
                   </div>
                 </div>
               </div>
+            )}
+
+            {/* Flexible Figure Management Studio (AI Redraw / Re-crop / Delete) */}
+            {showFigureStudio && (
+              <ExerciseFigureStudioPanel
+                markdown={solution}
+                onChangeMarkdown={handleStudioSolutionChange}
+                sourcePages={studioSourcePages}
+                mode="single"
+                problemTextFallback={pastedProblemText || ''}
+                onClose={() => setShowFigureStudio(false)}
+              />
             )}
 
             {/* Markdown Solution Document View */}
