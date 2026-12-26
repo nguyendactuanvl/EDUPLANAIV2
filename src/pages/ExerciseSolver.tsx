@@ -4483,13 +4483,13 @@ export function ExerciseSolver() {
             }
             /* Inline MathJax: NEVER show native scrollbars underneath numbers/variables when zoomed */
             .pres-slide-content mjx-container:not([display="true"]) {
-              display: inline-block !important;
+              display: inline !important;
               font-size: 1.04em !important;
               max-width: none !important;
               overflow: visible !important;
-              vertical-align: -0.12em !important;
-              margin: 0 0.08em !important;
-              line-height: 0 !important;
+              vertical-align: baseline !important;
+              margin: 0 0.04em !important;
+              line-height: normal !important;
             }
             /* Display MathJax: centered block with subtle horizontal scroll only when wider than viewport */
             .pres-slide-content mjx-container[display="true"] {

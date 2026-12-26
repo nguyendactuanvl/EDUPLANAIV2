@@ -430,13 +430,13 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
           font-size: calc(1.12rem * var(--pres-scale, 1)) !important;
         }
         .pres-slide-content mjx-container:not([display="true"]) {
-          display: inline-block !important;
+          display: inline !important;
           font-size: 1.04em !important;
           max-width: none !important;
           overflow: visible !important;
-          vertical-align: -0.12em !important;
-          margin: 0 0.08em !important;
-          line-height: 0 !important;
+          vertical-align: baseline !important;
+          margin: 0 0.04em !important;
+          line-height: normal !important;
         }
         .pres-slide-content mjx-container[display="true"] {
           display: block !important;

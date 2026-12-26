@@ -420,7 +420,10 @@
           displayMath: [['$$', '$$'], ['\\[', '\\]']],
           processEscapes: true,
           processEnvironments: true,
-          packages: {'[+]': ['base', 'ams', 'noerrors', 'noundefined', 'newcommand', 'action', 'braket', 'bussproofs', 'colortbl', 'enclose', 'extpfeil', 'html', 'mhchem', 'physics']}
+          packages: {'[+]': ['base', 'ams', 'configmacros', 'noerrors', 'noundefined', 'newcommand', 'action', 'braket', 'bussproofs', 'colortbl', 'enclose', 'extpfeil', 'html', 'mhchem', 'physics']},
+          macros: {
+            vec: ['\\overrightarrow{#1}', 1]
+          }
         },
         svg: {
           fontCache: 'global'

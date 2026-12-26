@@ -61,7 +61,7 @@ import {
   convertMarkdownTableToHtmlTable,
 } from './bbtRenderer';
 import { getTikzSvg } from '../components/TikzRenderer';
-import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels } from './globalMath';
+import { normalizeMathText, normalizeArithmeticProgressionFormulas, preprocessMathText, fixAndMergeMathArrows, sanitizeSvgLatexLabels, upgradeShortVectorsInLatex } from './globalMath';
 import {
   checkElectronMathTypeAvailable,
   isMathTypeBackgroundExporting,
@@ -101,7 +101,7 @@ declare global {
  */
 export function normalizeLatexCommandsForMathType(tex: string): string {
   if (!tex) return '';
-  return normalizeClassicLatexForMathType(tex);
+  return upgradeShortVectorsInLatex(normalizeClassicLatexForMathType(tex));
 }
 
 /**
@@ -503,7 +503,7 @@ export function normalizeMathmlForOmml(mathml: string): string {
 function normalizeOperatorsAndUnitsInLatex(tex: string): string {
   if (!tex) return tex;
   const protectedTokens: string[] = [];
-  let s = tex.replace(/\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt)\s*\{[^{}]*\}/g, (m) => {
+  let s = upgradeShortVectorsInLatex(tex).replace(/\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt)\s*\{[^{}]*\}/g, (m) => {
     const idx = protectedTokens.length;
     protectedTokens.push(m);
     return `\uE030${idx}\uE031`;

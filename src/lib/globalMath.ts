@@ -3644,10 +3644,63 @@ function repairUnbalancedMathBraces(tex: string): string {
   return res;
 }
 
+/**
+ * Quy đổi \vec{...} (và \vec x) sang \overrightarrow{...} với bộ đếm ngoặc cân bằng
+ * để mũi tên vectơ luôn dài khớp hoàn toàn với độ rộng ký tự (như AB, MN, A'B', u_1, F, M...).
+ */
+export function upgradeShortVectorsInLatex(tex: string): string {
+  if (!tex || !tex.includes('\\vec')) return tex;
+  let out = '';
+  let i = 0;
+  const n = tex.length;
+
+  while (i < n) {
+    if (
+      tex[i] === '\\' &&
+      tex.slice(i, i + 4) === '\\vec' &&
+      (i + 4 >= n || !/[a-zA-Z]/.test(tex[i + 4]))
+    ) {
+      let j = i + 4;
+      while (j < n && (tex[j] === ' ' || tex[j] === '\t')) j++;
+
+      if (j < n && tex[j] === '{') {
+        let depth = 0;
+        let k = j;
+        while (k < n) {
+          if (tex[k] === '\\' && k + 1 < n) {
+            k += 2;
+            continue;
+          }
+          if (tex[k] === '{') depth++;
+          else if (tex[k] === '}') {
+            depth--;
+            if (depth === 0) break;
+          }
+          k++;
+        }
+        if (depth === 0 && k < n) {
+          const inner = tex.slice(j + 1, k);
+          out += `\\overrightarrow{${upgradeShortVectorsInLatex(inner)}}`;
+          i = k + 1;
+          continue;
+        }
+      } else if (j < n && /[A-Za-z0-9]/.test(tex[j])) {
+        out += `\\overrightarrow{${tex[j]}}`;
+        i = j + 1;
+        continue;
+      }
+    }
+    out += tex[i];
+    i++;
+  }
+  return out;
+}
+
 export function cleanInnerMathLatex(tex: any): string {
   if (tex === null || tex === undefined) return '';
   let s = String(tex);
   s = s.replace(/\\dfrac\b/g, '\\frac');
+  s = upgradeShortVectorsInLatex(s);
   s = s.replace(/\\geq(?![a-zA-Z])/g, '\\ge ');
   s = s.replace(/\\leq(?![a-zA-Z])/g, '\\le ');
   s = s.replace(/\\{2,}(Leftarrow|Rightarrow|Leftrightarrow|iff|implies)\b/gi, '\\$1');
