@@ -103,6 +103,7 @@ import {
   PROVINCIAL_EXAM_GROUPS_2026,
   PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026,
   PROVINCIAL_HSG_TEMPLATES_2026,
+  PROVINCIAL_TS10_TEMPLATES_2027,
 } from "../data/provincialExamTemplates2026";
 import { ProvincialExamTemplatePanel } from "../components/ProvincialExamTemplatePanel";
 
@@ -2537,6 +2538,45 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         ))}
                       </optgroup>
                     ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* PHÂN HỆ: TUYỂN SINH VÀO LỚP 10 (2027–2028) → SỞ GD&ĐT TP. HỒ CHÍ MINH (CV 14084) */}
+              <div className="bg-gradient-to-r from-rose-50 via-pink-50/60 to-orange-50/60 border border-rose-300/90 rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                      <Sparkles className="w-3 h-3" /> Tuyển sinh 10 • 2027–2028
+                    </span>
+                    <span className="text-sm font-black text-slate-900">
+                      Tuyển sinh vào lớp 10 (2027–2028) → Sở GD&amp;ĐT TP. Hồ Chí Minh ({PROVINCIAL_TS10_TEMPLATES_2027.length} môn: Toán, Ngữ văn, Tiếng Anh)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Theo Công văn số 14084/SGDĐT-QLCL ngày 28/12/2026: <strong>Toán</strong> (Tự luận 100%, 07 Bài / 14 ý, 30–40–30, 35% MH thực tế) • <strong>Ngữ văn</strong> (02 Phần / 07 câu, 20–40–40, ngữ liệu ≤ 1.300 chữ) • <strong>Tiếng Anh</strong> (40 câu / 04 Phần, 20–40–40).
+                  </p>
+                </div>
+                <div className="w-full lg:w-[460px] shrink-0">
+                  <select
+                    value={
+                      PROVINCIAL_TS10_TEMPLATES_2027.some((t) => t.id === selectedProvincialTemplateId)
+                        ? selectedProvincialTemplateId
+                        : ""
+                    }
+                    onChange={(e) => setSelectedProvincialTemplateId(e.target.value)}
+                    className="w-full px-3 py-2.5 border border-rose-300 rounded-xl text-xs sm:text-sm font-bold text-slate-800 bg-white focus:ring-2 focus:ring-rose-500 focus:border-rose-500 shadow-2xs cursor-pointer"
+                  >
+                    <option value="">
+                      -- Chọn môn TS10 2027–2028 – Sở GD&amp;ĐT TP. Hồ Chí Minh ({PROVINCIAL_TS10_TEMPLATES_2027.length} môn) --
+                    </option>
+                    <optgroup label="Tuyển sinh vào lớp 10 (2027–2028) ▸ Sở GD&ĐT TP. Hồ Chí Minh (CV 14084)">
+                      {PROVINCIAL_TS10_TEMPLATES_2027.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.subject} 10 TP.HCM — {tpl.durationMinutes}p • {tpl.totalQuestionsText}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
               </div>

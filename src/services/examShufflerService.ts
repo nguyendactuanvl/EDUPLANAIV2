@@ -21,6 +21,9 @@ import {
 import { mml2omml } from 'mathml2omml-plus';
 import { ImportedXmlComponent } from 'docx';
 import { wrapFractionAndNegativePowers } from '../lib/globalMath';
+import { replaceMathTypeObjectsInDocxXml } from '../utils/mathtypeMtefParser';
+import { extractPdfContentForShuffler } from '../utils/shufflerPdfParser';
+import { preprocessMathTokenForMathType } from '../utils/mathTypeExport';
 
 export type QuestionType = 'mcq' | 'tf' | 'sa' | 'essay';
 
@@ -71,6 +74,10 @@ export interface ShufflerExam {
   detectedTableCount: number;
   detectedImageCount: number;
   rawHtml?: string;
+  sourceFormat?: 'docx' | 'pdf' | 'text';
+  mathTypeFormulaCount?: number;
+  sourcePageCount?: number;
+  parseNotice?: string;
 }
 
 export interface ShuffledExamVariant {
@@ -508,16 +515,30 @@ function ommlXmlToLatex(xmlStr: string): string {
     .trim();
 }
 
+interface DocxMathPreprocessResult {
+  buffer: ArrayBuffer;
+  mathTypeFormulaCount: number;
+  unparsedMathTypeCount: number;
+  fallbackImages: Record<string, string>;
+}
+
 /**
- * Xử lý trước file .docx để giữ trọn vẹn công thức MathType và Word Equation OMML
+ * Xử lý trước file .docx để giữ trọn vẹn công thức MathType (OLE/MTEF, EQ fields, Toggle TeX) và Word Equation OMML
  */
-async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<ArrayBuffer> {
+async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<DocxMathPreprocessResult> {
   try {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const docXmlFile = zip.file('word/document.xml');
-    if (!docXmlFile) return arrayBuffer;
+    if (!docXmlFile) {
+      return { buffer: arrayBuffer, mathTypeFormulaCount: 0, unparsedMathTypeCount: 0, fallbackImages: {} };
+    }
 
     let xml = await docXmlFile.async('string');
+
+    // 0. Giải mã toàn bộ đối tượng MathType OLE nhúng (Equation.DSMT4 / Equation.3 -> MTEF v3/v5 -> LaTeX)
+    //    và các trường EQ của Word, giữ nguyên thẻ <w:rPr> (gạch chân/tô đỏ) của run cha
+    const mtResult = await replaceMathTypeObjectsInDocxXml(zip, xml);
+    xml = mtResult.xml;
 
     // 1. Chuyển đổi khối OMML đoạn văn <m:oMathPara>
     if (xml.includes('<m:oMathPara')) {
@@ -539,7 +560,7 @@ async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<Arra
       });
     }
 
-    // 3. Chuyển đổi đối tượng MathType có trường EQ
+    // 3. Chuyển đổi đối tượng MathType có trường EQ dạng comment cũ (nếu còn sót)
     if (xml.includes('Equation.3') || xml.includes('supportFields')) {
       xml = xml.replace(/<!--\[if\s+supportFields\]>[\s\S]*?EQ\s+([^<]+)[\s\S]*?<!\[endif\]-->/gi, (_, eq) => {
         const cleanEq = wrapFractionAndNegativePowers(eq.trim().replace(/^\$+|\$+$/g, '').trim());
@@ -552,10 +573,16 @@ async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<Arra
     xml = markUnderlinedOptionsInDocXml(xml);
 
     zip.file('word/document.xml', xml);
-    return await zip.generateAsync({ type: 'arraybuffer' });
+    const outBuf = await zip.generateAsync({ type: 'arraybuffer' });
+    return {
+      buffer: outBuf,
+      mathTypeFormulaCount: mtResult.convertedCount,
+      unparsedMathTypeCount: mtResult.unparsedCount,
+      fallbackImages: mtResult.fallbackImages,
+    };
   } catch (err) {
     console.warn('Bỏ qua tiền xử lý XML do lỗi zip:', err);
-    return arrayBuffer;
+    return { buffer: arrayBuffer, mathTypeFormulaCount: 0, unparsedMathTypeCount: 0, fallbackImages: {} };
   }
 }
 
@@ -754,8 +781,8 @@ function markUnderlinedOptionsInDocXml(xml: string): string {
 }
 
 export async function parseDocxToShufflerExam(arrayBuffer: ArrayBuffer): Promise<ShufflerExam> {
-  // 1. Tiền xử lý MathType, OMML & Gạch chân XML để không bị bỏ sót
-  const processedBuffer = await preprocessDocxMathAndOmml(arrayBuffer);
+  // 1. Tiền xử lý MathType (OLE/MTEF), OMML & Gạch chân XML để không bị bỏ sót
+  const preprocess = await preprocessDocxMathAndOmml(arrayBuffer);
 
   const imageStore: Record<string, string> = {};
   let imageCounter = 0;
@@ -779,8 +806,15 @@ export async function parseDocxToShufflerExam(arrayBuffer: ArrayBuffer): Promise
     }),
   };
 
-  const mammothResult = await mammoth.convertToHtml({ arrayBuffer: processedBuffer }, options);
+  const mammothResult = await mammoth.convertToHtml({ arrayBuffer: preprocess.buffer }, options);
   let html = mammothResult.value;
+
+  // Remap any MathType raster fallback images [[IMG_MT_k]] into standard [[IMG_N]] tokens
+  for (const [mtKey, dataUrl] of Object.entries(preprocess.fallbackImages)) {
+    const standardKey = `IMG_${imageCounter++}`;
+    imageStore[standardKey] = dataUrl;
+    html = html.split(`[[${mtKey}]]`).join(`[[${standardKey}]]`);
+  }
 
   // Detect tables
   const tableMatches = html.match(/<table[\s\S]*?<\/table>/gi) || [];
@@ -796,14 +830,54 @@ export async function parseDocxToShufflerExam(arrayBuffer: ArrayBuffer): Promise
   html = html.replace(/<img[^>]*src=["']\[\[(IMG_\d+)\]\]["'][^>]*>/gi, ' [[$1]] ');
 
   // Parse HTML into text while keeping structure
-  return parseStructuredContentToExam(html, imageStore, detectedTableCount, tableWarnings);
+  const parsed = parseStructuredContentToExam(html, imageStore, detectedTableCount, tableWarnings);
+  parsed.sourceFormat = 'docx';
+  parsed.mathTypeFormulaCount = preprocess.mathTypeFormulaCount;
+  if (preprocess.unparsedMathTypeCount > 0) {
+    parsed.parseNotice = `Có ${preprocess.unparsedMathTypeCount} đối tượng MathType dạng ảnh vector (WMF/EMF) không chứa dữ liệu MTEF chuẩn; thầy/cô vui lòng kiểm tra lại tại Bước 2.`;
+  }
+  return parsed;
+}
+
+/**
+ * Đọc và bóc tách đề thi từ file PDF (.pdf) sang cấu trúc ShufflerExam
+ * Hỗ trợ OCR công thức Toán (LaTeX), tự động cắt ảnh BBT/đồ thị thành [[IMG_N]] và dự phòng đọc văn bản PDF cục bộ.
+ */
+export async function parsePdfToShufflerExam(
+  arrayBuffer: ArrayBuffer,
+  options?: { onProgress?: (status: string) => void }
+): Promise<ShufflerExam> {
+  const pdfExtracted = await extractPdfContentForShuffler(arrayBuffer, options);
+  const tableMatches = pdfExtracted.content.match(/<table[\s\S]*?<\/table>/gi) || [];
+  const detectedTableCount = tableMatches.length;
+  const tableWarnings: string[] = [];
+  if (detectedTableCount > 0) {
+    tableWarnings.push(
+      `Phát hiện ${detectedTableCount} bảng dữ liệu trong file PDF. Hệ thống đã trích xuất nội dung; thầy/cô nên rà soát lại các câu có bảng tại Bước 2 trước khi trộn.`
+    );
+  }
+
+  const parsed = parseStructuredContentToExam(
+    pdfExtracted.content,
+    pdfExtracted.imageStore,
+    detectedTableCount,
+    tableWarnings
+  );
+  parsed.sourceFormat = 'pdf';
+  parsed.sourcePageCount = pdfExtracted.pageCount;
+  if (pdfExtracted.notice) {
+    parsed.parseNotice = pdfExtracted.notice;
+  }
+  return parsed;
 }
 
 // Alias function required by user brief
 export const parseWordDocument = parseDocxToShufflerExam;
 
 export function parseRawTextToShufflerExam(rawText: string): ShufflerExam {
-  return parseStructuredContentToExam(rawText, {}, 0, []);
+  const parsed = parseStructuredContentToExam(rawText, {}, 0, []);
+  parsed.sourceFormat = 'text';
+  return parsed;
 }
 
 function parseStructuredContentToExam(
@@ -1958,7 +2032,8 @@ function latexToOmml(latex: string): any {
 function parseTextWithMathAndImages(
   rawText: string,
   imageStore: Record<string, string>,
-  isBold = false
+  isBold = false,
+  mathMode: 'omml' | 'mathtype' = 'omml'
 ): ParagraphChild[] {
   const children: ParagraphChild[] = [];
   if (!rawText) return children;
@@ -1998,7 +2073,19 @@ function parseTextWithMathAndImages(
         }
       }
     } else if (token.startsWith('$')) {
-      children.push(latexToOmml(token));
+      if (mathMode === 'mathtype') {
+        const mtText = preprocessMathTokenForMathType(token) || token;
+        children.push(
+          new TextRun({
+            text: mtText,
+            bold: isBold,
+            font: 'Times New Roman',
+            size: 24,
+          })
+        );
+      } else {
+        children.push(latexToOmml(token));
+      }
     }
 
     lastIndex = match.index + token.length;
@@ -2079,6 +2166,7 @@ function appendSectionHeaderToDoc(
 export interface ShuffledDocxLayoutOptions {
   noTables?: boolean;
   twoColumn?: boolean;
+  mathMode?: 'omml' | 'mathtype';
 }
 
 /**
@@ -2093,6 +2181,7 @@ export async function createDocxForVariant(
   const docChildren: any[] = [];
   const noTables = Boolean(layoutOptions?.noTables);
   const twoColumn = Boolean(layoutOptions?.twoColumn);
+  const mathMode = layoutOptions?.mathMode || 'omml';
 
   // 1. Header (Plain paragraphs when noTables is enabled, otherwise 2-col borderless table)
   if (noTables) {
@@ -2270,7 +2359,7 @@ export async function createDocxForVariant(
 
     // Print Question Stem
     const qPrefix = `Câu ${qNumInPart}${q.points ? ` ${q.points}` : ''}: `;
-    const stemRuns = parseTextWithMathAndImages(q.stem, imageStore);
+    const stemRuns = parseTextWithMathAndImages(q.stem, imageStore, false, mathMode);
     docChildren.push(
       new Paragraph({
         spacing: { before: 180, after: 80 },
@@ -2305,7 +2394,7 @@ export async function createDocxForVariant(
             rows: [
               new TableRow({
                 children: q.options.map((opt) => {
-                  const runs = parseTextWithMathAndImages(opt.text, imageStore);
+                  const runs = parseTextWithMathAndImages(opt.text, imageStore, false, mathMode);
                   return new TableCell({
                     width: { size: 25, type: WidthType.PERCENTAGE },
                     children: [
@@ -2347,7 +2436,7 @@ export async function createDocxForVariant(
               (row) =>
                 new TableRow({
                   children: row.map((opt) => {
-                    const runs = parseTextWithMathAndImages(opt.text, imageStore);
+                    const runs = parseTextWithMathAndImages(opt.text, imageStore, false, mathMode);
                     return new TableCell({
                       width: { size: 50, type: WidthType.PERCENTAGE },
                       children: [
@@ -2373,7 +2462,7 @@ export async function createDocxForVariant(
       } else {
         // 1 option per line
         for (const opt of q.options) {
-          const runs = parseTextWithMathAndImages(opt.text, imageStore);
+          const runs = parseTextWithMathAndImages(opt.text, imageStore, false, mathMode);
           docChildren.push(
             new Paragraph({
               indent: { left: 400 },
@@ -2396,7 +2485,7 @@ export async function createDocxForVariant(
     // Print Statements for Part 2
     if (q.part === 2 && q.tfStatements && q.tfStatements.length > 0) {
       for (const st of q.tfStatements) {
-        const runs = parseTextWithMathAndImages(st.text, imageStore);
+        const runs = parseTextWithMathAndImages(st.text, imageStore, false, mathMode);
         docChildren.push(
           new Paragraph({
             indent: { left: 400 },
@@ -2491,7 +2580,8 @@ export async function createDocxForVariant(
 export async function createMasterAnswerKeyDocx(
   variants: ShuffledExamVariant[],
   config: ShuffleConfig,
-  imageStore: Record<string, string> = {}
+  imageStore: Record<string, string> = {},
+  mathMode: 'omml' | 'mathtype' = 'omml'
 ): Promise<Blob> {
   const docChildren: any[] = [];
 
@@ -2628,7 +2718,7 @@ export async function createMasterAnswerKeyDocx(
     );
 
     for (const eq of essayQuestions) {
-      const stemRuns = parseTextWithMathAndImages(eq.stem, imageStore);
+      const stemRuns = parseTextWithMathAndImages(eq.stem, imageStore, false, mathMode);
       docChildren.push(
         new Paragraph({
           spacing: { before: 180, after: 80 },
@@ -2645,7 +2735,7 @@ export async function createMasterAnswerKeyDocx(
       );
 
       if (eq.solution) {
-        const solRuns = parseTextWithMathAndImages(eq.solution, imageStore);
+        const solRuns = parseTextWithMathAndImages(eq.solution, imageStore, false, mathMode);
         docChildren.push(
           new Paragraph({
             indent: { left: 400 },
@@ -2705,26 +2795,29 @@ export async function createMasterAnswerKeyDocx(
 export async function exportAllVariantsAsZip(
   variants: ShuffledExamVariant[],
   config: ShuffleConfig,
-  imageStore: Record<string, string>
+  imageStore: Record<string, string>,
+  layoutOptions?: ShuffledDocxLayoutOptions
 ): Promise<void> {
   const zip = new JSZip();
+  const mathMode = layoutOptions?.mathMode || 'omml';
 
   // 1. Generate individual docx for each variant
   for (const v of variants) {
-    const docBlob = await createDocxForVariant(v, config, imageStore);
+    const docBlob = await createDocxForVariant(v, config, imageStore, layoutOptions);
     zip.file(`De_Thi_Ma_${v.code}.docx`, docBlob);
   }
 
   // 2. Generate Master Answer Key table & Essay Rubric
-  const keyBlob = await createMasterAnswerKeyDocx(variants, config, imageStore);
+  const keyBlob = await createMasterAnswerKeyDocx(variants, config, imageStore, mathMode);
   zip.file(`Bang_Dap_An_Ma_Tran_Cac_Ma_De.docx`, keyBlob);
 
   // 3. Generate Combined docx with page breaks
-  const combinedBlob = await createCombinedDocx(variants, config, imageStore);
+  const combinedBlob = await createCombinedDocx(variants, config, imageStore, layoutOptions);
   zip.file(`File_Gop_Tat_Ca_Ma_De.docx`, combinedBlob);
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  const filename = `Bo_De_Tron_${config.header.subject ? config.header.subject.replace(/[^a-zA-Z0-9à-ỹ]/gi, '_') : 'Exam'}_${Date.now()}.zip`;
+  const modeSuffix = mathMode === 'mathtype' ? '_MathType' : '';
+  const filename = `Bo_De_Tron_${config.header.subject ? config.header.subject.replace(/[^a-zA-Z0-9à-ỹ]/gi, '_') : 'Exam'}${modeSuffix}_${Date.now()}.zip`;
   saveAs(zipBlob, filename);
 }
 
@@ -2740,6 +2833,7 @@ export async function createCombinedDocx(
   const combinedDocChildren: any[] = [];
   const noTables = Boolean(layoutOptions?.noTables);
   const twoColumn = Boolean(layoutOptions?.twoColumn);
+  const mathMode = layoutOptions?.mathMode || 'omml';
 
   for (let idx = 0; idx < variants.length; idx++) {
     const v = variants[idx];
@@ -2896,7 +2990,7 @@ export async function createCombinedDocx(
       }
 
       const qPrefix = `Câu ${qNumInPart}${q.points ? ` ${q.points}` : ''}: `;
-      const runs = parseTextWithMathAndImages(q.stem, imageStore);
+      const runs = parseTextWithMathAndImages(q.stem, imageStore, false, mathMode);
       combinedDocChildren.push(
         new Paragraph({
           spacing: { before: 120, after: 60 },
@@ -2906,7 +3000,7 @@ export async function createCombinedDocx(
 
       if (q.part === 1 && q.options) {
         for (const opt of q.options) {
-          const optRuns = parseTextWithMathAndImages(opt.text, imageStore);
+          const optRuns = parseTextWithMathAndImages(opt.text, imageStore, false, mathMode);
           combinedDocChildren.push(
             new Paragraph({
               indent: { left: 400 },
@@ -2916,7 +3010,7 @@ export async function createCombinedDocx(
         }
       } else if (q.part === 2 && q.tfStatements) {
         for (const st of q.tfStatements) {
-          const stRuns = parseTextWithMathAndImages(st.text, imageStore);
+          const stRuns = parseTextWithMathAndImages(st.text, imageStore, false, mathMode);
           combinedDocChildren.push(
             new Paragraph({
               indent: { left: 400 },

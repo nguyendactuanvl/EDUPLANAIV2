@@ -34,6 +34,7 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH27_BACNINH } from "./provincialExam
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH28_VINHLOC } from "./provincialExamTemplates2026_batch28_vinhloc";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH29_TOAN12_CK1_7SO } from "./provincialExamTemplates2026_batch29_toan12_ck1_7so";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH30_TOAN12_CK1_TQ_QNI } from "./provincialExamTemplates2026_batch30_toan12_ck1_tq_qni";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH31_HCM_TS10_2027 } from "./provincialExamTemplates2026_batch31_hcm_ts10_2027";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -134,7 +135,10 @@ export type ProvincialTemplateId =
   | "prov_dng_tranphu_2026_toan12_ck1"
   | "prov_dn_2026_toan12_ck1_1202"
   | "prov_tq_2026_toan12_ck1_chuan"
-  | "prov_qni_2026_toan12_ck1_chuan";
+  | "prov_qni_2026_toan12_ck1_chuan"
+  | "prov_hcm_2027_toan10_ts"
+  | "prov_hcm_2027_van10_ts"
+  | "prov_hcm_2027_anh10_ts";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -439,8 +443,8 @@ export interface ProvincialExamTemplate {
   fiveCompetencyMatrix?: FiveCompetencyMatrixConfig;
   /** Khuôn mẫu cấu trúc từng câu trích từ Đề tham khảo chính thức của Sở GD&ĐT (VD: Mã đề 1221 Hà Tĩnh) */
   referenceExamStyle?: ReferenceExamStyle;
-  /** Phân loại mẫu đề: kiểm tra định kì (mặc định) hoặc Thi Học sinh giỏi THPT thang 20,0 */
-  category?: "regular" | "hsg_thpt";
+  /** Phân loại mẫu đề: kiểm tra định kì (mặc định), Thi HSG THPT thang 20/40, hoặc Tuyển sinh vào lớp 10 */
+  category?: "regular" | "hsg_thpt" | "ts10";
   /** Tổng thang điểm của đề (mặc định 10; HSG THPT là 20) */
   totalPoints?: number;
   /** Điểm tối đa cho mỗi câu Đúng – Sai (mặc định 1,0đ; Bảng B Đồng Xoài là 2,0đ) */
@@ -2579,6 +2583,7 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH28_VINHLOC,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH29_TOAN12_CK1_7SO,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH30_TOAN12_CK1_TQ_QNI,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH31_HCM_TS10_2027,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {
@@ -2670,14 +2675,22 @@ export const PROVINCIAL_HSG_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH23_HSG2,
 ];
 
-/** Toàn bộ cây phân cấp chuẩn kèm nhóm riêng "Thi HSG THPT – Môn Toán (20,0đ / 40,0đ)" ở cuối danh sách */
+/** Bộ 03 mẫu chuẩn phân hệ Tuyển sinh vào lớp 10 THPT (2027–2028) – Sở GD&ĐT TP. Hồ Chí Minh (CV 14084/SGDĐT-QLCL) */
+export const PROVINCIAL_TS10_TEMPLATES_2027: ProvincialExamTemplate[] = [
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH31_HCM_TS10_2027,
+];
+
+/** Toàn bộ cây phân cấp chuẩn kèm nhóm riêng Tuyển sinh 10 (2027–2028) & Thi HSG THPT ở cuối danh sách */
 export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup[] = [
   ...PROVINCIAL_EXAM_GROUPS_2026.flatMap((provGroup) => {
     const levels: EducationLevelKey[] = ["primary", "thcs", "thpt"];
     return levels
       .map((levelKey) => {
         const templates = provGroup.templates.filter(
-          (t) => t.category !== "hsg_thpt" && getEducationLevelInfo(t.grade).key === levelKey
+          (t) =>
+            t.category !== "hsg_thpt" &&
+            t.category !== "ts10" &&
+            getEducationLevelInfo(t.grade).key === levelKey
         );
         if (templates.length === 0) return null;
         const levelInfo = getEducationLevelInfo(templates[0].grade);
@@ -2694,6 +2707,16 @@ export const PROVINCIAL_EXAM_HIERARCHY_GROUPS_2026: ProvincialExamHierarchyGroup
       })
       .filter((g): g is ProvincialExamHierarchyGroup => g !== null);
   }),
+  {
+    key: "TS10_2027_HCM",
+    code: "TS10",
+    provinceShort: "TP. Hồ Chí Minh",
+    region: "Miền Nam",
+    levelKey: "thcs",
+    levelLabel: "Tuyển sinh vào lớp 10 (2027–2028) ▸ Sở GD&ĐT TP. Hồ Chí Minh",
+    groupLabel: `★ Tuyển sinh vào lớp 10 (2027–2028) ▸ Sở GD&ĐT TP. Hồ Chí Minh (CV 14084 | ${PROVINCIAL_TS10_TEMPLATES_2027.length} môn)`,
+    templates: PROVINCIAL_TS10_TEMPLATES_2027,
+  },
   {
     key: "HSG_THPT_20",
     code: "HSG",

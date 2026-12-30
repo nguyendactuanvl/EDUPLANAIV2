@@ -613,6 +613,19 @@ QUY TẮC BẮT BUỘC:
   ${selectedHsgVariant ? `+ PHƯƠNG ÁN MA TRẬN GIÁO VIÊN ĐÃ CHỌN: ${selectedHsgVariant.promptNote}` : ""}`
     : "";
 
+  const isTs10Mode = template.category === "ts10";
+  const ts10Directive = isTs10Mode
+    ? template.subject === "Toán"
+      ? `\n- CHẾ ĐỘ TUYỂN SINH VÀO LỚP 10 TP. HỒ CHÍ MINH (NĂM HỌC 2027–2028 — CV 14084/SGDĐT-QLCL):
+  + BẮT BUỘC XUẤT ĐÚNG 07 Bài lớn / 14 ý Tự luận 100% (mảng mc, tf, sa ĐỂ RỖNG []), tổng điểm CHÍNH XÁC = 10,0 điểm:
+    Bài 1a (1,0đ, NB), Bài 1b (0,5đ, TH), Bài 2a (0,5đ, TH), Bài 2b (0,5đ, VD), Bài 3a (0,5đ, NB), Bài 3b (0,5đ, TH),
+    Bài 4a (0,5đ, TH), Bài 4b (1,0đ, TH), Bài 5a (0,5đ, NB), Bài 5b (0,5đ, VD), Bài 6 (1,0đ, VD), Bài 7a (1,0đ, NB), Bài 7b (1,0đ, TH), Bài 7c (1,0đ, VD).
+  + BẮT BUỘC ĐẠT ĐÚNG TỈ TRỌNG 35% BÀI TOÁN MÔ HÌNH HÓA THỰC TẾ (Bài 4: 1,5đ + Bài 5: 1,0đ + Bài 6: 1,0đ = 3,5đ/10,0đ), tất cả đặt trong bối cảnh đời sống thực tế hợp lý, số liệu đẹp, đáp số kiểm chứng chính xác 100%.
+  + Đảm bảo tỉ lệ cấp độ tư duy: 30% NB (4 ý) – 40% TH (6 ý) – 30% VD (4 ý); năng lực: TD 30% (7a–c) – GQ 35% – MH 35%.`
+      : `\n- CHẾ ĐỘ TUYỂN SINH VÀO LỚP 10 TP. HỒ CHÍ MINH (NĂM HỌC 2027–2028 — CV 14084/SGDĐT-QLCL):
+  + Tuân thủ chính xác tuyệt đối số lượng câu hỏi, thang điểm 10,0đ và tỉ lệ cấp độ tư duy 20% NB – 40% TH – 40% VD theo cấu trúc Sở GD&ĐT TP. Hồ Chí Minh.`
+    : "";
+
   const prompt = `Hãy soạn trọn vẹn 01 ĐỀ KIỂM TRA GỐC + ĐÁP ÁN + LỜI GIẢI CHI TIẾT chuẩn 100% theo mẫu:
 - Đơn vị: ${template.departmentHeader}
 - Kì kiểm tra: ${template.examTitle} (${template.schoolYear}, ${formatTemplateDurationLabel(template)}, thang điểm ${String(totalPointsNum).replace(".", ",")} điểm)
@@ -625,7 +638,7 @@ QUY TẮC BẮT BUỘC:
 
 RÀNG BUỘC CỨNG CỦA SỞ GD&ĐT:
 ${template.promptConstraints.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${hsgDirective}${optionalSelectionDirective}${realWorldDirective}${difficultyBoostDirective}
+${template.saMaxChars ? `- QUAN TRỌNG: Đáp án mỗi câu Trả lời ngắn (trường "answer") chỉ được tối đa ${template.saMaxChars} kí tự (tính cả dấu âm và dấu phẩy thập phân, ví dụ "12", "-2,5", "0,75").` : ""}${hsgDirective}${ts10Directive}${optionalSelectionDirective}${realWorldDirective}${difficultyBoostDirective}
 ${teacherCustomNote.trim() ? `- GHI CHÚ BỔ SUNG CỦA GIÁO VIÊN: ${teacherCustomNote.trim()}` : ""}
 ${refStyleBlock}${fiveCompBlock}${primarySpecBlock}
 BẢNG ĐẶC TẢ CHI TIẾT TỪNG MÃ CÂU / LỆNH HỎI:
@@ -2322,6 +2335,12 @@ export function ProvincialExamTemplatePanel({
                 <span className="px-2.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[11px] font-black uppercase tracking-wide inline-flex items-center gap-1">
                   <Award className="w-3.5 h-3.5" />
                   HSG THPT • Thang điểm {String(template.totalPoints ?? 20).replace(".", ",")}
+                </span>
+              )}
+              {template.category === "ts10" && (
+                <span className="px-2.5 py-0.5 rounded-md bg-rose-500 text-white text-[11px] font-black uppercase tracking-wide inline-flex items-center gap-1">
+                  <Award className="w-3.5 h-3.5" />
+                  Tuyển sinh 10 • {template.schoolYear}
                 </span>
               )}
               {template.splitSessionNote && (

@@ -37,6 +37,7 @@ import {
   ShuffledExamVariant,
   ShuffleConfig,
   parseDocxToShufflerExam,
+  parsePdfToShufflerExam,
   parseRawTextToShufflerExam,
   generateShuffledExamVariants,
   createDocxForVariant,
@@ -97,10 +98,12 @@ export default function ExamShufflerView() {
   // Data State
   const [exam, setExam] = useState<ShufflerExam | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingStatus, setProcessingStatus] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
   const [rawTextInput, setRawTextInput] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [exportMathMode, setExportMathMode] = useState<'omml' | 'mathtype'>('omml');
 
   // Shuffle Configuration
   const [config, setConfig] = useState<ShuffleConfig>({
@@ -134,8 +137,12 @@ export default function ExamShufflerView() {
   // STEP 1 HANDLERS: UPLOAD & PARSE
   // -------------------------------------------------------------
   const handleFileUpload = async (file: File) => {
-    if (!file.name.endsWith('.docx')) {
-      setErrorMessage('Vui lòng chỉ tải lên file định dạng Word (.docx)');
+    const lowerName = file.name.toLowerCase();
+    const isDocx = lowerName.endsWith('.docx');
+    const isPdf = lowerName.endsWith('.pdf');
+
+    if (!isDocx && !isPdf) {
+      setErrorMessage('Vui lòng tải lên file Word (.docx) hoặc file PDF (.pdf)');
       return;
     }
 
@@ -143,25 +150,43 @@ export default function ExamShufflerView() {
       setIsProcessing(true);
       setErrorMessage(null);
       setUploadedFileName(file.name);
+      setProcessingStatus(
+        isPdf
+          ? 'Đang mở file PDF và nhận diện câu hỏi, công thức Toán...'
+          : 'Đang đọc file Word, giải mã công thức MathType/OMML và tách ảnh...'
+      );
 
       const arrayBuffer = await file.arrayBuffer();
-      const parsed = await parseDocxToShufflerExam(arrayBuffer);
+      const parsed = isPdf
+        ? await parsePdfToShufflerExam(arrayBuffer, {
+            onProgress: (status) => setProcessingStatus(status),
+          })
+        : await parseDocxToShufflerExam(arrayBuffer);
 
       if (parsed.questions.length === 0) {
         setErrorMessage(
-          'Không nhận diện được câu hỏi nào trong file. Vui lòng đảm bảo các câu hỏi bắt đầu bằng "Câu 1.", "Câu 2." và có các phần "PHẦN I", "PHẦN II", "PHẦN III".'
+          isPdf
+            ? 'Không nhận diện được câu hỏi nào trong file PDF. Nếu là file PDF scan/ảnh chụp, vui lòng kiểm tra API Key hoặc đảm bảo các câu bắt đầu bằng "Câu 1.", "Câu 2.".'
+            : 'Không nhận diện được câu hỏi nào trong file. Vui lòng đảm bảo các câu hỏi bắt đầu bằng "Câu 1.", "Câu 2." và có các phần "PHẦN I", "PHẦN II", "PHẦN III".'
         );
         setIsProcessing(false);
+        setProcessingStatus('');
         return;
       }
 
       setExam(parsed);
       setCurrentStep(2);
     } catch (err: any) {
-      console.error('Error parsing docx:', err);
-      setErrorMessage(`Lỗi khi xử lý file Word: ${err.message || 'Không thể đọc nội dung file'}`);
+      console.error('Error parsing uploaded exam file:', err);
+      setErrorMessage(
+        `Lỗi khi xử lý file ${isPdf ? 'PDF' : 'Word'}: ${err.message || 'Không thể đọc nội dung file'}`
+      );
     } finally {
       setIsProcessing(false);
+      setProcessingStatus('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -320,7 +345,7 @@ export default function ExamShufflerView() {
 
     try {
       const title = uploadedFileName
-        ? uploadedFileName.replace(/\.docx$/i, '')
+        ? uploadedFileName.replace(/\.(docx|pdf)$/i, '')
         : config.header.examName || 'Đề thi đã trộn';
       await saveShuffledExam(title, generated, config, exam);
       await loadSavedExams();
@@ -336,9 +361,11 @@ export default function ExamShufflerView() {
     if (!exam || variants.length === 0) return;
     try {
       setExportingZip(true);
-      await exportAllVariantsAsZip(variants, config, exam.imageStore);
+      await exportAllVariantsAsZip(variants, config, exam.imageStore, {
+        mathMode: exportMathMode,
+      });
     } catch (e: any) {
-      alert(`Lỗi khi tạo file zip: ${e.message}`);
+      setErrorMessage(`Lỗi khi tạo file zip: ${e.message}`);
     } finally {
       setExportingZip(false);
     }
@@ -347,20 +374,24 @@ export default function ExamShufflerView() {
   const handleExportCombined = async (layoutMode: 'standard' | 'no-tables' | 'two-column' = 'standard') => {
     if (!exam || variants.length === 0) return;
     try {
-      const layoutOpts = layoutMode === 'no-tables'
-        ? { noTables: true }
-        : layoutMode === 'two-column'
-        ? { twoColumn: true }
-        : undefined;
+      const layoutOpts = {
+        ...(layoutMode === 'no-tables'
+          ? { noTables: true }
+          : layoutMode === 'two-column'
+          ? { twoColumn: true }
+          : {}),
+        mathMode: exportMathMode,
+      };
       const suffix = layoutMode === 'no-tables'
         ? '_KhongDangBang'
         : layoutMode === 'two-column'
         ? '_2Cot_TietKiemGiay'
         : '';
+      const modeSuffix = exportMathMode === 'mathtype' ? '_MathType' : '';
       const blob = await createCombinedDocx(variants, config, exam.imageStore, layoutOpts);
-      saveAs(blob, `De_Tron_Tat_Ca_Ma_De${suffix}_${Date.now()}.docx`);
+      saveAs(blob, `De_Tron_Tat_Ca_Ma_De${suffix}${modeSuffix}_${Date.now()}.docx`);
     } catch (e: any) {
-      alert(`Lỗi khi tạo file gộp: ${e.message}`);
+      setErrorMessage(`Lỗi khi tạo file gộp: ${e.message}`);
     }
   };
 
@@ -370,20 +401,24 @@ export default function ExamShufflerView() {
   ) => {
     if (!exam) return;
     try {
-      const layoutOpts = layoutMode === 'no-tables'
-        ? { noTables: true }
-        : layoutMode === 'two-column'
-        ? { twoColumn: true }
-        : undefined;
+      const layoutOpts = {
+        ...(layoutMode === 'no-tables'
+          ? { noTables: true }
+          : layoutMode === 'two-column'
+          ? { twoColumn: true }
+          : {}),
+        mathMode: exportMathMode,
+      };
       const suffix = layoutMode === 'no-tables'
         ? '_KhongDangBang'
         : layoutMode === 'two-column'
         ? '_2Cot_TietKiemGiay'
         : '';
+      const modeSuffix = exportMathMode === 'mathtype' ? '_MathType' : '';
       const blob = await createDocxForVariant(variant, config, exam.imageStore, layoutOpts);
-      saveAs(blob, `De_Thi_Ma_${variant.code}${suffix}.docx`);
+      saveAs(blob, `De_Thi_Ma_${variant.code}${suffix}${modeSuffix}.docx`);
     } catch (e: any) {
-      alert(`Lỗi khi tạo file mã đề: ${e.message}`);
+      setErrorMessage(`Lỗi khi tạo file mã đề: ${e.message}`);
     }
   };
 
@@ -402,10 +437,16 @@ export default function ExamShufflerView() {
   const handleExportAnswerKeyOnly = async () => {
     if (variants.length === 0) return;
     try {
-      const blob = await createMasterAnswerKeyDocx(variants, config, exam?.imageStore || {});
-      saveAs(blob, `Bang_Dap_An_Ma_Tran_Cac_Ma_De.docx`);
+      const blob = await createMasterAnswerKeyDocx(
+        variants,
+        config,
+        exam?.imageStore || {},
+        exportMathMode
+      );
+      const modeSuffix = exportMathMode === 'mathtype' ? '_MathType' : '';
+      saveAs(blob, `Bang_Dap_An_Ma_Tran_Cac_Ma_De${modeSuffix}.docx`);
     } catch (e: any) {
-      alert(`Lỗi khi tạo bảng đáp án: ${e.message}`);
+      setErrorMessage(`Lỗi khi tạo bảng đáp án: ${e.message}`);
     }
   };
 
@@ -501,7 +542,7 @@ export default function ExamShufflerView() {
               }`}
             >
               <Shuffle className="w-4 h-4" />
-              <span>1. Trộn đề từ File gốc (.docx)</span>
+              <span>1. Trộn đề từ File gốc (.docx / .pdf)</span>
             </button>
 
             <button
@@ -761,10 +802,10 @@ export default function ExamShufflerView() {
                     </span>
                     <div>
                       <h4 className="text-sm font-semibold text-purple-200">
-                        Cơ chế Tách Ảnh Token hóa & Bảo toàn công thức LaTeX
+                        Hỗ trợ Word MathType / OMML & Đề thi PDF
                       </h4>
                       <p className="text-xs text-slate-200 mt-1 leading-relaxed">
-                        Hệ thống tự động bóc tách ảnh thành token nội bộ <code className="text-purple-300 font-mono">[[IMG_ID]]</code> để thuật toán trộn không bao giờ làm đứt vỡ ảnh. Công thức Toán học dạng <code className="text-purple-300">$...$</code> được chuyển đổi sang chuẩn OMML / MathType tự nhiên trong file Word.
+                        Hỗ trợ trực tiếp file Word chứa công thức <b className="text-white">MathType</b>, <b className="text-white">Word Equation (OMML)</b>, <code className="text-purple-300">$...$</code> và file <b className="text-white">PDF (.pdf)</b> (tự động nhận diện công thức Toán & cắt ảnh BBT/đồ thị thành token <code className="text-purple-300 font-mono">[[IMG_ID]]</code> để trộn không đứt vỡ ảnh).
                       </p>
                     </div>
                   </div>
@@ -783,7 +824,7 @@ export default function ExamShufflerView() {
                 }`}
               >
                 <Upload className="w-4 h-4" />
-                <span>Tải file Word đề gốc (.docx)</span>
+                <span>Tải file đề gốc (.docx / .pdf)</span>
               </button>
               <button
                 onClick={() => setInputMode('paste')}
@@ -798,18 +839,18 @@ export default function ExamShufflerView() {
               </button>
             </div>
 
-            {/* Tab 1: Upload Word file */}
+            {/* Tab 1: Upload Word or PDF file */}
             {inputMode === 'upload' && (
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => !isProcessing && fileInputRef.current?.click()}
                 className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-500 rounded-2xl p-12 text-center bg-white dark:bg-slate-900/50 hover:bg-blue-50/30 dark:hover:bg-blue-950/20 transition-all cursor-pointer flex flex-col items-center justify-center group"
               >
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".docx"
+                  accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       handleFileUpload(e.target.files[0]);
@@ -825,14 +866,22 @@ export default function ExamShufflerView() {
                   )}
                 </div>
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
-                  {isProcessing ? 'Đang đọc và tách ảnh BBT/đồ thị...' : 'Kéo thả file .docx vào đây hoặc bấm để chọn'}
+                  {isProcessing
+                    ? processingStatus || 'Đang đọc và tách ảnh BBT/đồ thị...'
+                    : 'Kéo thả file Word (.docx) hoặc PDF (.pdf) vào đây hoặc bấm để chọn'}
                 </h3>
-                <p className="text-xs text-slate-400 mt-2 max-w-md">
-                  Hỗ trợ trọn vẹn đề thi trắc nghiệm GDPT 2018 (Phần I, Phần II, Phần III). Bảng biến thiên và đồ thị dạng ảnh sẽ được nhận diện tự động 100%.
+                <p className="text-xs text-slate-400 mt-2 max-w-xl">
+                  Hỗ trợ trọn vẹn đề thi GDPT 2018 (Phần I, II, III, IV), file Word có công thức MathType / Word Equation OMML và đề thi PDF (tự động nhận diện công thức Toán & cắt ảnh Bảng biến thiên / Đồ thị).
                 </p>
-                <div className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/80 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800">
-                  <Info className="w-3.5 h-3.5" />
-                  <span>Dung lượng khuyến nghị: &lt; 25MB</span>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/80 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800">
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Word (.docx) • MathType &amp; OMML</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/80 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Đề thi PDF (.pdf) • Dung lượng &lt; 25MB</span>
+                  </div>
                 </div>
               </div>
             )}
@@ -929,6 +978,14 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
               </div>
             )}
 
+            {/* Parse Notice Banner (PDF fallback / MathType info) */}
+            {exam.parseNotice && (
+              <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 p-3.5 rounded-xl flex items-start gap-2.5 shadow-xs text-xs">
+                <Info className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400 mt-0.5" />
+                <span>{exam.parseNotice}</span>
+              </div>
+            )}
+
             {/* Quick Stats Toolbar */}
             <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
@@ -951,6 +1008,18 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
                   <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
                   <span>Ảnh BBT/Đồ thị: {exam.detectedImageCount}</span>
                 </div>
+                {typeof exam.mathTypeFormulaCount === 'number' && exam.mathTypeFormulaCount > 0 && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 text-xs font-semibold">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-500" />
+                    <span>MathType: {exam.mathTypeFormulaCount} công thức</span>
+                  </div>
+                )}
+                {exam.sourceFormat === 'pdf' && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-semibold">
+                    <FileText className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Nguồn PDF: {exam.sourcePageCount || 1} trang</span>
+                  </div>
+                )}
                 {missingAnsCount > 0 && (
                   <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold">
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
@@ -1497,6 +1566,44 @@ b) Tiếp tuyến tại $x_0 = 2$ có hệ số góc $k = -2$. Phương trình: 
                 )}
                 <span>📦 Tải trọn bộ Đề & Bảng đáp án (.ZIP)</span>
               </button>
+            </div>
+
+            {/* Word Math Format Selector (OMML default vs MathType Toggle TeX) */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  Định dạng công thức Toán khi xuất Word:
+                </span>
+                {exportMathMode === 'mathtype' && (
+                  <span className="text-[11px] text-violet-600 dark:text-violet-400">
+                    Mở Word → Ctrl+A → Tab MathType → Toggle TeX (Alt+\)
+                  </span>
+                )}
+              </div>
+              <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setExportMathMode('omml')}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                    exportMathMode === 'omml'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Word Equation (OMML)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportMathMode('mathtype')}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                    exportMathMode === 'mathtype'
+                      ? 'bg-violet-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Chuẩn MathType ($...$)
+                </button>
+              </div>
             </div>
 
             {/* Quick Action Download Row */}
