@@ -246,15 +246,54 @@ function shuffleExamMarkdownForNewCode(
   return { shuffledExam, shuffledGrading };
 }
 
+const EMPTY_CUSTOM_BLUEPRINT: ExamBlueprint = {
+  metadata: {
+    exam_title: "Chưa có đề gốc (Đang chờ tải file hoặc dán nội dung)",
+    grade: "—",
+    subject: "—",
+    duration: "—",
+    total_points: 10,
+    exam_format: "Tùy theo đề gốc giáo viên tải lên",
+  },
+  sections: [],
+  cognitive_ratio: {
+    nhan_biet_percent: 0,
+    thong_hieu_percent: 0,
+    van_dung_percent: 0,
+    van_dung_cao_percent: 0,
+    nhan_biet_points: 0,
+    thong_hieu_points: 0,
+    van_dung_points: 0,
+    van_dung_cao_points: 0,
+  },
+  items: [],
+};
+
+const EMPTY_MATRIX_MARKDOWN =
+  "### CHƯA CÓ MA TRẬN & ĐẶC TẢ ĐỀ GỐC\n\n" +
+  "- Hệ thống đang ở trạng thái **xóa trắng mặc định** để thầy/cô chủ động đưa đề gốc của mình lên.\n" +
+  "- Hãy **tải lên tệp đề gốc (PDF / Word / Ảnh)** hoặc **dán văn bản đề gốc** ở khung bên trái, sau đó bấm **\"Chạy Trọn Bộ 2 Giai Đoạn\"**.\n" +
+  "- Nếu muốn xem thử mẫu có sẵn, bấm nút **\"Dùng đề mẫu có sẵn\"** ngay bên cạnh nút chọn nguồn đề gốc.";
+
+const EMPTY_EXAM_MARKDOWN =
+  "### SẴN SÀNG TẠO ĐỀ TƯƠNG TỰ TỪ ĐỀ GỐC CỦA BẠN\n\n" +
+  "- **Bước 1:** Tải file đề gốc (`.pdf`, `.docx`, ảnh chụp đề thi) hoặc dán trực tiếp nội dung đề gốc vào khung bên trái.\n" +
+  "- **Bước 2:** Bấm **\"Chạy Trọn Bộ 2 Giai Đoạn: Trích Xuất Blueprint → Sinh Đề Đẳng Cấu\"** để AI tạo đề tương tự chuẩn cấu trúc 100%.\n" +
+  "- **Hoặc:** Bấm nút **\"Dùng đề mẫu có sẵn\"** bên trái nếu thầy/cô muốn nạp nhanh đề mẫu của chế độ đang chọn.";
+
+const EMPTY_GRADING_MARKDOWN =
+  "### HƯỚNG DẪN CHẤM & ĐÁP ÁN CHI TIẾT\n\n" +
+  "- Đáp án và hướng dẫn chấm chi tiết sẽ tự động hiển thị tại đây sau khi thầy/cô tải đề gốc lên (hoặc chọn **\"Dùng đề mẫu có sẵn\"**) và bấm sinh đề.";
+
 export function IsomorphicExamGenerator() {
   // 1. Selected Preset (5 Core Modes: 15p Thường xuyên, Định kỳ GK/CK, TS10, TN THPT, HSG)
   const initialPreset =
     ISOMORPHIC_PRESETS.find((p) => p.id === "periodic_7991") || ISOMORPHIC_PRESETS[0];
   const [selectedPreset, setSelectedPreset] = useState<IsomorphicPresetId>(initialPreset.id);
 
-  // 2. Source Input (Upload PDF / Word / Image or Paste Text)
-  const [sourceOrigin, setSourceOrigin] = useState<"sample" | "custom">("sample");
-  const [sourceText, setSourceText] = useState<string>(initialPreset.sampleSourceExamText);
+  // 2. Source Input — Mặc định ở trạng thái xóa trắng để GV đưa đề gốc của mình lên
+  const [sourceOrigin, setSourceOrigin] = useState<"sample" | "custom">("custom");
+  const [sourceText, setSourceText] = useState<string>("");
   const [uploadedFiles, setUploadedFiles] = useState<UploadedSourceFile[]>([]);
   const [isReadingFile, setIsReadingFile] = useState<boolean>(false);
 
@@ -265,18 +304,12 @@ export function IsomorphicExamGenerator() {
   const [difficultyMode, setDifficultyMode] = useState<IsomorphicDifficultyMode>("same_as_original");
   const [customNotes, setCustomNotes] = useState<string>("");
 
-  // 4. 2-Step Pipeline States
-  const [blueprint, setBlueprint] = useState<ExamBlueprint>(DEFAULT_ISOMORPHIC_BLUEPRINT);
+  // 4. 2-Step Pipeline States (khởi tạo sạch theo trạng thái xóa trắng mặc định)
+  const [blueprint, setBlueprint] = useState<ExamBlueprint>(EMPTY_CUSTOM_BLUEPRINT);
   const [showRawBlueprintJson, setShowRawBlueprintJson] = useState<boolean>(false);
-  const [matrixMarkdown, setMatrixMarkdown] = useState<string>(() =>
-    cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_MATRIX_MARKDOWN)
-  );
-  const [examMarkdown, setExamMarkdown] = useState<string>(() =>
-    cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_EXAM_MARKDOWN)
-  );
-  const [gradingMarkdown, setGradingMarkdown] = useState<string>(() =>
-    cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_GRADING_MARKDOWN)
-  );
+  const [matrixMarkdown, setMatrixMarkdown] = useState<string>(EMPTY_MATRIX_MARKDOWN);
+  const [examMarkdown, setExamMarkdown] = useState<string>(EMPTY_EXAM_MARKDOWN);
+  const [gradingMarkdown, setGradingMarkdown] = useState<string>(EMPTY_GRADING_MARKDOWN);
 
   // 5. Loading & Pipeline Progress
   const [pipelineStage, setPipelineStage] = useState<
@@ -340,56 +373,81 @@ export function IsomorphicExamGenerator() {
     }
   }, [activeResultTab, matrixMarkdown, examMarkdown, gradingMarkdown, blueprint]);
 
-  // Switch Preset Mode
+  // Load built-in sample source exam + blueprint for a given preset
+  const handleLoadSamplePreset = (presetId: IsomorphicPresetId = selectedPreset) => {
+    setSelectedPreset(presetId);
+    const found = ISOMORPHIC_PRESETS.find((p) => p.id === presetId);
+    if (!found) return;
+
+    setSourceOrigin("sample");
+    setSourceText(found.sampleSourceExamText);
+    setUploadedFiles([]);
+    setBlueprint(found.sampleBlueprint);
+    setMatrixMarkdown(cleanIsomorphicMarkdown(found.sampleMatrixMarkdown));
+    setSchoolName(found.defaultSchoolName);
+    setSchoolSubName(found.defaultSchoolSubName);
+    setExamCode(found.defaultExamCode);
+    setCompletenessReport(null);
+    setAuditReport(null);
+    setPreAuditSnapshot(null);
+    setErrorMsg(null);
+
+    if (presetId === "periodic_7991") {
+      setExamMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_EXAM_MARKDOWN));
+      setGradingMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_GRADING_MARKDOWN));
+    } else {
+      setExamMarkdown(
+        cleanIsomorphicMarkdown(
+          `### ĐÃ NẠP SẴN CẤU TRÚC & ĐỀ GỐC MẪU: ${found.fullTitle.toUpperCase()}\n\n` +
+            `- **Ma trận & Bản đặc tả JSON Blueprint (${found.sampleBlueprint.items.length} mục/câu)** đã được phân tích và nạp sẵn ở **Tab 1: Ma trận & Đặc tả đối chiếu**.\n` +
+            `- Bấm **"Chạy GĐ 2 từ Blueprint hiện tại"** (hoặc **"Chạy Trọn Bộ 2 Giai Đoạn"**) để AI sinh bộ **Đề đẳng cấu mới 100%** và **Đáp án - Hướng dẫn chấm chi tiết** theo đúng cấu trúc chuẩn của chế độ này.\n` +
+            `- Nếu bạn tải lên đề thi gốc riêng (PDF / Word / Ảnh / Văn bản), hệ thống sẽ tự động thay thế đề mẫu và bám sát **100% đề gốc & yêu cầu của bạn**.`
+        )
+      );
+      setGradingMarkdown(
+        cleanIsomorphicMarkdown(
+          `### HƯỚNG DẪN CHẤM SẼ ĐƯỢC SINH TỰ ĐỘNG CHO CHẾ ĐỘ: ${found.fullTitle.toUpperCase()}\n\n` +
+            `Hãy bấm **"Chạy GĐ 2 từ Blueprint hiện tại"** hoặc **"Chạy Trọn Bộ 2 Giai Đoạn"** ở bảng điều khiển bên trái để tạo **Đề đẳng cấu** và **Đáp án – Hướng dẫn chấm chi tiết**.`
+        )
+      );
+      setActiveResultTab("tab1_matrix");
+    }
+
+    showToast(`Đã nạp đề mẫu có sẵn: ${found.shortTitle}`);
+  };
+
+  // Switch Preset Mode (giữ nguyên trạng thái xóa trắng/đề gốc của GV khi đang ở chế độ custom)
   const handleSelectPreset = (presetId: IsomorphicPresetId) => {
     setSelectedPreset(presetId);
     const found = ISOMORPHIC_PRESETS.find((p) => p.id === presetId);
-    if (found) {
-      setSourceOrigin("sample");
-      setSourceText(found.sampleSourceExamText);
-      setUploadedFiles([]);
-      setBlueprint(found.sampleBlueprint);
-      setMatrixMarkdown(cleanIsomorphicMarkdown(found.sampleMatrixMarkdown));
+    if (!found) return;
+
+    if (sourceOrigin === "sample") {
+      handleLoadSamplePreset(presetId);
+    } else {
       setSchoolName(found.defaultSchoolName);
       setSchoolSubName(found.defaultSchoolSubName);
       setExamCode(found.defaultExamCode);
-      setCompletenessReport(null);
-      setAuditReport(null);
-      setPreAuditSnapshot(null);
-
-      if (presetId === "periodic_7991") {
-        setExamMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_EXAM_MARKDOWN));
-        setGradingMarkdown(cleanIsomorphicMarkdown(DEFAULT_ISOMORPHIC_GRADING_MARKDOWN));
-      } else {
-        setExamMarkdown(
-          cleanIsomorphicMarkdown(
-            `### ĐÃ NẠP SẴN CẤU TRÚC & ĐỀ GỐC MẪU: ${found.fullTitle.toUpperCase()}\n\n` +
-              `- **Ma trận & Bản đặc tả JSON Blueprint (${found.sampleBlueprint.items.length} mục/câu)** đã được phân tích và nạp sẵn ở **Tab 1: Ma trận & Đặc tả đối chiếu**.\n` +
-              `- Bấm **"Chạy GĐ 2 từ Blueprint hiện tại"** (hoặc **"Chạy Trọn Bộ 2 Giai Đoạn"**) để AI sinh bộ **Đề đẳng cấu mới 100%** và **Đáp án - Hướng dẫn chấm chi tiết** theo đúng cấu trúc chuẩn của chế độ này.\n` +
-              `- Nếu bạn tải lên đề thi gốc riêng (PDF / Word / Ảnh / Văn bản), hệ thống sẽ tự động thay thế đề mẫu và bám sát **100% đề gốc & yêu cầu của bạn**.`
-          )
-        );
-        setGradingMarkdown(
-          cleanIsomorphicMarkdown(
-            `### HƯỚNG DẪN CHẤM SẼ ĐƯỢC SINH TỰ ĐỘNG CHO CHẾ ĐỘ: ${found.fullTitle.toUpperCase()}\n\n` +
-              `Hãy bấm **"Chạy GĐ 2 từ Blueprint hiện tại"** hoặc **"Chạy Trọn Bộ 2 Giai Đoạn"** ở bảng điều khiển bên trái để tạo **Đề đẳng cấu** và **Đáp án – Hướng dẫn chấm chi tiết**.`
-          )
-        );
-        setActiveResultTab("tab1_matrix");
-      }
-
-      showToast(`Đã nạp cấu trúc & đề gốc mẫu: ${found.shortTitle}`);
+      showToast(
+        `Đã chọn chế độ chuẩn: ${found.shortTitle} (đang giữ chế độ đề gốc của bạn; bấm "Dùng đề mẫu có sẵn" nếu muốn nạp mẫu)`
+      );
     }
   };
 
-  // Clear sample exam to paste/upload user's own source exam
+  // Clear to blank custom source mode (default)
   const handleClearToCustomSource = () => {
     setSourceOrigin("custom");
     setSourceText("");
     setUploadedFiles([]);
+    setBlueprint(EMPTY_CUSTOM_BLUEPRINT);
+    setMatrixMarkdown(EMPTY_MATRIX_MARKDOWN);
+    setExamMarkdown(EMPTY_EXAM_MARKDOWN);
+    setGradingMarkdown(EMPTY_GRADING_MARKDOWN);
     setCompletenessReport(null);
+    setAuditReport(null);
+    setPreAuditSnapshot(null);
     setErrorMsg(null);
-    showToast("Đã xóa trắng đề mẫu. Hãy tải file hoặc dán đề gốc của bạn!");
+    showToast("Đã chuyển về chế độ xóa trắng. Hãy tải file hoặc dán đề gốc của bạn!");
   };
 
   // Handle Multi-file Upload (PDF, Word .docx, Images, Text)
@@ -995,25 +1053,54 @@ export function IsomorphicExamGenerator() {
         {/* LEFT PANEL */}
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-slate-800/90 border border-slate-700 rounded-2xl p-5 shadow-xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-3">
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Upload className="w-5 h-5 text-emerald-400" />
-                Nguồn Đề Gốc (PDF / Word / Ảnh / Văn bản)
-              </h2>
-              <div className="flex items-center gap-3">
+            <div className="space-y-3 border-b border-slate-700 pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <Upload className="w-5 h-5 text-emerald-400" />
+                  Nguồn Đề Gốc (PDF / Word / Ảnh / Văn bản)
+                </h2>
+                {sourceOrigin === "custom" && (sourceText.trim().length > 0 || uploadedFiles.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleClearToCustomSource}
+                    className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                  >
+                    Xóa trắng nội dung
+                  </button>
+                )}
+              </div>
+
+              {/* Hai nút lựa chọn nguồn đề gốc rõ ràng: Đề gốc của GV (Mặc định) | Dùng mẫu có sẵn */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleClearToCustomSource}
-                  className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                  disabled={isBusy}
+                  onClick={() => {
+                    if (sourceOrigin !== "custom") {
+                      handleClearToCustomSource();
+                    }
+                  }}
+                  className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    sourceOrigin === "custom"
+                      ? "bg-emerald-600/25 border-emerald-400 text-emerald-200 ring-1 ring-emerald-400/50 shadow-md"
+                      : "bg-slate-900/75 border-slate-700 text-slate-300 hover:bg-slate-900 hover:border-slate-500"
+                  }`}
                 >
-                  Xóa trắng / Nhập đề riêng
+                  <Upload className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span>Đưa đề gốc của tôi lên (Mặc định)</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectPreset(selectedPreset)}
-                  className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
+                  disabled={isBusy}
+                  onClick={() => handleLoadSamplePreset(selectedPreset)}
+                  className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    sourceOrigin === "sample"
+                      ? "bg-indigo-600/30 border-indigo-400 text-indigo-100 ring-1 ring-indigo-400/50 shadow-md"
+                      : "bg-slate-900/75 border-slate-700 text-slate-300 hover:bg-slate-900 hover:border-indigo-500/70 hover:text-indigo-200"
+                  }`}
                 >
-                  Nạp lại đề gốc mẫu
+                  <Sparkles className="w-4 h-4 shrink-0 text-indigo-400" />
+                  <span>Dùng đề mẫu có sẵn ({currentPresetConfig.badge})</span>
                 </button>
               </div>
             </div>
@@ -1022,14 +1109,16 @@ export function IsomorphicExamGenerator() {
             <div
               className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
                 sourceOrigin === "custom"
-                  ? "bg-amber-950/50 border-amber-500/50 text-amber-200"
+                  ? "bg-emerald-950/40 border-emerald-500/40 text-emerald-200"
                   : "bg-indigo-950/50 border-indigo-500/40 text-indigo-200"
               }`}
             >
               <span className="font-semibold">
                 {sourceOrigin === "custom"
-                  ? "Đang dùng: Đề gốc của bạn — AI sẽ bám sát 100% cấu trúc, câu hỏi & yêu cầu bổ sung"
-                  : `Đang dùng: Đề gốc mẫu nạp sẵn (${currentPresetConfig.badge})`}
+                  ? sourceText.trim() || uploadedFiles.length > 0
+                    ? "Đang dùng: Đề gốc của bạn — AI sẽ bám sát 100% cấu trúc, câu hỏi & yêu cầu bổ sung"
+                    : "Đang ở trạng thái xóa trắng (Mặc định) — Hãy tải file đề gốc hoặc dán nội dung bên dưới"
+                  : `Đang dùng: Đề gốc mẫu có sẵn (${currentPresetConfig.badge})`}
               </span>
             </div>
 
