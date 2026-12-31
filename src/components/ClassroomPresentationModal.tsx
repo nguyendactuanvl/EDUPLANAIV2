@@ -14,10 +14,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Lightbulb,
+  Columns2,
+  Rows2,
+  AlignJustify,
 } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { MathView } from './MathView';
 import { PresentationDrawingOverlay } from './PresentationDrawingOverlay';
+import {
+  DottedPaperStyle,
+  SlideDottedLinesSection,
+  SplitDividerHandle,
+  SplitNotesPanel,
+  SplitOrientation,
+} from './PresentationTeachingNotes';
 
 export interface PresentationSlideItem {
   /** Optional short badge/label for the slide indicator */
@@ -89,6 +99,12 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
   const [isPresentationDrawingOpen, setIsPresentationDrawingOpen] = useState(false);
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [showSolutionOnSlide, setShowSolutionOnSlide] = useState(initialShowSolution);
+  const [dottedRowsBySlide, setDottedRowsBySlide] = useState<Record<number, number>>({});
+  const [dottedPaperStyle, setDottedPaperStyle] = useState<DottedPaperStyle>('dotted');
+  const [dottedSpacingId, setDottedSpacingId] = useState<'compact' | 'normal' | 'wide'>('normal');
+  const [isSplitMode, setIsSplitMode] = useState(false);
+  const [splitOrientation, setSplitOrientation] = useState<SplitOrientation>('vertical');
+  const [splitPercent, setSplitPercent] = useState(50);
 
   const presentationOverlayRef = useRef<HTMLDivElement | null>(null);
   const presentationScrollRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +119,9 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
       setShowPresentationColorPanel(false);
       setIsPresentationChromeHidden(false);
       setIsPresentationDrawingOpen(false);
+      setDottedRowsBySlide({});
+      setIsSplitMode(false);
+      setSplitPercent(50);
     }
   }, [isOpen, initialSlideIndex, initialShowSolution, slides.length]);
 
@@ -229,11 +248,20 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
         setIsPresentationChromeHidden((prev) => !prev);
       } else if ((e.key === 'd' || e.key === 'D') && hasAnySolution) {
         setShowSolutionOnSlide((prev) => !prev);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setDottedRowsBySlide((prev) => {
+          const cur = prev[currentSlide] || 0;
+          return { ...prev, [currentSlide]: cur > 0 ? cur + 3 : 6 };
+        });
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setIsSplitMode((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, slides.length, showPresentationColorPanel, hasAnySolution]);
+  }, [isOpen, slides.length, showPresentationColorPanel, hasAnySolution, currentSlide]);
 
   if (!isOpen || slides.length === 0 || !activeSlide) return null;
 
@@ -476,7 +504,7 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
                 }`}
               >
                 Trang {currentSlide + 1}/{slides.length} • ←/→ chuyển trang • +/- phóng to
-                {hasAnySolution ? ' • D đáp án' : ''} • W viết/vẽ • L laser • H ẩn thanh
+                {hasAnySolution ? ' • D đáp án' : ''} • N dòng chấm • S chia 1/2 • W viết/vẽ • L laser • H ẩn thanh
               </p>
             </div>
           </div>
@@ -524,6 +552,112 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
                 {isPresentationDrawingOpen ? 'Đang viết / vẽ' : 'Viết / Vẽ'}
               </span>
             </button>
+
+            {/* Add Dotted Note Lines Directly on Slide */}
+            <button
+              type="button"
+              onClick={() => {
+                setDottedRowsBySlide((prev) => {
+                  const cur = prev[currentSlide] || 0;
+                  const next = cur > 0 ? Math.min(40, cur + 3) : 6;
+                  return { ...prev, [currentSlide]: next };
+                });
+                window.setTimeout(() => {
+                  const el = presentationStageRef.current?.querySelector('[data-dotted-lines-section="true"]');
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                }, 80);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                (dottedRowsBySlide[currentSlide] || 0) > 0
+                  ? 'bg-violet-600 hover:bg-violet-700 text-white border-violet-500 shadow-xs'
+                  : !isPresentationBgDark
+                    ? 'bg-violet-50 hover:bg-violet-100 text-violet-900 border-violet-300'
+                    : 'bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border-violet-500/50'
+              }`}
+              title="Tạo / thêm dòng chấm ngay bên dưới bài chiếu để ghi chú giảng giải (Phím N)"
+            >
+              <AlignJustify className="w-4 h-4" />
+              <span className="hidden sm:inline">
+                {(dottedRowsBySlide[currentSlide] || 0) > 0
+                  ? `+ Dòng chấm (${dottedRowsBySlide[currentSlide]})`
+                  : 'Dòng chấm'}
+              </span>
+            </button>
+
+            {/* Split 1/2 Screen Teaching Notes Toggle + Dọc/Ngang Switch */}
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPresentationColorPanel(false);
+                  setIsSplitMode((prev) => !prev);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                  isSplitMode
+                    ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-500 shadow-xs'
+                    : !isPresentationBgDark
+                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-300'
+                      : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border-sky-500/50'
+                }`}
+                title="Chia 1/2 màn hình: một bên bài chiếu, một bên bảng ghi chú giảng bài (Phím S)"
+              >
+                {splitOrientation === 'horizontal' ? (
+                  <Rows2 className="w-4 h-4" />
+                ) : (
+                  <Columns2 className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">
+                  {isSplitMode ? 'Chia 1/2' : 'Chia 1/2'}
+                </span>
+              </button>
+              {isSplitMode && (
+                <div
+                  className={`inline-flex rounded-lg border overflow-hidden ${
+                    !isPresentationBgDark
+                      ? 'border-sky-300 bg-sky-50'
+                      : 'border-sky-700 bg-slate-800'
+                  }`}
+                  title="Chọn hướng chia 1/2 màn hình"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitOrientation('vertical');
+                      setSplitPercent(50);
+                    }}
+                    className={`px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                      splitOrientation === 'vertical'
+                        ? 'bg-sky-600 text-white'
+                        : !isPresentationBgDark
+                          ? 'text-sky-900 hover:bg-sky-100'
+                          : 'text-sky-200 hover:bg-slate-700'
+                    }`}
+                    title="Chia dọc (Trái / Phải)"
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Dọc</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitOrientation('horizontal');
+                      setSplitPercent(50);
+                    }}
+                    className={`px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                      splitOrientation === 'horizontal'
+                        ? 'bg-sky-600 text-white'
+                        : !isPresentationBgDark
+                          ? 'text-sky-900 hover:bg-sky-100'
+                          : 'text-sky-200 hover:bg-slate-700'
+                    }`}
+                    title="Chia ngang (Trên / Dưới)"
+                  >
+                    <Rows2 className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Ngang</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Color & Theme Customizer */}
             <div className="relative">
@@ -824,43 +958,112 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
         </div>
       )}
 
-      {/* Main Edge-to-Edge Slide Canvas */}
+      {/* Main Edge-to-Edge Slide Canvas (Full-width or 1/2 Split-Screen Vertical/Horizontal) */}
       <div
-        ref={presentationScrollRef}
-        onClick={() => {
-          if (showPresentationColorPanel) setShowPresentationColorPanel(false);
-        }}
-        className="flex-1 w-full overflow-auto"
+        className={`flex-1 w-full min-h-0 flex overflow-hidden ${
+          isSplitMode && splitOrientation === 'horizontal'
+            ? 'flex-col'
+            : 'flex-col lg:flex-row'
+        }`}
       >
         <div
-          ref={presentationStageRef}
-          className={`pres-card relative w-full max-w-none min-h-full ${
-            isPresentationChromeHidden
-              ? 'px-6 py-5 sm:px-10 md:px-14 lg:px-16'
-              : 'px-5 py-4 sm:px-8 md:px-12 lg:px-16'
+          ref={presentationScrollRef}
+          onClick={() => {
+            if (showPresentationColorPanel) setShowPresentationColorPanel(false);
+          }}
+          style={
+            isSplitMode
+              ? splitOrientation === 'horizontal'
+                ? { flexBasis: `${splitPercent}%` }
+                : { flexBasis: `${splitPercent}%` }
+              : undefined
+          }
+          className={`overflow-auto min-h-0 min-w-0 ${
+            isSplitMode
+              ? splitOrientation === 'horizontal'
+                ? 'flex-none w-full'
+                : 'flex-1 lg:flex-none lg:h-full w-full lg:w-auto'
+              : 'flex-1 w-full h-full'
           }`}
         >
-          <div className="pres-slide-content markdown-body w-full">
-            <ErrorBoundary>
-              <MathView
-                key={`${currentSlide}-${showSolutionOnSlide ? 'sol' : 'q'}-${presentationBgColor}-${presentationTextColor}`}
-                content={combinedSlideMarkdown}
-                preserveOriginalNumbering
-              />
-            </ErrorBoundary>
-          </div>
+          <div
+            ref={presentationStageRef}
+            className={`pres-card relative w-full max-w-none min-h-full ${
+              isSplitMode
+                ? 'px-4 py-4 sm:px-6 md:px-7'
+                : isPresentationChromeHidden
+                  ? 'px-6 py-5 sm:px-10 md:px-14 lg:px-16'
+                  : 'px-5 py-4 sm:px-8 md:px-12 lg:px-16'
+            }`}
+          >
+            <div className="pres-slide-content markdown-body w-full">
+              <ErrorBoundary>
+                <MathView
+                  key={`${currentSlide}-${showSolutionOnSlide ? 'sol' : 'q'}-${presentationBgColor}-${presentationTextColor}`}
+                  content={combinedSlideMarkdown}
+                  preserveOriginalNumbering
+                />
+              </ErrorBoundary>
+            </div>
 
-          <PresentationDrawingOverlay
-            slideKey={currentSlide}
-            sessionKey={`${title}-${slides.length}-${(slides[0]?.content || '').slice(0, 64)}`}
-            isDarkBg={isPresentationBgDark}
-            bgColor={presentationBgColor}
-            isToolbarOpen={isPresentationDrawingOpen}
-            onToggleToolbar={setIsPresentationDrawingOpen}
-            isChromeHidden={isPresentationChromeHidden}
-            stageRef={presentationStageRef}
-          />
+            <SlideDottedLinesSection
+              rowCount={dottedRowsBySlide[currentSlide] || 0}
+              paperStyle={dottedPaperStyle}
+              spacingId={dottedSpacingId}
+              isDarkBg={isPresentationBgDark}
+              onChangeRowCount={(next) =>
+                setDottedRowsBySlide((prev) => ({ ...prev, [currentSlide]: next }))
+              }
+              onChangePaperStyle={setDottedPaperStyle}
+              onChangeSpacingId={setDottedSpacingId}
+              onActivatePen={() => setIsPresentationDrawingOpen(true)}
+              onClose={() =>
+                setDottedRowsBySlide((prev) => ({ ...prev, [currentSlide]: 0 }))
+              }
+            />
+
+            <PresentationDrawingOverlay
+              slideKey={currentSlide}
+              sessionKey={`${title}-${slides.length}-${(slides[0]?.content || '').slice(0, 64)}`}
+              isDarkBg={isPresentationBgDark}
+              bgColor={presentationBgColor}
+              isToolbarOpen={isPresentationDrawingOpen}
+              onToggleToolbar={setIsPresentationDrawingOpen}
+              isChromeHidden={isPresentationChromeHidden}
+              stageRef={presentationStageRef}
+            />
+          </div>
         </div>
+
+        {isSplitMode && (
+          <>
+            <SplitDividerHandle
+              splitPercent={splitPercent}
+              orientation={splitOrientation}
+              isDarkBg={isPresentationBgDark}
+              onChangeSplitPercent={setSplitPercent}
+            />
+            <div
+              className={`flex-1 min-w-0 overflow-hidden ${
+                splitOrientation === 'horizontal'
+                  ? 'min-h-[180px] w-full'
+                  : 'min-h-[260px] lg:min-h-0 w-full lg:w-auto'
+              }`}
+            >
+              <SplitNotesPanel
+                slideKey={currentSlide}
+                sessionKey={`${title}-${slides.length}-${(slides[0]?.content || '').slice(0, 64)}`}
+                isDarkSlideBg={isPresentationBgDark}
+                orientation={splitOrientation}
+                onChangeOrientation={(next) => {
+                  setSplitOrientation(next);
+                  setSplitPercent(50);
+                }}
+                onExitSplit={() => setIsSplitMode(false)}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Floating Compact Bar when Chrome is Hidden */}
@@ -933,6 +1136,35 @@ export const ClassroomPresentationModal: React.FC<ClassroomPresentationModalProp
             title="Bật / Tắt bút viết vẽ trên màn chiếu (Phím W)"
           >
             <PenTool className="w-3.5 h-3.5" /> Viết
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setDottedRowsBySlide((prev) => ({
+                ...prev,
+                [currentSlide]: (prev[currentSlide] || 0) > 0 ? Math.min(40, (prev[currentSlide] || 0) + 3) : 6,
+              }))
+            }
+            className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+              (dottedRowsBySlide[currentSlide] || 0) > 0
+                ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                : 'bg-violet-500/20 hover:bg-violet-500/35 text-violet-200'
+            }`}
+            title="Thêm dòng chấm trên slide (Phím N)"
+          >
+            <AlignJustify className="w-3.5 h-3.5" /> Chấm
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsSplitMode((prev) => !prev)}
+            className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+              isSplitMode
+                ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                : 'bg-sky-500/20 hover:bg-sky-500/35 text-sky-200'
+            }`}
+            title="Chia 1/2 màn hình ghi chú (Phím S)"
+          >
+            <Columns2 className="w-3.5 h-3.5" /> 1/2
           </button>
           <button
             type="button"
