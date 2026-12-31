@@ -41,6 +41,7 @@ import { FeatureQuickGuideBanner } from '../components/FeatureQuickGuideBanner';
 import { ApiErrorBanner } from '../components/ApiErrorBanner';
 import { repairHtmlTableGrid, mergeContinuedHtmlTables } from '../lib/htmlTableRepair';
 import { extractSmartDocumentFilename } from '../lib/documentFilename';
+import { normalizePdfExamHeaders } from '../utils/pdfExamHeaderNormalizer';
 import { PdfVisualAuditPanel } from '../components/PdfVisualAuditPanel';
 import {
   PdfFigureType,
@@ -287,6 +288,9 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
     return `\uE022${encodePuaNum(idx)}\uE023`;
   });
 
+  // Reconstruct 2-column Vietnamese exam headers (stacked, broken-pipe, or misaligned) into balanced borderless HTML tables
+  text = normalizePdfExamHeaders(text);
+
   // Protect HTML <table> blocks (including truncated tail tables) from math/OCR line-splitting regexes
   const htmlTableTokens: string[] = [];
   text = text.replace(/<table\b[\s\S]*?(?:<\/table>|$)/gi, (m) => {
@@ -336,6 +340,7 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
   });
   text = text
     .replace(/^[ \t]*\\+[ \t]*$/gm, '')
+    .replace(/^[ \t]*\*{2,3}[ \t]*$/gm, '')
     .replace(/^[ \t]*\\+(?=(?:[-–—=*~·•]\s*){2,}H[Ếế]T)/gmi, '')
     .replace(/([^\s\\])[ \t]*\\[ \t]*$/gm, '$1')
     .replace(/\n{3,}/g, '\n\n');

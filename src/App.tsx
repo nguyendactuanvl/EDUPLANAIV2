@@ -67,6 +67,7 @@ const IsomorphicExamGenerator = safeLazy(() => import('./features/isomorphicExam
 const StudyGuideMatrixPage = safeLazy(() => import('./pages/StudyGuideMatrixPage.tsx'), "StudyGuideMatrixPage");
 const OnThiTNTHPTModule = safeLazy(() => import('./components/OnThiTNTHPTModule.tsx'), "OnThiTNTHPTModule");
 const ExerciseDeveloper = safeLazy(() => import('./components/ExerciseDeveloper.tsx'), "ExerciseDeveloper");
+const AiDocBeautifierWorkspace = safeLazy(() => import('./features/aiDocBeautifier/AiDocBeautifierWorkspace.tsx'), "AiDocBeautifierWorkspace");
 const SettingsModal = safeLazy(() => import("./components/SettingsModal.tsx"), "SettingsModal");
 const UserGuideModal = safeLazy(() => import("./components/UserGuideModal.tsx"), "UserGuideModal");
 
@@ -419,6 +420,7 @@ export default function App() {
               {activeTab === "isomorphic_exam" && <IsomorphicExamGenerator />}
               {activeTab === "study_guide_matrix" && <StudyGuideMatrixPage />}
               {activeTab === "pdf2word" && <PdfToWord />}
+              {activeTab === "ai_doc_beautifier" && <AiDocBeautifierWorkspace />}
               {activeTab === "de_online_pdf" && <DeOnlinePdf />}
               {activeTab === "history" && <HistoryPage />}
             </Suspense>

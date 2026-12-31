@@ -55,7 +55,8 @@ export function Sidebar({
         { id: "khdh", code: "08", label: "Kế hoạch dạy học", icon: BookOpen },
         { id: "graduation_review", code: "8b", label: "Ôn TN THPT 12 (CV 5512)", icon: GraduationCap },
         { id: "on_thi_tn_thpt", code: "8c", label: "Ôn thi TN THPT (Toán)", icon: Target },
-        { id: "math_tools", code: "09", label: "Công cụ Toán học", icon: Calculator },
+        { id: "ai_doc_beautifier", code: "09", label: "Làm đẹp file tải từ gemini, chatgpt, claude...", icon: Sparkles },
+        { id: "math_tools", code: "10", label: "Công cụ Toán học", icon: Calculator },
       ],
     },
     {
