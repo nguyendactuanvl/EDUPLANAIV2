@@ -109,6 +109,9 @@ export default function App() {
     ]);
     if (tabParam && !removedTabs.has(tabParam)) return tabParam;
     try {
+      if (sessionStorage.getItem('eduplan_pending_live_qr_title_v1')) {
+        return 'teaching_board';
+      }
       const saved = localStorage.getItem('eduplan_last_active_tab');
       if (saved && !removedTabs.has(saved)) return saved;
     } catch (_) {}

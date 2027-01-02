@@ -702,7 +702,13 @@ export function TeachingBoardWorkspace() {
   const [boardBgColor, setBoardBgColor] = useState<string>('#ffffff');
   const [showThumbnails, setShowThumbnails] = useState<boolean>(false);
   const [showSpeakerNotes, setShowSpeakerNotes] = useState<boolean>(false);
-  const [isLivePanelOpen, setIsLivePanelOpen] = useState<boolean>(false);
+  const [isLivePanelOpen, setIsLivePanelOpen] = useState<boolean>(() => {
+    try {
+      return Boolean(sessionStorage.getItem('eduplan_pending_live_qr_title_v1'));
+    } catch {
+      return false;
+    }
+  });
   const [liveStatus, setLiveStatus] = useState<{
     active: boolean;
     code?: string;

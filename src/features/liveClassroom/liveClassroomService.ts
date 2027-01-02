@@ -1,7 +1,9 @@
 import {
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -94,17 +96,79 @@ export function subscribeTeacherAuth(callback: (user: User | null) => void): () 
   return onAuthStateChanged(auth, callback);
 }
 
-export async function signInTeacherWithGoogle(): Promise<User> {
+export const PENDING_LIVE_QR_KEY = 'eduplan_pending_live_qr_title_v1';
+
+export function isEmbeddedIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function savePendingLiveQrTitle(title: string): void {
+  try {
+    sessionStorage.setItem(PENDING_LIVE_QR_KEY, title.trim() || 'Lớp học tương tác');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasPendingLiveQrTitle(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem(PENDING_LIVE_QR_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function consumePendingLiveQrTitle(): string | null {
+  try {
+    const val = sessionStorage.getItem(PENDING_LIVE_QR_KEY);
+    if (val !== null) sessionStorage.removeItem(PENDING_LIVE_QR_KEY);
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+let redirectResultChecked = false;
+export async function completeTeacherRedirectSignIn(): Promise<User | null> {
+  if (redirectResultChecked) return auth.currentUser;
+  redirectResultChecked = true;
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user || auth.currentUser;
+  } catch {
+    return auth.currentUser;
+  }
+}
+
+export async function signInTeacherWithRedirect(roomTitle?: string): Promise<void> {
+  savePendingLiveQrTitle(roomTitle || 'Lớp học tương tác');
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function signInTeacherWithGoogle(
+  roomTitle?: string
+): Promise<{ user: User | null; redirecting: boolean }> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
-    return result.user;
+    return { user: result.user, redirecting: false };
   } catch (err: any) {
     const code = String(err?.code || '');
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new Error('Đã hủy đăng nhập Google.');
     }
     if (code === 'auth/popup-blocked') {
-      throw new Error('Trình duyệt đã chặn cửa sổ đăng nhập Google. Vui lòng cho phép pop-up và thử lại.');
+      if (!isEmbeddedIframe()) {
+        // Standalone PWA / desktop / mobile browser blocked the pop-up -> use same-window redirect seamlessly
+        await signInTeacherWithRedirect(roomTitle);
+        return { user: null, redirecting: true };
+      }
+      throw new Error(
+        'Trình duyệt đang chặn cửa sổ pop-up đăng nhập Google. Vui lòng cho phép pop-up trên thanh địa chỉ hoặc bấm mở tab mới để đăng nhập.'
+      );
     }
     if (code === 'auth/unauthorized-domain') {
       throw new Error(

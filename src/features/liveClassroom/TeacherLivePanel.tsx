@@ -36,15 +36,19 @@ import {
   buildJoinUrl,
   clearActivitySubmissions,
   closeLiveRoom,
+  completeTeacherRedirectSignIn,
+  consumePendingLiveQrTitle,
   createLiveRoom,
   deleteLiveSubmission,
   fetchTeacherRoom,
   formatTimeAgoVi,
   getCurrentTeacherUser,
+  isEmbeddedIframe,
   loadStoredHostSession,
   saveStoredHostSession,
   setLiveActivity,
   signInTeacherWithGoogle,
+  signInTeacherWithRedirect,
   signOutTeacher,
   subscribeLiveRoom,
   subscribeTeacherAuth,
@@ -121,8 +125,13 @@ export function TeacherLivePanel({
   const [spotlightPhotoId, setSpotlightPhotoId] = useState<string | null>(null);
   const [insertingPhotoId, setInsertingPhotoId] = useState<string | null>(null);
 
-  // Track authenticated teacher identity (only teachers sign in; students scan QR with zero login)
+  // Track authenticated teacher identity & finish any same-window redirect sign-in
   useEffect(() => {
+    const savedTitle = consumePendingLiveQrTitle();
+    if (savedTitle) setRoomTitleDraft(savedTitle);
+    void completeTeacherRedirectSignIn().then((redirectUser) => {
+      if (redirectUser) setTeacherUser(redirectUser);
+    });
     const unsub = subscribeTeacherAuth((user) => {
       setTeacherUser(user);
       setAuthReady(true);
@@ -219,7 +228,12 @@ export function TeacherLivePanel({
     try {
       let currentUser = teacherUser;
       if (!currentUser) {
-        currentUser = await signInTeacherWithGoogle();
+        const res = await signInTeacherWithGoogle(roomTitleDraft.trim() || 'Lớp học tương tác');
+        if (res.redirecting || !res.user) {
+          // Navigating to Google sign-in in the same window (pop-up was blocked)
+          return;
+        }
+        currentUser = res.user;
         setTeacherUser(currentUser);
       }
       const created = await createLiveRoom(roomTitleDraft.trim() || 'Lớp học tương tác');
@@ -234,6 +248,17 @@ export function TeacherLivePanel({
     } catch (err: any) {
       setErrorMsg(err?.message || 'Không tạo được phòng lớp học.');
     } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRedirectLogin = async () => {
+    setIsBusy(true);
+    setErrorMsg('');
+    try {
+      await signInTeacherWithRedirect(roomTitleDraft.trim() || 'Lớp học tương tác');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Không chuyển sang trang đăng nhập Google được.');
       setIsBusy(false);
     }
   };
@@ -536,6 +561,30 @@ export function TeacherLivePanel({
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
               {teacherUser ? 'Tạo mã QR & Bắt đầu lớp học' : 'Đăng nhập Google & Tạo mã QR'}
             </button>
+
+            {!teacherUser && (
+              <div className="text-center">
+                {isEmbeddedIframe() ? (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1 text-xs font-semibold text-indigo-600 dark:text-sky-300 hover:underline"
+                  >
+                    Bị chặn pop-up? Mở trong tab mới để đăng nhập Google
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleRedirectLogin}
+                    className="text-xs font-semibold text-indigo-600 dark:text-sky-300 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Đăng nhập trực tiếp (không cần pop-up)
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
