@@ -9,6 +9,7 @@ import WordExtractor from 'word-extractor';
 import LZString from 'lz-string';
 import * as XLSX from 'xlsx';
 import zlib from 'zlib';
+import { createLiveClassroomRouter } from "./liveClassroom";
 import {
   normalizeIsomorphicDifficultyMode,
   detectHighRigorExam,
@@ -179,6 +180,8 @@ app.use((req, _res, next) => {
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: Date.now() });
 });
+
+app.use("/api/live-classroom", createLiveClassroomRouter());
 
 app.post("/api/test-gemini-key", async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');

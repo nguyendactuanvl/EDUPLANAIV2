@@ -1,0 +1,277 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidActivityType(t) {
+      return t in ['idle', 'wordcloud', 'mcq', 'truefalse', 'shortanswer', 'photo'];
+    }
+
+    function isValidSubmissionActivityType(t) {
+      return t in ['wordcloud', 'mcq', 'truefalse', 'shortanswer', 'photo'];
+    }
+
+    function isValidExpiresAt(data) {
+      return data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(25, 'h');
+    }
+
+    function isRoomHostDoc(roomData) {
+      return isSignedIn()
+        && roomData.hostUid is string
+        && roomData.hostUid == request.auth.uid;
+    }
+
+    function getParentRoom(roomCode) {
+      return get(/databases/$(database)/documents/liveRooms/$(roomCode));
+    }
+
+    function isRoomHost(roomCode) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/liveRooms/$(roomCode))
+        && getParentRoom(roomCode).data.hostUid == request.auth.uid;
+    }
+
+    function isParentRoomActive(roomData) {
+      return roomData.status == 'active'
+        && roomData.expiresAt is timestamp
+        && request.time < roomData.expiresAt;
+    }
+
+    function hasActiveParentRoom(roomCode) {
+      return exists(/databases/$(database)/documents/liveRooms/$(roomCode))
+        && isParentRoomActive(getParentRoom(roomCode).data);
+    }
+
+    function isValidActivity(act) {
+      return act is map
+        && act.keys().hasAll([
+          'id', 'type', 'prompt', 'locked', 'resultsVisible', 'answerRevealed', 'startedAt'
+        ])
+        && act.keys().hasOnly([
+          'id', 'type', 'prompt', 'slideLabel', 'allowMultiple', 'tfMode',
+          'correctAnswer', 'locked', 'resultsVisible', 'answerRevealed', 'startedAt'
+        ])
+        && isValidId(act.id)
+        && isValidActivityType(act.type)
+        && act.prompt is string && act.prompt.size() <= 300
+        && (!('slideLabel' in act) || (act.slideLabel is string && act.slideLabel.size() <= 120))
+        && (!('allowMultiple' in act) || act.allowMultiple is bool)
+        && (!('tfMode' in act) || act.tfMode in ['single', 'four'])
+        && (!('correctAnswer' in act) || (act.correctAnswer is string && act.correctAnswer.size() <= 120))
+        && act.locked is bool
+        && act.resultsVisible is bool
+        && act.answerRevealed is bool
+        && (act.startedAt is int || act.startedAt is float);
+    }
+
+    function isValidSummary(sum) {
+      return sum is map
+        && sum.keys().hasAll(['total'])
+        && sum.keys().hasOnly(['total', 'counts', 'words', 'answers'])
+        && sum.total is int && sum.total >= 0 && sum.total <= 1000
+        && (!('counts' in sum) || (sum.counts is map && sum.counts.size() <= 10))
+        && (!('words' in sum) || (sum.words is list && sum.words.size() <= 40))
+        && (!('answers' in sum) || (sum.answers is list && sum.answers.size() <= 30));
+    }
+
+    function isValidLiveRoom(data) {
+      return data.keys().hasAll([
+        'code', 'title', 'status', 'hostUid', 'version', 'activity', 'createdAt', 'updatedAt', 'expiresAt'
+      ])
+        && data.keys().hasOnly([
+          'code', 'title', 'status', 'hostUid', 'version', 'participantCount',
+          'submissionCount', 'activity', 'summary', 'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isValidRoomCode(data.code)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.status in ['active', 'closed']
+        && isValidId(data.hostUid)
+        && data.version is int && data.version >= 1
+        && (!('participantCount' in data) || (data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 500))
+        && (!('submissionCount' in data) || (data.submissionCount is int && data.submissionCount >= 0 && data.submissionCount <= 1000))
+        && isValidActivity(data.activity)
+        && (!('summary' in data) || data.summary == null || isValidSummary(data.summary))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll(['id', 'name', 'joinedAt', 'lastSeenAt', 'expiresAt'])
+        && data.keys().hasOnly(['id', 'name', 'joinedAt', 'lastSeenAt', 'expiresAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.joinedAt is timestamp
+        && data.lastSeenAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+        'id', 'activityId', 'activityType', 'studentId', 'studentName', 'createdAt', 'updatedAt', 'expiresAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'activityId', 'activityType', 'studentId', 'studentName',
+          'value', 'choices', 'tfValues', 'photoDataUrl', 'caption', 'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.activityId)
+        && isValidSubmissionActivityType(data.activityType)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 60
+        && (!('value' in data) || (data.value is string && data.value.size() <= 160))
+        && (!('choices' in data) || (
+          data.choices is list
+          && data.choices.size() >= 1
+          && data.choices.size() <= 4
+          && data.choices.hasOnly(['A', 'B', 'C', 'D'])
+        ))
+        && (!('tfValues' in data) || (
+          data.tfValues is map
+          && data.tfValues.keys().hasOnly(['single', 'a', 'b', 'c', 'd'])
+        ))
+        && (!('photoDataUrl' in data) || (
+          data.photoDataUrl is string
+          && data.photoDataUrl.size() >= 32
+          && data.photoDataUrl.size() <= 650000
+          && data.photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        ))
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 140))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    // Live QR Classroom Rooms
+    match /liveRooms/{roomCode} {
+      // Enumeration forbidden; students fetch only the single room from QR code
+      allow list: if false;
+      allow get: if isValidRoomCode(roomCode);
+
+      // Only an authenticated teacher can create a room they own (daily TTL mandatory)
+      allow create: if isValidRoomCode(roomCode)
+        && isSignedIn()
+        && isValidLiveRoom(incoming())
+        && incoming().code == roomCode
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidExpiresAt(incoming());
+
+      // Only the owning teacher can update an active, non-expired room
+      allow update: if isValidRoomCode(roomCode)
+        && isRoomHostDoc(existing())
+        && isParentRoomActive(existing())
+        && isValidLiveRoom(incoming())
+        && incoming().code == existing().code
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'status', 'version', 'participantCount', 'submissionCount',
+          'activity', 'summary', 'updatedAt'
+        ]);
+
+      // Only the owning teacher can delete the room (for instant cleanup)
+      allow delete: if isValidRoomCode(roomCode) && isRoomHostDoc(existing());
+
+      match /participants/{studentId} {
+        // Direct lookup by high-entropy studentId or room host; listing is host-only
+        allow get: if isValidRoomCode(roomCode) && isValidId(studentId);
+        allow list: if isValidRoomCode(roomCode) && isRoomHost(roomCode);
+
+        allow create: if isValidRoomCode(roomCode)
+          && isValidId(studentId)
+          && isValidParticipant(incoming())
+          && incoming().id == studentId
+          && incoming().joinedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && hasActiveParentRoom(roomCode)
+          && incoming().expiresAt == getParentRoom(roomCode).data.expiresAt;
+
+        allow update: if isValidRoomCode(roomCode)
+          && isValidId(studentId)
+          && isValidParticipant(incoming())
+          && incoming().id == existing().id
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().expiresAt == existing().expiresAt
+          && incoming().lastSeenAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'lastSeenAt'])
+          && hasActiveParentRoom(roomCode);
+
+        // Only the owning teacher can delete participant records
+        allow delete: if isValidRoomCode(roomCode)
+          && isValidId(studentId)
+          && isRoomHost(roomCode);
+      }
+
+      match /submissions/{submissionId} {
+        // Direct lookup by deterministic high-entropy submissionId; listing is host-only
+        allow get: if isValidRoomCode(roomCode) && isValidId(submissionId);
+        allow list: if isValidRoomCode(roomCode) && isRoomHost(roomCode);
+
+        allow create: if isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && incoming().id == submissionId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveParentRoom(roomCode)
+          && incoming().expiresAt == getParentRoom(roomCode).data.expiresAt
+          && getParentRoom(roomCode).data.activity.type == incoming().activityType
+          && getParentRoom(roomCode).data.activity.id == incoming().activityId
+          && getParentRoom(roomCode).data.activity.locked == false;
+
+        allow update: if isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && incoming().id == existing().id
+          && incoming().activityId == existing().activityId
+          && incoming().activityType == existing().activityType
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && incoming().expiresAt == existing().expiresAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentName', 'value', 'choices', 'tfValues', 'photoDataUrl', 'caption', 'updatedAt'
+          ])
+          && hasActiveParentRoom(roomCode)
+          && getParentRoom(roomCode).data.activity.id == incoming().activityId
+          && getParentRoom(roomCode).data.activity.locked == false;
+
+        // Only the owning teacher can delete submissions
+        allow delete: if isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && isRoomHost(roomCode);
+      }
+    }
+  }
+}

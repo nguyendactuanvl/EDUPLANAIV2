@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "Metadata and active interactive activity state for a QR live classroom session owned by an authenticated teacher.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Unique uppercase alphanumeric room join code shown in the QR URL."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Teacher-supplied session or class title."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "closed"],
+          "description": "Room lifecycle state. Once closed or expired, no further updates are permitted."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID of the teacher who created and owns this room."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Monotonically increasing state version."
+        },
+        "participantCount": {
+          "type": "integer",
+          "description": "Denormalized count of joined students published by the teacher client."
+        },
+        "submissionCount": {
+          "type": "integer",
+          "description": "Denormalized count of submissions for the active activity."
+        },
+        "activity": {
+          "type": "object",
+          "description": "Active interactive activity configuration."
+        },
+        "summary": {
+          "type": "object",
+          "description": "Optional aggregated class summary published by the teacher when resultsVisible is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room state update."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Mandatory immutable daily expiration timestamp (end of day, capped within 24h) enforced by Firestore rules and TTL policy."
+        }
+      },
+      "required": ["code", "title", "status", "hostUid", "version", "activity", "createdAt", "updatedAt", "expiresAt"]
+    },
+    "LiveParticipant": {
+      "title": "LiveParticipant",
+      "description": "A student who joined a live classroom room via QR code or room code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "High-entropy client-generated student identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Student display name."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the student first joined."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the student's most recent interaction."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Mandatory immutable expiration timestamp matching the parent room."
+        }
+      },
+      "required": ["id", "name", "joinedAt", "lastSeenAt", "expiresAt"]
+    },
+    "LiveSubmission": {
+      "title": "LiveSubmission",
+      "description": "A student response submitted for the current activity inside a live classroom room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic submission document identifier scoped to activityId and studentId."
+        },
+        "activityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Matches the active room activity.id."
+        },
+        "activityType": {
+          "type": "string",
+          "enum": ["wordcloud", "mcq", "truefalse", "shortanswer", "photo"],
+          "description": "Type of activity this submission answers."
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Submitting student ID."
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Submitting student display name."
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Text summary or answer string."
+        },
+        "choices": {
+          "type": "array",
+          "description": "Bounded list of selected MCQ choices (A-D, max 4)."
+        },
+        "tfValues": {
+          "type": "object",
+          "description": "Map of True/False responses (single or a/b/c/d)."
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 650000,
+          "description": "Compressed base64 JPEG/PNG/WebP data URL for notebook photos."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional photo caption."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Mandatory immutable expiration timestamp matching the parent room."
+        }
+      },
+      "required": ["id", "activityId", "activityType", "studentId", "studentName", "createdAt", "updatedAt", "expiresAt"]
+    }
+  },
+  "firestore": {
+    "/liveRooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Classroom room owned by an authenticated teacher (hostUid); students fetch single room by QR code only."
+    },
+    "/liveRooms/{roomCode}/participants/{studentId}": {
+      "schema": { "$ref": "#/entities/LiveParticipant" },
+      "description": "Students joined to an active, non-expired classroom room. Listing and deleting restricted to room host."
+    },
+    "/liveRooms/{roomCode}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/LiveSubmission" },
+      "description": "Student responses for the active activity in an active, non-expired room. Listing and deleting restricted to room host."
+    }
+  }
+}

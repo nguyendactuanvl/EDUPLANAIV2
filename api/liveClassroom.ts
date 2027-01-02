@@ -307,15 +307,18 @@ function ensureHeartbeat(room: InternalRoom) {
   room.heartbeatTimer.unref?.();
 }
 
+function safeTokenEqual(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 function requireHost(room: InternalRoom, req: Request, res: Response): boolean {
   const token = String(req.headers["x-host-token"] || req.body?.hostToken || req.query?.hostToken || "");
-  if (!token || token.length !== room.hostToken.length) {
+  if (!safeTokenEqual(token, room.hostToken)) {
     res.status(403).json({ error: "Không có quyền điều khiển lớp học này." });
-    return false;
-  }
-  const ok = crypto.timingSafeEqual(Buffer.from(token), Buffer.from(room.hostToken));
-  if (!ok) {
-    res.status(403).json({ error: "Mã xác thực giáo viên không hợp lệ." });
     return false;
   }
   return true;
@@ -336,31 +339,36 @@ export function createLiveClassroomRouter() {
 
   // Teacher creates a new classroom room
   router.post("/rooms", (req, res) => {
-    cleanupExpiredRooms();
-    const code = generateUniqueCode();
-    const hostToken = crypto.randomBytes(24).toString("hex");
-    const title = sanitizeText(req.body?.title, 120) || "Lớp học tương tác";
-    const now = Date.now();
+    try {
+      cleanupExpiredRooms();
+      const code = generateUniqueCode();
+      const hostToken = crypto.randomBytes(24).toString("hex");
+      const title = sanitizeText(req.body?.title, 120) || "Lớp học tương tác";
+      const now = Date.now();
 
-    const room: InternalRoom = {
-      code,
-      title,
-      hostToken,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      activity: createDefaultActivity(),
-      participants: new Map(),
-      submissions: [],
-      sseClients: new Set(),
-      heartbeatTimer: null,
-    };
+      const room: InternalRoom = {
+        code,
+        title,
+        hostToken,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        activity: createDefaultActivity(),
+        participants: new Map(),
+        submissions: [],
+        sseClients: new Set(),
+        heartbeatTimer: null,
+      };
 
-    rooms.set(code, room);
-    res.status(201).json({
-      hostToken,
-      room: serializeRoomForTeacher(room),
-    });
+      rooms.set(code, room);
+      res.status(201).json({
+        hostToken,
+        room: serializeRoomForTeacher(room),
+      });
+    } catch (err: any) {
+      console.error("[liveClassroom] create room error:", err);
+      res.status(500).json({ error: err?.message || "Không thể khởi tạo phòng học QR." });
+    }
   });
 
   // Get room state (teacher gets full data with hostToken, student gets safe view)
@@ -371,11 +379,7 @@ export function createLiveClassroomRouter() {
       return res.status(404).json({ error: "Không tìm thấy lớp học hoặc phiên học đã kết thúc." });
     }
     const hostToken = String(req.headers["x-host-token"] || req.query?.hostToken || "");
-    if (
-      hostToken &&
-      hostToken.length === room.hostToken.length &&
-      crypto.timingSafeEqual(Buffer.from(hostToken), Buffer.from(room.hostToken))
-    ) {
+    if (safeTokenEqual(hostToken, room.hostToken)) {
       return res.status(200).json({ role: "teacher", room: serializeRoomForTeacher(room) });
     }
     const studentId = sanitizeText(req.query?.studentId, 80);
@@ -391,10 +395,7 @@ export function createLiveClassroomRouter() {
     }
 
     const hostToken = String(req.query?.hostToken || req.headers["x-host-token"] || "");
-    const isTeacher =
-      hostToken.length > 0 &&
-      hostToken.length === room.hostToken.length &&
-      crypto.timingSafeEqual(Buffer.from(hostToken), Buffer.from(room.hostToken));
+    const isTeacher = safeTokenEqual(hostToken, room.hostToken);
 
     const studentId = sanitizeText(req.query?.studentId, 80);
 

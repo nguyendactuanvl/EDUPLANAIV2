@@ -153,6 +153,7 @@ export default defineConfig(({ command }) => {
             if (id.includes('jsxgraph')) return 'vendor-jsxgraph';
             if (id.includes('mathjs')) return 'vendor-mathjs';
             if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
+            if (id.includes('firestore')) return 'vendor-firestore';
             if (id.includes('firebase')) return 'vendor-firebase';
             if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-') || id.includes('micromark') || id.includes('mdast') || id.includes('hast') || id.includes('unified')) return 'vendor-markdown';
             if (id.includes('lucide-react') || id.includes('motion') || id.includes('clsx') || id.includes('tailwind-merge')) return 'vendor-ui';

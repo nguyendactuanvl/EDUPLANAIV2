@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import type { User } from 'firebase/auth';
 import {
   buildJoinUrl,
   clearActivitySubmissions,
@@ -39,10 +40,14 @@ import {
   deleteLiveSubmission,
   fetchTeacherRoom,
   formatTimeAgoVi,
+  getCurrentTeacherUser,
   loadStoredHostSession,
   saveStoredHostSession,
   setLiveActivity,
+  signInTeacherWithGoogle,
+  signOutTeacher,
   subscribeLiveRoom,
+  subscribeTeacherAuth,
 } from './liveClassroomService';
 import {
   LIVE_ACTIVITY_OPTIONS,
@@ -97,7 +102,8 @@ export function TeacherLivePanel({
   onRoomStatusChange,
 }: TeacherLivePanelProps) {
   const [room, setRoom] = useState<TeacherLiveRoom | null>(null);
-  const [hostToken, setHostToken] = useState<string>('');
+  const [teacherUser, setTeacherUser] = useState<User | null>(() => getCurrentTeacherUser());
+  const [authReady, setAuthReady] = useState(false);
   const [connected, setConnected] = useState(true);
   const [viewMode, setViewMode] = useState<LivePanelViewMode>('panel');
   const [showQrModal, setShowQrModal] = useState(false);
@@ -115,15 +121,27 @@ export function TeacherLivePanel({
   const [spotlightPhotoId, setSpotlightPhotoId] = useState<string | null>(null);
   const [insertingPhotoId, setInsertingPhotoId] = useState<string | null>(null);
 
-  // Resume existing host session on mount (if server still has it alive)
+  // Track authenticated teacher identity (only teachers sign in; students scan QR with zero login)
   useEffect(() => {
+    const unsub = subscribeTeacherAuth((user) => {
+      setTeacherUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setRoom(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Resume existing host session once teacher auth is confirmed and UID matches
+  useEffect(() => {
+    if (!authReady || !teacherUser) return;
     const stored = loadStoredHostSession();
-    if (!stored) return;
+    if (!stored || stored.hostUid !== teacherUser.uid) return;
     let cancelled = false;
-    fetchTeacherRoom(stored.code, stored.hostToken)
+    fetchTeacherRoom(stored.code)
       .then((existing) => {
         if (cancelled) return;
-        setHostToken(stored.hostToken);
         setRoom(existing);
       })
       .catch(() => {
@@ -132,27 +150,26 @@ export function TeacherLivePanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authReady, teacherUser?.uid]);
 
-  // Live SSE subscription for teacher
+  // Live Firestore subscription for authenticated room host
   useEffect(() => {
-    if (!room?.code || !hostToken) return;
+    if (!room?.code || !teacherUser) return;
     const unsubscribe = subscribeLiveRoom<TeacherLiveRoom>({
       code: room.code,
-      hostToken,
+      isTeacher: true,
       onState: (next) => {
         setRoom(next);
       },
       onClosed: () => {
         setRoom(null);
-        setHostToken('');
         saveStoredHostSession(null);
-        setErrorMsg('Phiên lớp học đã kết thúc hoặc hết hạn.');
+        setErrorMsg('Phiên lớp học đã kết thúc hoặc hết hạn trong ngày.');
       },
       onConnectionChange: (isConn) => setConnected(isConn),
     });
     return unsubscribe;
-  }, [room?.code, hostToken]);
+  }, [room?.code, teacherUser?.uid]);
 
   // Keep parent TeachingBoardWorkspace informed for toolbar badge count
   useEffect(() => {
@@ -200,14 +217,18 @@ export function TeacherLivePanel({
     setIsBusy(true);
     setErrorMsg('');
     try {
-      const res = await createLiveRoom(roomTitleDraft.trim() || 'Lớp học tương tác');
-      setHostToken(res.hostToken);
-      setRoom(res.room);
+      let currentUser = teacherUser;
+      if (!currentUser) {
+        currentUser = await signInTeacherWithGoogle();
+        setTeacherUser(currentUser);
+      }
+      const created = await createLiveRoom(roomTitleDraft.trim() || 'Lớp học tương tác');
+      setRoom(created);
       saveStoredHostSession({
-        code: res.room.code,
-        hostToken: res.hostToken,
-        title: res.room.title,
-        createdAt: res.room.createdAt,
+        code: created.code,
+        hostUid: currentUser.uid,
+        title: created.title,
+        createdAt: created.createdAt,
       });
       setShowQrModal(true);
     } catch (err: any) {
@@ -217,14 +238,24 @@ export function TeacherLivePanel({
     }
   };
 
+  const handleSwitchTeacherAccount = async () => {
+    setIsBusy(true);
+    setErrorMsg('');
+    try {
+      await signOutTeacher();
+      setRoom(null);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleEndRoom = async () => {
-    if (!room || !hostToken) return;
+    if (!room) return;
     setIsBusy(true);
     try {
-      await closeLiveRoom(room.code, hostToken);
+      await closeLiveRoom(room.code);
     } finally {
       setRoom(null);
-      setHostToken('');
       saveStoredHostSession(null);
       setConfirmEnd(false);
       setShowQrModal(false);
@@ -234,12 +265,12 @@ export function TeacherLivePanel({
 
   const handleLaunchActivity = useCallback(
     async (type: LiveActivityType) => {
-      if (!room || !hostToken) return;
+      if (!room || !teacherUser) return;
       const meta = LIVE_ACTIVITY_OPTIONS.find((x) => x.type === type);
       setIsBusy(true);
       setErrorMsg('');
       try {
-        const updated = await setLiveActivity(room.code, hostToken, {
+        const updated = await setLiveActivity(room.code, {
           type,
           mode: 'new',
           prompt: meta?.defaultPrompt || '',
@@ -256,7 +287,7 @@ export function TeacherLivePanel({
         setIsBusy(false);
       }
     },
-    [room, hostToken, currentSlideLabel, viewMode]
+    [room, teacherUser, currentSlideLabel, viewMode]
   );
 
   const handleUpdateActivity = useCallback(
@@ -269,9 +300,9 @@ export function TeacherLivePanel({
       resultsVisible?: boolean;
       answerRevealed?: boolean;
     }) => {
-      if (!room || !hostToken) return;
+      if (!room || !teacherUser) return;
       try {
-        const updated = await setLiveActivity(room.code, hostToken, {
+        const updated = await setLiveActivity(room.code, {
           type: room.activity.type,
           mode: 'update',
           slideLabel: currentSlideLabel || room.activity.slideLabel,
@@ -282,14 +313,14 @@ export function TeacherLivePanel({
         setErrorMsg(err?.message || 'Không cập nhật được cài đặt.');
       }
     },
-    [room, hostToken, currentSlideLabel]
+    [room, teacherUser, currentSlideLabel]
   );
 
   const handleClearResults = async () => {
-    if (!room || !hostToken) return;
+    if (!room || !teacherUser) return;
     setIsBusy(true);
     try {
-      const updated = await clearActivitySubmissions(room.code, hostToken);
+      const updated = await clearActivitySubmissions(room.code);
       setRoom(updated);
       setSpotlightPhotoId(null);
     } catch (err: any) {
@@ -300,9 +331,9 @@ export function TeacherLivePanel({
   };
 
   const handleDeleteSub = async (subId: string) => {
-    if (!room || !hostToken) return;
+    if (!room || !teacherUser) return;
     try {
-      const updated = await deleteLiveSubmission(room.code, hostToken, subId);
+      const updated = await deleteLiveSubmission(room.code, subId);
       setRoom(updated);
       if (spotlightPhotoId === subId) setSpotlightPhotoId(null);
     } catch (err: any) {
@@ -468,6 +499,28 @@ export function TeacherLivePanel({
               />
             </div>
 
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+              {teacherUser ? (
+                <>
+                  <span className="truncate font-semibold">
+                    GV: {teacherUser.displayName || teacherUser.email}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleSwitchTeacherAccount}
+                    className="text-indigo-600 dark:text-sky-300 font-bold hover:underline shrink-0 cursor-pointer"
+                  >
+                    Đổi tài khoản
+                  </button>
+                </>
+              ) : (
+                <span className="leading-snug">
+                  Chỉ giáo viên đăng nhập Google để bảo vệ quyền điều khiển &amp; xóa dữ liệu phòng. Học sinh quét QR vào ngay không cần đăng nhập.
+                </span>
+              )}
+            </div>
+
             {errorMsg && (
               <p className="text-xs font-semibold text-rose-600 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 rounded-lg">
                 {errorMsg}
@@ -481,7 +534,7 @@ export function TeacherLivePanel({
               className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-60"
             >
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
-              Tạo mã QR &amp; Bắt đầu lớp học
+              {teacherUser ? 'Tạo mã QR & Bắt đầu lớp học' : 'Đăng nhập Google & Tạo mã QR'}
             </button>
           </div>
         </div>
