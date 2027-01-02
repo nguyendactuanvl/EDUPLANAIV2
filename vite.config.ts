@@ -126,7 +126,8 @@ export default defineConfig(({ command }) => {
     build: {
       target: 'esnext',
       chunkSizeWarningLimit: 3000,
-      minify: 'esbuild',
+      assetsInlineLimit: 8192,
+      minify: false,
       cssMinify: 'esbuild',
       sourcemap: false,
       reportCompressedSize: false,
@@ -153,7 +154,9 @@ export default defineConfig(({ command }) => {
             if (id.includes('mathjs')) return 'vendor-mathjs';
             if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
             if (id.includes('firebase')) return 'vendor-firebase';
-            if (id.includes('lucide-react') || id.includes('motion')) return 'vendor-ui';
+            if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-') || id.includes('micromark') || id.includes('mdast') || id.includes('hast') || id.includes('unified')) return 'vendor-markdown';
+            if (id.includes('lucide-react') || id.includes('motion') || id.includes('clsx') || id.includes('tailwind-merge')) return 'vendor-ui';
+            if (id.includes('jszip') || id.includes('file-saver') || id.includes('lz-string') || id.includes('localforage') || id.includes('qrcode') || id.includes('canvas-confetti')) return 'vendor-utils';
             return undefined;
           },
         },

@@ -33,6 +33,10 @@ async function startServer() {
     res.status(200).json({ status: "ok" });
   });
 
+  // Real-time live classroom interaction (QR, polls, word cloud, notebook photos via SSE)
+  const { createLiveClassroomRouter } = await import("./api/liveClassroom.ts");
+  app.use("/api/live-classroom", createLiveClassroomRouter());
+
   // Lazy-load API routes from ./api/index.ts with shared promise cache
   let apiAppPromise: Promise<any> | null = null;
   const getApiApp = () => {

@@ -19,6 +19,8 @@ import {
   Printer,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
   Info,
   ImageIcon,
   Sparkles,
@@ -103,6 +105,7 @@ export default function ExamShufflerView() {
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
   const [rawTextInput, setRawTextInput] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [showUploadRules, setShowUploadRules] = useState(false);
   const [exportMathMode, setExportMathMode] = useState<'omml' | 'mathtype'>('omml');
 
   // Shuffle Configuration
@@ -701,46 +704,72 @@ export default function ExamShufflerView() {
         {/* ========================================================= */}
         {currentStep === 1 && (
           <div className="space-y-6 animate-fadeIn">
-            {/* Banner Quy chuẩn đề gốc - CỰC KỲ NỔI BẬT & RÕ RÀNG */}
-            <div className="bg-linear-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-6 rounded-2xl shadow-md border border-blue-700/50">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-blue-800/60">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 bg-blue-500/20 rounded-xl border border-blue-400/30">
-                    <Sparkles className="w-6 h-6 text-amber-300" />
+            {/* Banner Quy chuẩn đề gốc - Mặc định thu gọn gọn gàng */}
+            <div className="bg-linear-to-r from-blue-900 via-indigo-900 to-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-md border border-blue-700/50">
+              <div
+                className={`flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                  showUploadRules ? 'pb-4 border-b border-blue-800/60' : ''
+                }`}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setShowUploadRules((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setShowUploadRules((prev) => !prev);
+                    }
+                  }}
+                  className="flex items-center gap-3 cursor-pointer select-none min-w-0 flex-1"
+                >
+                  <div className="p-2 bg-blue-500/20 rounded-xl border border-blue-400/30 shrink-0">
+                    <Sparkles className="w-5 h-5 text-amber-300" />
                   </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-white tracking-wide">
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-bold text-white tracking-wide truncate">
                       QUY ĐỊNH CHUẨN HÓA FILE ĐỀ GỐC TRƯỚC KHI TẢI LÊN
                     </h2>
-                    <p className="text-xs text-blue-200">
+                    <p className="text-xs text-blue-200 truncate">
                       Chuẩn Image-First: Giữ trọn 100% định dạng, đồ thị và bảng biến thiên không bao giờ bị lệch dòng hay cắt nhầm
                     </p>
                   </div>
                 </div>
 
-                {/* Sample Download Buttons (Word & PDF) */}
-                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+                {/* Sample Download Buttons + Expand/Collapse Toggle */}
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
                   <button
                     onClick={downloadSampleExamDocx}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap"
                     title="Tải file Word đề mẫu (.docx) đầy đủ 4 phần"
                   >
-                    <FileDown className="w-4 h-4" />
-                    <span>Tải mẫu Word (.docx)</span>
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>Mẫu Word (.docx)</span>
                   </button>
 
                   <button
                     onClick={downloadSampleExamPdf}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap"
                     title="Tải file PDF đề mẫu (.pdf) đầy đủ 4 phần"
                   >
-                    <FileText className="w-4 h-4" />
-                    <span>Tải mẫu PDF (.pdf)</span>
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Mẫu PDF (.pdf)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowUploadRules((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-blue-100 rounded-xl text-xs font-semibold border border-white/15 transition-all cursor-pointer whitespace-nowrap"
+                    title={showUploadRules ? 'Thu gọn hướng dẫn' : 'Xem hướng dẫn chuẩn hóa'}
+                  >
+                    <span>{showUploadRules ? 'Thu gọn' : 'Xem hướng dẫn'}</span>
+                    {showUploadRules ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
               {/* 4 Rules Grid */}
+              {showUploadRules && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
                 <div className="bg-white/10 backdrop-blur-xs p-4 rounded-xl border border-white/10 hover:border-blue-400/40 transition-colors">
                   <div className="flex items-start gap-2.5">
@@ -811,6 +840,7 @@ export default function ExamShufflerView() {
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Input Selection Tabs */}

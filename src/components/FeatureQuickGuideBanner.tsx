@@ -16,15 +16,16 @@ export const FeatureQuickGuideBanner: React.FC<FeatureQuickGuideBannerProps> = (
 }) => {
   const guideSection: GuideSection | undefined = GUIDE_SECTIONS.find((s) => s.id === sectionId);
 
-  // Storage key for collapse state
-  const storageKey = `eduplan_guide_collapsed_${sectionId}`;
+  // Storage key for collapse state (v2 defaults all guides to collapsed across the app)
+  const storageKey = `eduplan_guide_collapsed_v2_${sectionId}`;
 
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(storageKey);
+      if (saved === null) return true;
       return saved === 'true';
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -38,7 +39,8 @@ export const FeatureQuickGuideBanner: React.FC<FeatureQuickGuideBannerProps> = (
     }
   };
 
-  const openFullGuide = () => {
+  const openFullGuide = (e: React.MouseEvent) => {
+    e.stopPropagation();
     window.dispatchEvent(
       new CustomEvent('show-user-guide-modal', {
         detail: { sectionId }
@@ -53,23 +55,37 @@ export const FeatureQuickGuideBanner: React.FC<FeatureQuickGuideBannerProps> = (
       className={`mb-5 rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/40 text-slate-100 shadow-md transition-all overflow-hidden ${className}`}
     >
       {/* Banner Header Bar */}
-      <div className="flex items-center justify-between px-4 py-3 bg-slate-900/90 border-b border-slate-800/80">
-        <div className="flex items-center gap-2.5">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={toggleCollapse}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleCollapse();
+          }
+        }}
+        className={`flex items-center justify-between px-4 py-2.5 bg-slate-900/90 hover:bg-slate-800/80 transition-colors cursor-pointer select-none ${
+          !isCollapsed ? 'border-b border-slate-800/80' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="p-1.5 bg-emerald-500/20 text-emerald-400 rounded-lg border border-emerald-500/30 shrink-0">
             <BookOpen className="w-4 h-4" />
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-1.5">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-1.5 truncate">
               <span>{titleOverride || `Hướng dẫn sử dụng: ${guideSection.title.replace(/^Mục \d+:\s*/, '')}`}</span>
             </h3>
-            <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
+            <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full shrink-0">
               {guideSection.badge}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 ml-2">
           <button
+            type="button"
             onClick={openFullGuide}
             className="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
             title="Mở tài liệu và video hướng dẫn chi tiết"
@@ -80,10 +96,15 @@ export const FeatureQuickGuideBanner: React.FC<FeatureQuickGuideBannerProps> = (
           </button>
 
           <button
-            onClick={toggleCollapse}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleCollapse();
+            }}
+            className="px-2 py-1 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 border border-slate-700/60 transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium"
             title={isCollapsed ? 'Mở rộng hướng dẫn' : 'Thu gọn hướng dẫn'}
           >
+            <span className="hidden md:inline">{isCollapsed ? 'Mở hướng dẫn' : 'Thu gọn'}</span>
             {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>
         </div>

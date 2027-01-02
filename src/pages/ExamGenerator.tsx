@@ -95,7 +95,10 @@ import {
 } from '../lib/resultDateUtils';
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import * as XLSX from 'xlsx';
-import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
+import { School, FileCheck, Sparkles, Shuffle, Download, Share2, Plus, Trash2, Printer, UploadCloud, FileSpreadsheet, FileText, FileCode, X, ExternalLink, Smartphone, Copy, CopyPlus, Check, Edit3, ListPlus, Globe, Compass, RefreshCw, Eye, RotateCw, ZoomIn, ZoomOut, CheckCircle2, XCircle, AlertCircle, Save, MessageSquare, Award, Maximize2, Camera, TrendingUp, BarChart2, Box, BarChart3, Calculator, Wand2, FileDiff, ShieldCheck, BookOpen, Image as ImageIcon, Loader2 } from "lucide-react";
+import { NumericVariantBatchModal } from "../features/isomorphicExam/NumericVariantBatchModal";
+import { serializeQuestionListToBaseMarkdown, type NumericExamVariant } from "../features/isomorphicExam/numericVariantEngine";
+import { cleanIsomorphicMarkdown } from "../features/isomorphicExam/IsomorphicExamGenerator";
 import { run1ClickMathFix } from "../components/math-tools/MathFormulaFixer";
 import { OriginalExamFullDossierExport } from "../components/OriginalExamFullDossierExport";
 import {
@@ -1235,6 +1238,33 @@ export function ExamGenerator({ initialTab = "matrix", resultsOnly = false }: Ex
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Record<number, boolean>>({});
   const [solutionDisplayMode, setSolutionDisplayMode] = useState<"none" | "under_question" | "appendix">("appendix");
   const [showWordEquationModal, setShowWordEquationModal] = useState(false);
+  const [showNumericBatchModal, setShowNumericBatchModal] = useState(false);
+  const [numericBatchVariants, setNumericBatchVariants] = useState<NumericExamVariant[]>([]);
+
+  const numericBaseExamPayload = useMemo(() => {
+    if (!showNumericBatchModal || questions.length === 0) {
+      return { baseExamMarkdown: "", baseGradingMarkdown: "" };
+    }
+    return serializeQuestionListToBaseMarkdown({
+      questions,
+      examName: examName || `ĐỀ KIỂM TRA MÔN ${(subject || "TOÁN").toUpperCase()}`,
+      subject: subject || "Toán học",
+      grade: grade || "",
+      duration: duration || 90,
+      baseCode: "100",
+      department: headerConfig.department,
+      schoolName: headerConfig.schoolName,
+      schoolYear: headerConfig.schoolYear
+    });
+  }, [showNumericBatchModal, questions, examName, subject, grade, duration, headerConfig]);
+
+  const openNumericBatchModal = () => {
+    if (questions.length === 0) {
+      setToastMessage("Vui lòng tạo hoặc nạp Đề gốc trước khi sinh 1–24 mã đề đổi số.");
+      return;
+    }
+    setShowNumericBatchModal(true);
+  };
 
   const toggleSolution = (qId: number) => {
     setExpandedSolutionIds(prev => ({
@@ -2490,6 +2520,20 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
             >
               <Sparkles className="w-4 h-4 text-purple-600" /> Tạo 4 Đề Tương Tự (.docx)
             </button>
+            <button
+              type="button"
+              onClick={openNumericBatchModal}
+              className="px-5 py-3 font-bold text-sm whitespace-nowrap text-teal-700 hover:text-teal-900 flex items-center gap-2 bg-teal-50/80 rounded-t-lg border-b-2 border-teal-600 transition-all cursor-pointer"
+              title="Từ đề gốc hiện tại, sinh 1–24 mã đề tương tự chỉ đổi số liệu, tính lại đáp án & xuất Word / ZIP"
+            >
+              <CopyPlus className="w-4 h-4 text-teal-600" />
+              <span>Sinh 1–24 Mã Đề Đổi Số</span>
+              {numericBatchVariants.filter((v) => v.status === "done").length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-teal-600 text-white text-[11px] font-black leading-none">
+                  {numericBatchVariants.filter((v) => v.status === "done").length}
+                </span>
+              )}
+            </button>
           </div>
           )}
 
@@ -3566,6 +3610,22 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                         title="Tạo 4 Đề Phát Triển Tương Tự từ đề gốc này & Tải File Word"
                       >
                         <Sparkles className="w-4 h-4 text-amber-300" /> Tạo 4 Đề Tương Tự
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={openNumericBatchModal}
+                        disabled={questions.length === 0}
+                        className="px-3.5 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white text-sm font-semibold rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                        title="Sinh 1–24 mã đề tương tự chỉ đổi số từ đề gốc này, tự tính lại đáp án & tải Word / ZIP"
+                      >
+                        <CopyPlus className="w-4 h-4" />
+                        <span>Sinh 1–24 Mã Đề Đổi Số</span>
+                        {numericBatchVariants.filter((v) => v.status === "done").length > 0 && (
+                          <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-black leading-none">
+                            {numericBatchVariants.filter((v) => v.status === "done").length}
+                          </span>
+                        )}
                       </button>
 
                       <button
@@ -5080,6 +5140,21 @@ ${paramPrompt ? `${paramPrompt}\n\n` : ""}${customPrompt}
                       className="px-4 py-2 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
                     >
                       <Shuffle className="w-4 h-4" /> {shuffledExams.length > 0 ? "Trộn lại đề" : "Thực hiện Trộn Đề"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openNumericBatchModal}
+                      disabled={questions.length === 0 || isAuditingExam}
+                      className="px-3.5 py-2 bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white font-bold text-xs sm:text-sm rounded-lg flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                      title="Từ đề gốc, sinh 1–24 mã đề tương tự chỉ đổi số liệu (khác hoàn toàn tráo thứ tự), tự tính lại đáp án & xuất Word / ZIP"
+                    >
+                      <CopyPlus className="w-4 h-4" />
+                      <span>Sinh 1–24 Mã Đề Đổi Số</span>
+                      {numericBatchVariants.filter((v) => v.status === "done").length > 0 && (
+                        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-black leading-none">
+                          {numericBatchVariants.filter((v) => v.status === "done").length}
+                        </span>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -7620,6 +7695,23 @@ Lời giải: Tiệm cận ngang là $y = 1$ nên ý c sai.`);
             if (newName) setExamName(newName);
             setActiveTab("exam");
           }}
+        />
+      )}
+
+      {showNumericBatchModal && (
+        <NumericVariantBatchModal
+          isOpen={showNumericBatchModal}
+          onClose={() => setShowNumericBatchModal(false)}
+          minCount={1}
+          baseExamCode="100"
+          baseExamMarkdown={numericBaseExamPayload.baseExamMarkdown}
+          baseGradingMarkdown={numericBaseExamPayload.baseGradingMarkdown}
+          subjectHint={subject || "Toán học"}
+          gradeHint={grade ? `Lớp ${grade}` : ""}
+          cleanMarkdown={cleanIsomorphicMarkdown}
+          variants={numericBatchVariants}
+          onVariantsChange={setNumericBatchVariants}
+          onNotify={(msg) => setToastMessage(msg)}
         />
       )}
 

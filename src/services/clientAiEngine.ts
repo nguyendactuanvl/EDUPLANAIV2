@@ -5231,6 +5231,7 @@ app.all("/api/pdf-to-word", async (req, res) => {
 
       const isSinglePageMode = typeof pageNum === 'number';
       const preferStream = req.body?.preferStream === true;
+      const preferCropStatTables = req.body?.preferCropStatTables === true;
       const safeDetectedLabels = Array.isArray(detectedQuestionLabels)
         ? detectedQuestionLabels
             .filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -5242,7 +5243,15 @@ app.all("/api/pdf-to-word", async (req, res) => {
           ? `\n- DANH SÁCH THỨ TỰ NHÃN CÂU GỐC TRÊN TRANG ${pageNum} (trích trực tiếp từ file PDF gốc): ${safeDetectedLabels.join(' -> ')}. BẮT BUỘC giữ chính xác 100% đúng số câu, đúng tiền tố và đúng thứ tự này!`
           : '';
       const figureInstruction = isSinglePageMode
-        ? `- BẮT BUỘC CẮT ẢNH GỐC 100% CHO MỌI: **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài).
+        ? preferCropStatTables
+          ? `- BẮT BUỘC ƯU TIÊN CẮT ẢNH GỐC 100% CHO MỌI: **Bảng số liệu thống kê / bảng tần số ghép nhóm / bảng phân bố số liệu / bảng giá trị**, **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài). Nếu bảng đáp án nằm trong câu hỏi/lời giải cũng ưu tiên cắt ảnh gốc hoặc xuất bảng chuẩn.
+- RIÊNG Bảng đáp án tổng ở cuối đề (vd: 1A 2B 3C...): vẫn trích xuất text dạng bảng chuẩn để hệ thống tự nhận diện đáp án từng câu và vẽ lại Bảng đáp án đẹp.
+- TUYỆT ĐỐI CẤM làm vỡ bảng số liệu thành từng dòng rời rạc. Nếu không thể cắt ảnh một bảng số liệu, BẮT BUỘC xuất bảng chuẩn 1 hàng/dòng (\`| ... |\` có \`| --- |\` hoặc \`<table><tr><td>...</td></tr></table>\` KHÔNG chứa xuống dòng trong ô).
+- TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA), KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
+- Xuất ĐÚNG 1 thẻ trên dòng riêng ngay đúng vị trí xuất hiện (BẮT BUỘC giữ nguyên page="${pageNum}", hệ tọa độ chuẩn hóa 0..1000: ymin,xmin,ymax,xmax ôm SÁT khung viền bảng số liệu/BBT/đồ thị, TUYỆT ĐỐI KHÔNG dính dòng chữ đề bài phía trên/dưới hay phương án A,B,C,D hay chân trang; desc ngắn gọn không chứa [, ], "):
+  [CROP_FIG page="${pageNum}" box="ymin,xmin,ymax,xmax" desc="Mô tả ngắn gọn"]
+  Ví dụ: [CROP_FIG page="${pageNum}" box="210,140,345,860" desc="Bảng số liệu thống kê ghép nhóm"] hoặc [CROP_FIG page="${pageNum}" box="330,620,475,895" desc="Đồ thị hàm số trên mặt phẳng Oxy"]`
+          : `- BẮT BUỘC CẮT ẢNH GỐC 100% CHO MỌI: **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài).
 - TUYỆT ĐỐI CẤM tự ý vẽ lại (KHÔNG chuyển BBT/bảng xét dấu thành Markdown/HTML table, KHÔNG vẽ SVG/TikZ/ASCII) và KHÔNG bỏ qua.
 - TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA / ĐÁP ÁN), KHÔNG gắn cho BẤT KỲ bảng biểu văn bản/số liệu nào (ma trận đề thi, bản đặc tả, kế hoạch bài dạy 2 cột, bảng hướng dẫn chấm, thời khóa biểu, danh sách, bảng số liệu thống kê, bảng tần số, bảng đáp án...), KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
 - Xuất ĐÚNG 1 thẻ trên dòng riêng ngay đúng vị trí xuất hiện (BẮT BUỘC giữ nguyên page="${pageNum}", hệ tọa độ chuẩn hóa 0..1000: ymin,xmin,ymax,xmax ôm SÁT khung viền BBT/mũi tên trục/nhãn điểm, TUYỆT ĐỐI KHÔNG dính dòng chữ đề bài phía trên/dưới hay phương án A,B,C,D hay chân trang; desc ngắn gọn không chứa [, ], "):
@@ -5258,10 +5267,11 @@ app.all("/api/pdf-to-word", async (req, res) => {
 - TUYỆT ĐỐI GIỮ NGUYÊN 100% THỨ TỰ CÂU VÀ SỐ HIỆU CÂU NHƯ FILE GỐC: chép y nguyên tiền tố & số câu đang in (vd: Câu 17. giữ đúng **Câu 17.**, Bài 2. giữ đúng **Bài 2.**, 15. giữ đúng **15.**). CẤM tự đánh lại từ Câu 1., CẤM đổi Bài thành Câu (hoặc ngược lại), CẤM đảo vị trí câu hay đổi thứ tự trang. Nếu trang chia 2 cột văn bản (không phải bảng), đọc trọn cột trái từ trên xuống rồi sang cột phải từ trên xuống theo đúng thứ tự câu gốc.${detectedLabelsHint}
 - Giữ nguyên tuyệt đối các mã [DOCX_IMG_N] nếu có.
 - Trình bày A., B., C., D. và mỗi ý Đúng/Sai a), b), c), d) trên từng đoạn dòng riêng biệt (không thêm bullet, không gộp b) và c) chung 1 dòng).
+- TUYỆT ĐỐI KHÔNG dùng thẻ HTML <u> hoặc lệnh \\underline cho tiêu đề PHẦN, Lưu ý, Câu, Bài hay đoạn văn bản ngoài bảng (chỉ dùng Markdown **in đậm**, *in nghiêng*); không để thẻ HTML hở hay dấu ** lẻ loi.
 ${!isSinglePageMode ? '- Giữ đúng thứ tự trang 1, 2, 3... của file gốc; giữa các trang ghi: "--- [Hết Trang X / Sang Trang Y] ---".' : ''}
 
 2. BẢO TOÀN 100% DẠNG BẢNG BIỂU NHƯ FILE GỐC (QUAN TRỌNG NHẤT):
-- MỌI bảng biểu trong file gốc (bảng ma trận đề thi, bản đặc tả, kế hoạch bài dạy / giáo án 2 cột, bảng hướng dẫn chấm / biểu điểm, thời khóa biểu, danh sách học sinh, bảng điểm, bảng số liệu thống kê / mẫu số liệu 1 hàng hay nhiều hàng, bảng tần số ghép nhóm, bảng đáp án, bảng so sánh, biểu mẫu công văn...) PHẢI được tái tạo chính xác 100% bằng **HTML Table chuẩn** (\`<table data-original-table="true" style="width: 100%; border-collapse: collapse;">...</table>\`) để giữ nguyên tuyệt đối cấu trúc khi xuất sang Word (.docx):
+- ${preferCropStatTables ? 'RIÊNG với Bảng số liệu thống kê, bảng tần số ghép nhóm, bảng giá trị trong đề bài -> ƯU TIÊN CẮT ẢNH GỐC bằng `[CROP_FIG ...]` theo Mục 3; nếu cần giữ dạng bảng thì dùng bảng chuẩn 1 hàng/dòng (HTML Table hoặc Markdown Table).' : 'MỌI bảng biểu trong file gốc (bảng ma trận đề thi, bản đặc tả, kế hoạch bài dạy / giáo án 2 cột, bảng hướng dẫn chấm / biểu điểm, thời khóa biểu, danh sách học sinh, bảng điểm, bảng số liệu thống kê / mẫu số liệu 1 hàng hay nhiều hàng, bảng tần số ghép nhóm, bảng đáp án, bảng so sánh, biểu mẫu công văn...) PHẢI được tái tạo chính xác 100% bằng **HTML Table chuẩn** (`<table data-original-table="true" style="width: 100%; border-collapse: collapse;">...</table>`) để giữ nguyên tuyệt đối cấu trúc khi xuất sang Word (.docx):'}
   * Giữ đúng 100% **số hàng, số cột, ô gộp ngang (\`colspan="N"\`) và ô gộp dọc (\`rowspan="N"\`)** y hệt file gốc — tuyệt đối KHÔNG làm phẳng bảng có ô gộp thành Markdown Table \`| ... |\`, KHÔNG tách ô gộp ra thành nhiều ô rời và KHÔNG bỏ sót ô trống! Đếm CHÍNH XÁC tuyệt đối giá trị \`rowspan\` bằng đúng số thẻ \`<tr>\` thuộc ô gộp đó trên trang hiện tại (tuyệt đối KHÔNG đếm dư sang hàng của Câu/Bài kế tiếp; kiểm tra mọi hàng \`<tr>\` đều có tổng số ô \`rowspan\` kéo xuống + tổng \`colspan\` của hàng đó bằng ĐÚNG tổng số cột của bảng).
   * Khai báo tỉ lệ độ rộng từng cột bằng \`<colgroup><col style="width: ...%;" />...</colgroup>\` (tổng bằng 100%) bám sát độ rộng trực quan các cột trong file gốc (vd: cột STT 6%, cột Nội dung 44%, cột Điểm 10%...).
   * Đặt các hàng tiêu đề bảng trong \`<thead>...</thead>\` (dùng \`<th>\`) và các hàng nội dung trong \`<tbody>...</tbody>\` (dùng \`<td>\`). Nếu bảng gốc KHÔNG có hàng tiêu đề (vd: dãy số liệu 1 hàng ngang kẻ ô \`159 | 172 | 163 | ...\`), chỉ dùng \`<tbody><tr><td>...</td></tr></tbody>\` (không tự bịa hàng tiêu đề).

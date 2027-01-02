@@ -3469,8 +3469,19 @@ async function parseDomToDocxChildren(
 
       const rows: TableRow[] = [];
       const isDenseTable = maxCols >= 8;
-      // Exact usable page width in DXA (A4 Portrait 210mm - 25mm left - 20mm right = 165mm ≈ 9354 DXA; 2-col ≈ 5150 DXA)
-      const tableTotalWidthDxa = options.isTwoColumn && !isStructurallyBorderless ? 5150 : 9354;
+      const isTwoColTopHeader = Boolean(
+        options.isTwoColumn &&
+          isStructurallyBorderless &&
+          result.length === 0 &&
+          options.fullWidthHeaderCountRef &&
+          options.fullWidthHeaderCountRef.count === 0
+      );
+      const isTwoColBodyTable = Boolean(options.isTwoColumn && !isTwoColTopHeader);
+      // Exact usable page width in DXA (A4 Portrait 210mm - 25mm left - 20mm right = 165mm ≈ 9354 DXA;
+      // 2-col column usable width = (11906 - 1134 - 454)/2 = 5159 DXA -> use 4960 DXA to prevent any overflow)
+      const tableTotalWidthDxa = isTwoColBodyTable ? 4960 : 9354;
+      const minColWidthDxa = isTwoColBodyTable ? 180 : 240;
+      const twoColFontSize = maxCols >= 6 ? 15 : maxCols >= 4 ? 17 : maxCols >= 3 ? 18 : 19;
 
       // Build exact per-column weight array (Priority: <colgroup>/<col> -> explicit cell widths -> specialized/content-proportional weights)
       const colWeightsRaw: Array<number | null> = new Array(maxCols).fill(null);
@@ -3566,14 +3577,14 @@ async function parseDomToDocxChildren(
       }
 
       // Convert finalColWeights into exact integer DXA widths summing to tableTotalWidthDxa
-      const colWidthsDxa = finalColWeights.map((pct) => Math.max(240, Math.round((pct / 100) * tableTotalWidthDxa)));
+      const colWidthsDxa = finalColWeights.map((pct) => Math.max(minColWidthDxa, Math.round((pct / 100) * tableTotalWidthDxa)));
       const dxaDiff = tableTotalWidthDxa - colWidthsDxa.reduce((a, b) => a + b, 0);
       if (dxaDiff !== 0 && colWidthsDxa.length > 0) {
         let widestIdx = 0;
         for (let i = 1; i < colWidthsDxa.length; i++) {
           if (colWidthsDxa[i] > colWidthsDxa[widestIdx]) widestIdx = i;
         }
-        colWidthsDxa[widestIdx] = Math.max(240, colWidthsDxa[widestIdx] + dxaDiff);
+        colWidthsDxa[widestIdx] = Math.max(minColWidthDxa, colWidthsDxa[widestIdx] + dxaDiff);
       }
 
       const getSpannedWidthDxa = (startCol: number, span: number): number => {
@@ -3581,7 +3592,7 @@ async function parseDomToDocxChildren(
         for (let k = startCol; k < startCol + span && k < colWidthsDxa.length; k++) {
           sum += colWidthsDxa[k];
         }
-        return Math.max(240, sum || Math.round((span / maxCols) * tableTotalWidthDxa));
+        return Math.max(minColWidthDxa, sum || Math.round((span / maxCols) * tableTotalWidthDxa));
       };
 
       for (let r = 0; r < numRows; r++) {
@@ -3662,17 +3673,24 @@ async function parseDomToDocxChildren(
             const cellOptions: ExportOptions = { ...options, inTableCell: true };
             const cellBaseStyle: RunStyle = {
               bold: isHeaderCell ? true : undefined,
-              size: isDenseTable ? (maxCols >= 15 ? 17 : (c === 0 ? 18 : 20)) : activeDefaultFontSize,
+              size: isTwoColBodyTable
+                ? twoColFontSize
+                : isDenseTable
+                ? (maxCols >= 15 ? 17 : (c === 0 ? 18 : 20))
+                : activeDefaultFontSize,
               font: 'Times New Roman',
             };
 
             const applyDenseStyle = (runs: ParagraphChild[]) => {
-              if (isDenseTable) {
+              if (isDenseTable || isTwoColBodyTable) {
+                const targetSize = isTwoColBodyTable
+                  ? twoColFontSize
+                  : (maxCols >= 15 ? 17 : (c === 0 ? 18 : 20));
                 runs.forEach((run) => {
                   if (run instanceof ImageRun) return;
                   (run as any).options = {
                     ...(run as any).options,
-                    size: maxCols >= 15 ? 17 : (c === 0 ? 18 : 20),
+                    size: targetSize,
                     font: 'Times New Roman',
                   };
                 });
@@ -3830,8 +3848,8 @@ async function parseDomToDocxChildren(
                 width: { size: cellWidthDxa, type: WidthType.DXA },
                 borders: cellBorders,
                 shading: cellShading,
-                margins: isDenseTable
-                  ? { top: 35, bottom: 35, left: (c === 0 ? 30 : 40), right: (c === 0 ? 30 : 40) }
+                margins: isDenseTable || isTwoColBodyTable
+                  ? { top: 30, bottom: 30, left: (c === 0 ? 25 : 32), right: (c === 0 ? 25 : 32) }
                   : isBorderless
                   ? { top: 40, bottom: 40, left: 60, right: 60 }
                   : { top: 80, bottom: 80, left: 100, right: 100 },
@@ -4095,10 +4113,13 @@ async function parseDomToDocxChildren(
       return;
     }
 
-    // 5. Paragraphs (<P>) or Question stem containers (ONLY if leaf node without block children)
-    const hasBlockChildren = Array.from(el.children).some((c) =>
-      /^(DIV|P|TABLE|UL|OL|H[1-6]|HR)$/i.test(c.tagName)
-    );
+    // 5. Paragraphs (<P>) or Question stem containers (ONLY if leaf node without block children or nested block descendants)
+    const BLOCK_DESCENDANT_SELECTOR =
+      'div:not(.omml-math-node):not(.math-display), p, table, ul, ol, h1, h2, h3, h4, h5, h6, hr, blockquote, section, article, pre, figure';
+    const hasBlockChildren =
+      Array.from(el.children).some((c) =>
+        /^(DIV|P|TABLE|UL|OL|H[1-6]|HR|SECTION|ARTICLE|BLOCKQUOTE|PRE|FIGURE|CENTER)$/i.test(c.tagName)
+      ) || !!el.querySelector(BLOCK_DESCENDANT_SELECTOR);
 
     // Check if this container is a Multiple Choice Options grid or True/False block (2-4 child option elements)
     const blockChoiceChildren = Array.from(el.children).filter(c => /^(DIV|P|LI)$/i.test(c.tagName));
@@ -4133,7 +4154,7 @@ async function parseDomToDocxChildren(
       }
     }
 
-    if (tagName === 'P' || (tagName === 'DIV' && !hasBlockChildren)) {
+    if ((tagName === 'P' || tagName === 'DIV') && !hasBlockChildren) {
       const splitNodesByBr = (container: HTMLElement): Node[][] => {
         const lines: Node[][] = [[]];
         const childArr = Array.from(container.childNodes);
@@ -4404,10 +4425,15 @@ async function parseDomToDocxChildren(
     }
 
     const childNodes = Array.from(el.childNodes);
+    const BLOCK_CONTAINER_TAG_RE =
+      /^(DIV|P|TABLE|UL|OL|H[1-6]|HR|IMG|SECTION|ARTICLE|MAIN|HEADER|FOOTER|ASIDE|FIGURE|FIGCAPTION|BLOCKQUOTE|PRE|CENTER|DETAILS|DL)$/;
     const isBlockChildNode = (n: Node): boolean => {
       if (n.nodeType !== Node.ELEMENT_NODE) return false;
-      const t = (n as HTMLElement).tagName.toUpperCase();
-      return /^(DIV|P|TABLE|UL|OL|H[1-6]|HR|IMG)$/.test(t);
+      const elNode = n as HTMLElement;
+      const t = elNode.tagName.toUpperCase();
+      if (BLOCK_CONTAINER_TAG_RE.test(t)) return true;
+      // Never flatten an inline element (e.g. unclosed <u>, <em>, <span>) that wraps block descendants into a single paragraph
+      return !!elNode.querySelector(BLOCK_DESCENDANT_SELECTOR);
     };
     const inlinePending: Node[] = [];
     const flushInlinePending = () => {
@@ -4842,6 +4868,31 @@ export async function exportHtmlToWord(
 
     // Remove print-hidden elements, action buttons, and decorative UI Lucide icons
     clone.querySelectorAll('.no-print, button, [role="button"], svg.lucide').forEach(el => el.remove());
+
+    // Unwrap any malformed inline formatting elements (e.g. unclosed <u>, <em>, <strong>, <span>)
+    // that wrap block-level elements so Word export NEVER collapses paragraphs/tables into one paragraph
+    {
+      const invalidInlineSelector = 'u, ins, em, i, strong, b, span, font, mark, s, del, small';
+      const blockInsideSelector = 'div:not(.omml-math-node):not(.math-display), p, table, ul, ol, h1, h2, h3, h4, h5, h6, hr, blockquote, section, article, pre, figure';
+      let unwrapPass = 0;
+      while (unwrapPass++ < 6) {
+        const offending = Array.from(clone.querySelectorAll(invalidInlineSelector)).filter(
+          (inlineEl) =>
+            !inlineEl.classList.contains('omml-math-node') &&
+            !inlineEl.classList.contains('math-inline') &&
+            !!inlineEl.querySelector(blockInsideSelector)
+        );
+        if (offending.length === 0) break;
+        for (const inlineEl of offending) {
+          const parent = inlineEl.parentNode;
+          if (!parent) continue;
+          while (inlineEl.firstChild) {
+            parent.insertBefore(inlineEl.firstChild, inlineEl);
+          }
+          parent.removeChild(inlineEl);
+        }
+      }
+    }
 
     // Ensure all print-only and export-solution-block elements are visible during export
     clone.querySelectorAll('.print-only, .only-print, .export-solution-block, .docx-page-break').forEach(el => {

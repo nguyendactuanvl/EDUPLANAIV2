@@ -766,6 +766,7 @@ class MtefReader {
         if (this.isBlackboardTypeface(typeface) && /[A-Z]/.test(ch)) {
           return `\\mathbb{${ch}}`;
         }
+        if (ch === '\\') return '\\setminus ';
         if (ch === '{') return '\\{';
         if (ch === '}') return '\\}';
         if (ch === '%') return '\\%';
@@ -789,6 +790,13 @@ class MtefReader {
         if (this.isBlackboardTypeface(typeface) && /[A-Z]/.test(ch)) {
           return `\\mathbb{${ch}}`;
         }
+        if (ch === '\\') return '\\setminus ';
+        if (ch === '{') return '\\{';
+        if (ch === '}') return '\\}';
+        if (ch === '%') return '\\%';
+        if (ch === '&') return '\\&';
+        if (ch === '#') return '\\#';
+        if (ch === '_') return '\\_';
         return ch;
       }
     }

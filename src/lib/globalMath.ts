@@ -150,7 +150,7 @@ export function sanitizeSvgOrHtmlForReact(html: string): string {
   return noScripts;
 }
 
-const HTML_MEDIA_TAG_RE = /<img\b[^>]*>|<svg-wrapper\b[\s\S]*?<\/svg-wrapper>|<tikz-diagram\b[\s\S]*?<\/tikz-diagram>/gi;
+const HTML_MEDIA_TAG_RE = /<img\b[^>]*>|<svg-wrapper\b[\s\S]*?<\/svg-wrapper>|<tikz-diagram\b[\s\S]*?<\/tikz-diagram>|!\[[^\]]*\]\([^)]+\)/gi;
 
 const encodePuaIndex = (idx: number): string =>
   String(idx)
@@ -170,7 +170,12 @@ export function protectHtmlMediaTags(text: string): { masked: string; tokens: st
   const tokens: string[] = [];
   if (!text) return { masked: text, tokens };
   const hasRealWorldFig = /(?:REALWORLD_FIG|GEOM_FIG)\s*:/i.test(text);
-  const hasMediaTag = text.includes('<img') || text.includes('<svg-wrapper') || text.includes('<tikz-diagram') || text.includes('<IMG');
+  const hasMediaTag =
+    text.includes('![') ||
+    text.includes('<img') ||
+    text.includes('<svg-wrapper') ||
+    text.includes('<tikz-diagram') ||
+    text.includes('<IMG');
   if (!hasRealWorldFig && !hasMediaTag) {
     return { masked: text, tokens };
   }
@@ -472,7 +477,8 @@ export function balanceLeftRightStackInTex(rawTex: string): string {
           const afterDelim = rest.slice(delimMatch[0].length);
           const followedByEnv = /^\s*\\begin\s*\{/.test(afterDelim);
           const outIdx = outTokens.length;
-          outTokens.push(`\\left${normDelim}`);
+          const needsDelimSpace = /^\\[a-zA-Z]+$/.test(normDelim) && /^[a-zA-Z]/.test(afterDelim);
+          outTokens.push(`\\left${normDelim}${needsDelimSpace ? ' ' : ''}`);
           groupStack[groupStack.length - 1].push({ outIdx, delim: normDelim, followedByEnv });
           i += 5 + delimMatch[0].length;
         } else {
@@ -1178,9 +1184,10 @@ export function cleanMathAndUnwrapHeadings(text: string): string {
   s = s.replace(/\\\s+cos\s*\(/g, '\\cos(');
   s = s.replace(/\|(sin|tan|cot|lim|ln|log)\s*\(/g, '\\$1(');
 
-  // 0.007 Gộp dấu sao bị cách rời: * * -> ** và chuẩn hóa tiêu đề quy tắc **...:**
-  s = s.replace(/\*\s+\*/g, '**');
-  s = s.replace(/\*\*\s+([^*]+?)\s*:\s*\*\*/g, '**$1:**');
+  // 0.007 Gộp dấu sao bị cách rời: * * -> ** và chuẩn hóa tiêu đề quy tắc ** ... : ** ở đầu dòng / mục gạch đầu dòng
+  // Lưu ý: neo đầu dòng & không khớp qua \n để tuyệt đối không nuốt khoảng trắng sau **Câu 1.** hay gộp **A.** vào cuối câu hỏi có dấu ':'
+  s = s.replace(/(?<!\*)\*[ \t]+\*(?!\*)/g, '**');
+  s = s.replace(/^([ \t]*(?:[-•–—]\s+)?)\*\*[ \t]+([^*\r\n$:]{1,60}?)[ \t]*:[ \t]*\*\*/gm, '$1**$2:**');
 
   // Chuẩn hóa tên hình học có dấu chấm (ví dụ ABCD.A'B'C'D' hoặc S.ABCD -> $ABCD.A'B'C'D'$, $S.ABCD$)
   // CHỈ chạy ngoài các cặp $...$/$$...$$, KHÔNG có khoảng trắng sau dấu chấm, và BẮT BUỘC có ít nhất 1 chữ cái in hoa sau dấu chấm (tránh match nhầm "A. 90^\circ")
@@ -1501,7 +1508,7 @@ const GM_VEC_ATOM = `(?:(?:\\\\left\\s*)?(?:\\||\\\\vert)\\s*(?:\\\\left\\s*\\[[
 const GM_VEC_EXPR_REGEX = new RegExp(`(?<![\\$\\\\\\w])(${GM_VEC_ATOM}(?:\\s+(?!với\\b|khi\\b|thì\\b|tại\\b|trong\\b|ta\\b|được\\b|là\\b|nếu\\b|theo\\b|và\\b|bằng\\b|cùng\\b|đồng\\b|vuông\\b)${GM_VEC_ATOM}){0,16})(?=[;!?]|\\.\\s|\\.$|\\s+(?:với|khi|thì|tại|trong|ta|được|là|nếu|theo|và|bằng|cùng|đồng|vuông)|\\n|$)`, 'g');
 
 const GM_SEQ_ATOM = `(?:\\\\(?:dots|cdots|ldots|frac\\{[^{}]*\\}\\{[^{}]*\\})|[0-9a-zA-Z()\\[\\]{}+\\-*/^_.]+)+`;
-const GM_SEQ_REGEX = new RegExp(`(?<![\\$\\\\\\w])\\b([uS]_(?:[a-zA-Z0-9]+|\\{[^}]+\\})\\s*=\\s*${GM_SEQ_ATOM}(?:\\s+(?!được\\b|là\\b|tính\\b|theo\\b|bằng\\b|với\\b|khi\\b|thì\\b|tại\\b|trong\\b|ta\\b|đáp\\b|công\\b|sai\\b|số\\b|[A-D][.:)])${GM_SEQ_ATOM}){0,16})(?=[,;!?]|\\s+(?:được|là|tính|theo|bằng|với|khi|thì|tại|trong|ta(?:\\s+được)?|đáp\\s+án|công|sai|số|[A-D][\\.:\\)])|\\n|$)(?!\\$)`, 'g');
+const GM_SEQ_REGEX = new RegExp(`(?<![\\$\\\\\\w])\\b([uS]_(?:[a-zA-Z0-9]+|\\{[^}]+\\})\\s*=\\s*${GM_SEQ_ATOM}(?:\\s+(?!được\\b|là\\b|tính\\b|theo\\b|bằng\\b|với\\b|khi\\b|thì\\b|tại\\b|trong\\b|ta\\b|đáp\\b|công\\b|sai\\b|số\\b|[A-D][.:)])${GM_SEQ_ATOM}){0,16})(?=\\s*[,;!?]|\\s+(?:được|là|tính|theo|bằng|với|khi|thì|tại|trong|ta(?:\\s+được)?|đáp\\s+án|công|sai|số|[A-D][\\.:\\)])|\\n|$)(?!\\$)`, 'g');
 
 export function fixAndMergeMathArrows(text: string): string {
   if (!text || typeof text !== 'string') return text || '';
@@ -2127,10 +2134,19 @@ export function normalizeMathText(text: any): string {
   // 0. Chuyển đổi môi trường LaTeX tabular sang Markdown table
   text = convertLatexTabularToMarkdown(text);
 
-  // Chuẩn hóa \underline{A}, \underline{B}, \underline{C}, \underline{D} và \textbf{...} ngoài công thức
+  // Chuẩn hóa \textbf{...}, \textit{...} trước, sau đó mới xử lý \underline{...} ngoài công thức để không làm vỡ ngoặc lồng nhau
+  text = text.replace(/\\textbf\{([^{}]+)\}/g, '**$1**');
+  text = text.replace(/\\textit\{([^{}]+)\}/g, '*$1*');
   text = text.replace(/\\underline\{([A-D])\}/g, '**$1**');
-  text = text.replace(/\\underline\{([^}]+)\}/g, '<u>**$1**</u>');
-  text = text.replace(/\\textbf\{([^}]+)\}/g, '**$1**');
+  text = text.replace(/\\underline\{([^{}]+)\}/g, (_m, inner) => {
+    const cleanInner = String(inner || '').trim();
+    if (!cleanInner) return '';
+    // Tránh gạch chân thô toàn bộ tiêu đề PHẦN / Câu / Lưu ý
+    if (/^(?:\*{0,2})(?:PHẦN\s+[A-ZIVX0-9]|Câu\s+\d+|Bài\s+\d+|Lưu\s+ý)/i.test(cleanInner)) {
+      return /^\*\*[\s\S]*\*\*$/.test(cleanInner) ? cleanInner : `**${cleanInner}**`;
+    }
+    return `<u>${cleanInner}</u>`;
+  });
 
   // Gỡ bỏ thẻ LaTeX \begin{center} và \end{center} trôi nổi
   text = text.replace(/\\begin\s*\{center\}/gi, '\n');

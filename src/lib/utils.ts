@@ -1490,35 +1490,88 @@ export const convertOmmlToLatex = (content: string): string => {
       return `{${ommlNodeToLatex(b)}}^{${ommlNodeToLatex(sup)}}`;
     });
 
-    // Dấu ngoặc và hệ phương trình: <m:d>
-    xml = xml.replace(/<m:d[\s\S]*?>([\s\S]*?)<\/m:d>/gi, (_m, inner) => {
+    // Giới hạn dưới: <m:limLow><m:e>lim</m:e><m:lim>x→2+</m:lim></m:limLow>
+    xml = xml.replace(/<m:limLow\b[^>]*>[\s\S]*?<m:e>([\s\S]*?)<\/m:e>[\s\S]*?<m:lim>([\s\S]*?)<\/m:lim>[\s\S]*?<\/m:limLow>/gi, (_m, base, lim) => {
+      const b = ommlNodeToLatex(base).trim();
+      const l = ommlNodeToLatex(lim).trim();
+      if (/^\\?lim$/i.test(b)) return `\\lim_{${l}} `;
+      return `${b}_{${l}} `;
+    });
+
+    // Hàm lượng giác / log / lim: <m:func><m:fName>sin</m:fName><m:e>x</m:e></m:func>
+    xml = xml.replace(/<m:func\b[^>]*>[\s\S]*?<m:fName>([\s\S]*?)<\/m:fName>[\s\S]*?<m:e>([\s\S]*?)<\/m:e>[\s\S]*?<\/m:func>/gi, (_m, fname, arg) => {
+      const fnRaw = ommlNodeToLatex(fname).replace(/\\/g, '').trim();
+      const known = /^(sin|cos|tan|cot|arcsin|arccos|arctan|ln|log|lim|max|min|sup|inf)$/i.test(fnRaw)
+        ? `\\${fnRaw.toLowerCase()} `
+        : `${fnRaw} `;
+      return `${known}${ommlNodeToLatex(arg).trim()}`;
+    });
+
+    // Dấu ngoặc và hệ phương trình: <m:d> (hỗ trợ cả <m:eqArr> và ma trận 2 cột <m:m>)
+    xml = xml.replace(/<m:d(?:\s[^>]*)?>([\s\S]*?)<\/m:d>/gi, (_m, inner) => {
       const begChrMatch = inner.match(/<m:begChr\s+m:val="([^"]*)"/i);
       const endChrMatch = inner.match(/<m:endChr\s+m:val="([^"]*)"/i);
-      const begChr = begChrMatch ? begChrMatch[1] : '(';
-      const endChr = endChrMatch ? endChrMatch[1] : ')';
+      const begChr = begChrMatch ? begChrMatch[1].trim() : '(';
+      const endChr = endChrMatch ? endChrMatch[1].trim() : (begChr === '{' ? '' : ')');
 
-      const eqArrMatch = inner.match(/<m:eqArr[\s\S]*?>([\s\S]*?)<\/m:eqArr>/i);
+      const matrixMatch = inner.match(/<m:m\b[^>]*>([\s\S]*?)<\/m:m>/i);
+      if (matrixMatch) {
+        const mrMatches = Array.from(matrixMatch[1].matchAll(/<m:mr\b[^>]*>([\s\S]*?)<\/m:mr>/gi));
+        const rows = mrMatches
+          .map((mr) => {
+            const cells = Array.from(mr[1].matchAll(/<m:e\b[^>]*>([\s\S]*?)<\/m:e>/gi))
+              .map((ce) => ommlNodeToLatex(ce[1]).trim())
+              .filter(Boolean);
+            return cells.join(' & ');
+          })
+          .filter(Boolean);
+        if (rows.length > 0) {
+          if (begChr === '{' && endChr !== '}') {
+            return `\\begin{cases} ${rows.join(' \\\\ ')} \\end{cases}`;
+          }
+          if (begChr === '[' && endChr !== ']') {
+            return `\\left[ \\begin{array}{l} ${rows.join(' \\\\ ')} \\end{array} \\right.`;
+          }
+          return `\\left${begChr === '{' ? '\\{' : (begChr || '.')} \\begin{matrix} ${rows.join(' \\\\ ')} \\end{matrix} \\right${endChr === '}' ? '\\}' : (endChr || '.')}`;
+        }
+      }
+
+      const eqArrMatch = inner.match(/<m:eqArr(?:\s[^>]*)?>([\s\S]*?)<\/m:eqArr>/i);
       if (eqArrMatch) {
         const rows: string[] = [];
-        const eMatches = eqArrMatch[1].matchAll(/<m:e[\s\S]*?>([\s\S]*?)<\/m:e>/gi);
+        const eMatches = eqArrMatch[1].matchAll(/<m:e(?:\s[^>]*)?>([\s\S]*?)<\/m:e>/gi);
         for (const em of eMatches) {
           const rowContent = ommlNodeToLatex(em[1]).trim();
           if (rowContent) rows.push(rowContent);
         }
-        if (begChr === '{' && (!endChr || endChr === '')) {
+        if (begChr === '{' && endChr !== '}') {
           return `\\begin{cases} ${rows.join(' \\\\ ')} \\end{cases}`;
         }
-        if (begChr === '[' && (!endChr || endChr === '')) {
+        if (begChr === '[' && endChr !== ']') {
           return `\\left[ \\begin{array}{l} ${rows.join(' \\\\ ')} \\end{array} \\right.`;
         }
         return `\\left${begChr === '{' ? '\\{' : (begChr || '.')} \\begin{aligned} ${rows.join(' \\\\ ')} \\end{aligned} \\right${endChr === '}' ? '\\}' : (endChr || '.')}`;
       }
 
-      const eMatch = inner.match(/<m:e[\s\S]*?>([\s\S]*?)<\/m:e>/i);
+      const eMatch = inner.match(/<m:e(?:\s[^>]*)?>([\s\S]*?)<\/m:e>/i);
       const content = eMatch ? ommlNodeToLatex(eMatch[1]).trim() : '';
       const leftBracket = begChr === '{' ? '\\{' : (begChr || '.');
       const rightBracket = endChr === '}' ? '\\}' : (endChr || '.');
       return `\\left${leftBracket} ${content} \\right${rightBracket}`;
+    });
+
+    // Ma trận độc lập ngoài <m:d>
+    xml = xml.replace(/<m:m\b[^>]*>([\s\S]*?)<\/m:m>/gi, (_m, inner) => {
+      const mrMatches = Array.from(inner.matchAll(/<m:mr\b[^>]*>([\s\S]*?)<\/m:mr>/gi));
+      const rows = mrMatches
+        .map((mr) =>
+          Array.from(mr[1].matchAll(/<m:e\b[^>]*>([\s\S]*?)<\/m:e>/gi))
+            .map((ce) => ommlNodeToLatex(ce[1]).trim())
+            .filter(Boolean)
+            .join(' & ')
+        )
+        .filter(Boolean);
+      return rows.length > 0 ? `\\begin{array}{l} ${rows.join(' \\\\ ')} \\end{array}` : '';
     });
 
     // Trích xuất văn bản trong <m:t>
@@ -1850,7 +1903,7 @@ export function fixSequencesAndFractions(text: string): string {
     p = p.replace(/\b([uv])(n)\b/g, (_, a, b) => `$${a}_${b}$`);
     
     // 8. General sequence terms with subscript notation like u_n, u_{n+1}
-    p = p.replace(/\b([uv])_\{([a-zA-Z0-9\+\-]+)\}\b/g, (_, a, b) => `$${a}_{${b}}$`);
+    p = p.replace(/\b([uvS])_\{([a-zA-Z0-9\+\-]+)\}(?![\w$])/g, (_, a, b) => `$${a}_{${b}}$`);
     p = p.replace(/\b([uv])_([a-zA-Z0-9])\b/g, (_, a, b) => `$${a}_${b}$`);
     p = p.replace(/\b([uv])\(([a-zA-Z0-9\+\-]+)\)\b/g, (_, a, b) => `$${a}_{${b}}$`);
 

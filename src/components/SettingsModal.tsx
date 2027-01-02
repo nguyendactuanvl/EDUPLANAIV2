@@ -19,6 +19,8 @@ import {
   HelpCircle,
   Edit3,
   Check,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useSubjects } from "../lib/subjects";
 import {
@@ -54,6 +56,7 @@ export function SettingsModal({ isOpen, onClose, defaultTab }: SettingsModalProp
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "success" | "info" | "warn"; text: string } | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [showApiKeyGuide, setShowApiKeyGuide] = useState(false);
 
   const { subjects, addSubject, removeSubject, resetSubjects } = useSubjects();
   const [newSubjectInput, setNewSubjectInput] = useState("");
@@ -562,32 +565,44 @@ export function SettingsModal({ isOpen, onClose, defaultTab }: SettingsModalProp
                 )}
               </div>
 
-              {/* Instructions */}
-              <div className="p-4 bg-emerald-50/70 border border-emerald-100 rounded-xl text-xs text-emerald-900 space-y-1.5">
-                <p className="font-bold flex items-center gap-1.5 text-emerald-800">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  Mẹo sử dụng nhiều API Key miễn phí từ Google AI Studio:
-                </p>
-                <ol className="list-decimal pl-5 space-y-1 text-slate-700">
-                  <li>
-                    Truy cập{" "}
-                    <a
-                      href="https://aistudio.google.com/app/apikey"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-emerald-700 hover:underline font-semibold"
-                    >
-                      aistudio.google.com/app/apikey
-                    </a>{" "}
-                    bằng 2–3 tài khoản Gmail khác nhau để tạo các mã <strong>API Key</strong> miễn phí.
-                  </li>
-                  <li>
-                    Dán toàn bộ các mã Key vào ô bên trên (mỗi dòng 1 key) và bấm <strong>Thêm vào danh sách</strong>.
-                  </li>
-                  <li>
-                    Hệ thống sẽ tự động chia tải xoay vòng (Round-Robin) và tự động nhảy sang Key dự phòng ngay lập tức nếu 1 Key bị chạm hạn mức 429.
-                  </li>
-                </ol>
+              {/* Instructions (collapsed by default) */}
+              <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl text-xs text-emerald-900 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowApiKeyGuide((prev) => !prev)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 font-bold text-emerald-800 hover:bg-emerald-100/60 transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    Mẹo sử dụng nhiều API Key miễn phí từ Google AI Studio
+                  </span>
+                  <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                    <span>{showApiKeyGuide ? "Thu gọn" : "Xem hướng dẫn"}</span>
+                    {showApiKeyGuide ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </span>
+                </button>
+                {showApiKeyGuide && (
+                  <ol className="list-decimal pl-9 pr-4 pb-3.5 pt-1 space-y-1 text-slate-700 border-t border-emerald-100/80">
+                    <li>
+                      Truy cập{" "}
+                      <a
+                        href="https://aistudio.google.com/app/apikey"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-700 hover:underline font-semibold"
+                      >
+                        aistudio.google.com/app/apikey
+                      </a>{" "}
+                      bằng 2–3 tài khoản Gmail khác nhau để tạo các mã <strong>API Key</strong> miễn phí.
+                    </li>
+                    <li>
+                      Dán toàn bộ các mã Key vào ô bên trên (mỗi dòng 1 key) và bấm <strong>Thêm vào danh sách</strong>.
+                    </li>
+                    <li>
+                      Hệ thống sẽ tự động chia tải xoay vòng (Round-Robin) và tự động nhảy sang Key dự phòng ngay lập tức nếu 1 Key bị chạm hạn mức 429.
+                    </li>
+                  </ol>
+                )}
               </div>
             </div>
           )}

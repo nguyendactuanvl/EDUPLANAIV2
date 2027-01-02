@@ -437,8 +437,157 @@ function rehypeStripInterBlockWhitespace() {
   };
 }
 
+const INLINE_WRAPPER_TAGS_HAST = new Set([
+  'u', 'ins', 'b', 'strong', 'em', 'i', 's', 'del', 'mark', 'font', 'small', 'span',
+]);
+const BLOCK_ELEMENT_TAGS_HAST = new Set([
+  'p', 'div', 'table', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'hr', 'blockquote', 'section', 'article', 'pre', 'figure', 'main', 'header', 'footer',
+]);
+
+function hastContainsBlockElement(node: any): boolean {
+  if (!node || !Array.isArray(node.children)) return false;
+  for (const child of node.children) {
+    if (child && child.type === 'element') {
+      const tag = String(child.tagName || '').toLowerCase();
+      if (BLOCK_ELEMENT_TAGS_HAST.has(tag)) return true;
+      if (hastContainsBlockElement(child)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Safety net after rehype-raw (parse5): if an unclosed inline HTML formatting tag
+ * (e.g. unclosed `<u>` or `<em>`) causes the HTML5 Adoption Agency Algorithm to wrap
+ * block elements (`<p>`, `<table>`, `<h2>`, `<div>`...), unwrap that invalid inline
+ * container so underlines/italics never leak across the page and DOCX export never collapses.
+ */
+function rehypeUnwrapInlineWrappingBlocks() {
+  return (tree: any) => {
+    const unwrapChildren = (node: any) => {
+      if (!node || !Array.isArray(node.children)) return;
+      const nextChildren: any[] = [];
+      for (const child of node.children) {
+        unwrapChildren(child);
+        if (
+          child &&
+          child.type === 'element' &&
+          INLINE_WRAPPER_TAGS_HAST.has(String(child.tagName || '').toLowerCase()) &&
+          hastContainsBlockElement(child)
+        ) {
+          if (Array.isArray(child.children)) {
+            nextChildren.push(...child.children);
+          }
+        } else {
+          nextChildren.push(child);
+        }
+      }
+      node.children = nextChildren;
+    };
+    unwrapChildren(tree);
+  };
+}
+
+/**
+ * Balances or removes unclosed inline HTML formatting tags within each non-table paragraph chunk
+ * so an unclosed `<u>`, `<em>`, `<strong>`, etc. from OCR/AI output can never bleed into
+ * subsequent paragraphs or wrap block-level Markdown structures in rehype-raw.
+ */
+export function balanceInlineHtmlTagsPerBlock(md: string): string {
+  if (!md || !/<\/?(?:u|ins|b|strong|em|i|s|del|mark|font|sup|sub|span)\b/i.test(md)) {
+    return md;
+  }
+  const protectedChunks: string[] = [];
+  const mask = (m: string) => {
+    const idx = protectedChunks.length;
+    protectedChunks.push(m);
+    return `\uE03A${idx}\uE03B`;
+  };
+  // Protect code fences, HTML tables, SVGs, and LaTeX math blocks
+  let safe = md.replace(
+    /```[\s\S]*?```|<table\b[\s\S]*?<\/table>|<svg\b[\s\S]*?<\/svg>|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/gi,
+    mask
+  );
+
+  const INLINE_TAG_RE = /<(\/?)(u|ins|b|strong|em|i|s|del|mark|font|sup|sub|span)\b[^>]*>/gi;
+  const blocks = safe.split(/(\n[ \t]*\n+)/);
+  const fixedBlocks = blocks.map((chunk, idx) => {
+    if (idx % 2 === 1 || !chunk.includes('<')) return chunk;
+    const tokens: Array<{ start: number; end: number; isClose: boolean; tag: string; raw: string }> = [];
+    INLINE_TAG_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = INLINE_TAG_RE.exec(chunk)) !== null) {
+      if (/\/>\s*$/.test(m[0])) continue;
+      tokens.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        isClose: m[1] === '/',
+        tag: m[2].toLowerCase(),
+        raw: m[0],
+      });
+    }
+    if (tokens.length === 0) return chunk;
+
+    const stack: Array<{ tokenIdx: number; tag: string }> = [];
+    const removeTokenIdxs = new Set<number>();
+    for (let i = 0; i < tokens.length; i++) {
+      const tk = tokens[i];
+      if (!tk.isClose) {
+        stack.push({ tokenIdx: i, tag: tk.tag });
+      } else {
+        let matchPos = -1;
+        for (let s = stack.length - 1; s >= 0; s--) {
+          if (stack[s].tag === tk.tag) {
+            matchPos = s;
+            break;
+          }
+        }
+        if (matchPos === -1) {
+          removeTokenIdxs.add(i);
+        } else {
+          stack.splice(matchPos, 1);
+        }
+      }
+    }
+
+    const closingTail: string[] = [];
+    for (let s = stack.length - 1; s >= 0; s--) {
+      const unclosed = stack[s];
+      if (unclosed.tag === 'u' || unclosed.tag === 'ins') {
+        // Unclosed <u> / <ins> is an OCR/HTML defect -> remove the opening tag so no stray underline appears
+        removeTokenIdxs.add(unclosed.tokenIdx);
+      } else {
+        closingTail.push(`</${unclosed.tag}>`);
+      }
+    }
+
+    if (removeTokenIdxs.size === 0 && closingTail.length === 0) return chunk;
+    let rebuilt = '';
+    let cursor = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      if (!removeTokenIdxs.has(i)) continue;
+      rebuilt += chunk.slice(cursor, tokens[i].start);
+      cursor = tokens[i].end;
+    }
+    rebuilt += chunk.slice(cursor);
+    if (closingTail.length > 0) {
+      rebuilt += closingTail.join('');
+    }
+    return rebuilt;
+  });
+
+  safe = fixedBlocks.join('');
+  return safe.replace(/\uE03A(\d+)\uE03B/g, (_m, idx) => protectedChunks[Number(idx)] || '');
+}
+
 const MARKDOWN_REMARK_PLUGINS = [remarkMath, remarkGfm];
-const MARKDOWN_REHYPE_PLUGINS = [rehypeRaw, rehypeStripInterBlockWhitespace, rehypeSanitizeEventHandlers];
+const MARKDOWN_REHYPE_PLUGINS = [
+  rehypeRaw,
+  rehypeUnwrapInlineWrappingBlocks,
+  rehypeStripInterBlockWhitespace,
+  rehypeSanitizeEventHandlers,
+];
 
 const markdownCodeRenderer = ({ children, className, ...props }: any) => {
   const codeStr = String(children || '').replace(/\n$/, '');
@@ -965,10 +1114,14 @@ export const MarkdownRenderer = React.memo(({
       });
       res = res
         .replace(/^[ \t]*\\+[ \t]*$/gm, '')
+        .replace(/^[ \t]*\*{2,3}[ \t]*$/gm, '')
         .replace(/^[ \t]*\\+(?=(?:[-–—=*~·•]\s*){2,}H[Ếế]T)/gmi, '')
         .replace(/([^\s\\])[ \t]*\\[ \t]*$/gm, '$1');
       res = res.replace(/\uE038(\d+)\uE039/g, (_m, idx) => savedBlocks[Number(idx)] || '');
     }
+
+    // Balance/remove unclosed inline HTML tags (such as unclosed <u>) before rehype-raw parses blocks
+    res = balanceInlineHtmlTagsPerBlock(res);
 
     // 1. Chuyển đổi trực tiếp các BẢNG BIẾN THIÊN (BBT) Markdown table sang <svg-wrapper>
     // (Bỏ qua khi disableAutoBbtSvg = true, ví dụ ở chức năng PDF sang Word để giữ nguyên ảnh gốc 100%)

@@ -6,7 +6,9 @@ export type AiDocTemplateId =
   | "worksheet_modern"
   | "study_guide_outline"
   | "solution_key_academic"
-  | "compact_two_col";
+  | "compact_two_col"
+  | "strong_group"
+  | "btn_group";
 
 export type SolutionDisplayMode = "inline" | "move_end" | "hide";
 
@@ -18,13 +20,33 @@ export interface AiDocTemplateConfig {
   idealFor: string;
   accentHex: string;
   tintBgClass: string;
-  headerStyle: "admin_two_col" | "bw_classic" | "worksheet_band" | "outline_banner" | "solution_bar";
+  headerStyle:
+    | "admin_two_col"
+    | "bw_classic"
+    | "worksheet_band"
+    | "outline_banner"
+    | "solution_bar"
+    | "strong_group"
+    | "btn_group";
   paperFontClass: string;
   defaultColumns: 1 | 2;
   showStudentBoxDefault: boolean;
   showEndMarkerDefault: boolean;
   headingAccentColor: string;
   borderColorHex: string;
+  /** Style tokens for body & Word export fidelity */
+  questionLabelColor: string;
+  questionPunctuation: "." | ":";
+  numberingMode: "preserve" | "reset_per_part" | "continuous";
+  partHeadingColor: string;
+  partHeadingUnderline: boolean;
+  optionLabelColor: string;
+  tfLabelColor: string;
+  solutionHeadingCentered: boolean;
+  solutionHeadingColor: string;
+  solutionTfFormat: "plain" | "green_paren";
+  fbCreditAlign: "left" | "right";
+  hangingIndent: boolean;
 }
 
 export interface AiDocMetadata {
@@ -49,6 +71,7 @@ export interface AiBeautifyOptions {
   solutionMode: SolutionDisplayMode;
   autoBoldLabels: boolean;
   compactEmptyLines: boolean;
+  stripTables: boolean;
 }
 
 export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
@@ -57,7 +80,7 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     name: "Đề thi chuẩn GDPT 2018",
     shortTag: "Chuẩn Sở / THPT",
     description:
-      "Quốc hiệu 2 cột chuẩn hành chính, khung mã đề, hộp thông tin thí sinh và phân tách 3–4 phần sắc nét.",
+      "Quốc hiệu 2 cột chuẩn hành chính, khung mã đề, hộp thông tin thí sinh, tự chia lưới A/B/C/D gọn đẹp và phân tách 3–4 phần sắc nét.",
     idealFor: "Đề kiểm tra giữa kì, cuối kì, thi thử THPT",
     accentHex: "#1E3A8A",
     tintBgClass: "bg-blue-50/70 dark:bg-blue-950/30",
@@ -68,13 +91,83 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: true,
     headingAccentColor: "#1E3A8A",
     borderColorHex: "#1E3A8A",
+    questionLabelColor: "#0F172A",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#1E3A8A",
+    partHeadingUnderline: false,
+    optionLabelColor: "#0F172A",
+    tfLabelColor: "#0F172A",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#1E3A8A",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
+  },
+  {
+    id: "strong_group",
+    name: "Mẫu 1: Nhóm Strong",
+    shortTag: "Nhóm Strong",
+    description:
+      "Chuẩn trình bày nhóm Strong: tiêu đề đen đậm căn giữa, PHẦN và Câu 1: màu xanh dương đậm (đánh lại từ Câu 1 mỗi phần), A. B. C. D. xanh đậm xếp lưới ngang, Lời giải căn giữa.",
+    idealFor: "Đề thi & ngân hàng đề nhóm Strong kèm lời giải chi tiết",
+    accentHex: "#0000CC",
+    tintBgClass: "bg-blue-50/80 dark:bg-blue-950/35",
+    headerStyle: "strong_group",
+    paperFontClass: "font-serif",
+    defaultColumns: 1,
+    showStudentBoxDefault: false,
+    showEndMarkerDefault: false,
+    headingAccentColor: "#0000CC",
+    borderColorHex: "#0000CC",
+    questionLabelColor: "#0000CC",
+    questionPunctuation: ":",
+    numberingMode: "reset_per_part",
+    partHeadingColor: "#0000CC",
+    partHeadingUnderline: false,
+    optionLabelColor: "#0000CC",
+    tfLabelColor: "#000000",
+    solutionHeadingCentered: true,
+    solutionHeadingColor: "#0000CC",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: true,
+  },
+  {
+    id: "btn_group",
+    name: "Mẫu 2: Nhóm BTN",
+    shortTag: "BTN Group",
+    description:
+      "Chuẩn trình bày nhóm BTN Group: tiêu đề đen đậm căn giữa, PHẦN xanh đậm gạch chân, Câu 1. xanh dương đánh số liên tục xuyên suốt các phần, ý a)–d) xanh đậm, (a) Đúng/Sai xanh lá.",
+    idealFor: "Đề biên soạn nhóm BTN Group, đề đánh số liên tục 1–21+",
+    accentHex: "#0000CC",
+    tintBgClass: "bg-sky-50/80 dark:bg-sky-950/35",
+    headerStyle: "btn_group",
+    paperFontClass: "font-serif",
+    defaultColumns: 1,
+    showStudentBoxDefault: false,
+    showEndMarkerDefault: false,
+    headingAccentColor: "#0000CC",
+    borderColorHex: "#0000CC",
+    questionLabelColor: "#0000CC",
+    questionPunctuation: ".",
+    numberingMode: "continuous",
+    partHeadingColor: "#0000CC",
+    partHeadingUnderline: true,
+    optionLabelColor: "#0000CC",
+    tfLabelColor: "#0000CC",
+    solutionHeadingCentered: true,
+    solutionHeadingColor: "#0000CC",
+    solutionTfFormat: "green_paren",
+    fbCreditAlign: "left",
+    hangingIndent: true,
   },
   {
     id: "exam_classic_bw",
     name: "Đề in Đen Trắng chuẩn Photo",
     shortTag: "Tiết kiệm mực",
     description:
-      "Trình bày đơn sắc Times New Roman cổ điển, tương phản cao, tối ưu 100% khi in ấn và photocopy số lượng lớn.",
+      "Trình bày đơn sắc Times New Roman cổ điển, tương phản cao, xếp lưới phương án gọn gàng, tối ưu 100% khi in ấn và photocopy số lượng lớn.",
     idealFor: "Kiểm tra 15 phút, 45 phút, in phát lớp",
     accentHex: "#111827",
     tintBgClass: "bg-slate-100/80 dark:bg-slate-800/40",
@@ -85,6 +178,18 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: true,
     headingAccentColor: "#111827",
     borderColorHex: "#111827",
+    questionLabelColor: "#111827",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#111827",
+    partHeadingUnderline: false,
+    optionLabelColor: "#111827",
+    tfLabelColor: "#111827",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#111827",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
   },
   {
     id: "worksheet_modern",
@@ -102,6 +207,18 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: false,
     headingAccentColor: "#065F46",
     borderColorHex: "#059669",
+    questionLabelColor: "#065F46",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#065F46",
+    partHeadingUnderline: false,
+    optionLabelColor: "#065F46",
+    tfLabelColor: "#065F46",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#047857",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
   },
   {
     id: "study_guide_outline",
@@ -119,6 +236,18 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: false,
     headingAccentColor: "#3730A3",
     borderColorHex: "#4338CA",
+    questionLabelColor: "#3730A3",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#3730A3",
+    partHeadingUnderline: false,
+    optionLabelColor: "#312E81",
+    tfLabelColor: "#312E81",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#3730A3",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
   },
   {
     id: "solution_key_academic",
@@ -136,6 +265,18 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: true,
     headingAccentColor: "#92400E",
     borderColorHex: "#B45309",
+    questionLabelColor: "#92400E",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#92400E",
+    partHeadingUnderline: false,
+    optionLabelColor: "#92400E",
+    tfLabelColor: "#92400E",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#B45309",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
   },
   {
     id: "compact_two_col",
@@ -153,6 +294,18 @@ export const AI_DOC_TEMPLATES: AiDocTemplateConfig[] = [
     showEndMarkerDefault: true,
     headingAccentColor: "#0F766E",
     borderColorHex: "#0F766E",
+    questionLabelColor: "#0F172A",
+    questionPunctuation: ".",
+    numberingMode: "preserve",
+    partHeadingColor: "#0F766E",
+    partHeadingUnderline: false,
+    optionLabelColor: "#0F172A",
+    tfLabelColor: "#0F172A",
+    solutionHeadingCentered: false,
+    solutionHeadingColor: "#0F766E",
+    solutionTfFormat: "plain",
+    fbCreditAlign: "right",
+    hangingIndent: false,
   },
 ];
 
@@ -185,6 +338,7 @@ export const DEFAULT_BEAUTIFY_OPTIONS: AiBeautifyOptions = {
   solutionMode: "inline",
   autoBoldLabels: true,
   compactEmptyLines: true,
+  stripTables: false,
 };
 
 export const SAMPLE_MESSY_AI_DOCUMENT = `Chắc chắn rồi! Dưới đây là đề kiểm tra Toán 12 theo cấu trúc GDPT 2018 mà tôi đã soạn giúp bạn. Bạn có thể copy trực tiếp để sử dụng nhé!

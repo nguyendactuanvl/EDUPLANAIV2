@@ -350,6 +350,34 @@ const cleanAndNormalizePageMarkdown = (rawText: string): string => {
   text = text.replace(/([^\n])(PHẦN\s+[IVX]+[\.\:\s])/g, '$1\n\n$2');
   text = normalizeMathText(normalizeOcrChoicesAndFormatting(text));
 
+  // Strip stray standalone ** / *** lines and clean unclosed or decorative <u> tags outside HTML tables
+  {
+    const postMathProtected: string[] = [];
+    text = text.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, (m) => {
+      const idx = postMathProtected.length;
+      postMathProtected.push(m);
+      return `\uE028${encodePuaNum(idx)}\uE029`;
+    });
+    // Strip ugly <u>...</u> wrapping headings/instructions (PHẦN, Lưu ý, Câu, Bài) or unclosed <u> outside tables
+    const keptShortUnderlines: string[] = [];
+    text = text
+      .replace(/<u\b[^>]*>([\s\S]*?)<\/u>/gi, (_m, inner) => {
+        const plain = String(inner || '').replace(/<[^>]+>/g, '').trim();
+        // Keep short legitimate answer-key underlines like <u>a)</u> or <u>A.</u>, unwrap long/heading underlines
+        if (plain.length <= 6 && /^(?:\*?[A-Da-d][\.\:\)]?)$/.test(plain)) {
+          const idx = keptShortUnderlines.length;
+          keptShortUnderlines.push(`<u>${inner}</u>`);
+          return `\uE02A${encodePuaNum(idx)}\uE02B`;
+        }
+        return inner;
+      })
+      .replace(/<\/?u\b[^>]*>/gi, '')
+      .replace(/\uE02A([\uE200-\uE209]+)\uE02B/g, (_m, enc) => keptShortUnderlines[decodePuaNum(enc)] || '')
+      .replace(/^[ \t]*\*{2,3}[ \t]*$/gm, '')
+      .replace(/\n{3,}/g, '\n\n');
+    text = text.replace(/\uE028([\uE200-\uE209]+)\uE029/g, (_m, enc) => postMathProtected[decodePuaNum(enc)] || '');
+  }
+
   text = text.replace(/\uE024([\uE200-\uE209]+)\uE025/g, (_m, enc) => htmlTableTokens[decodePuaNum(enc)] || '');
   text = text.replace(/\uE022([\uE200-\uE209]+)\uE023/g, (_m, enc) => mediaTokens[decodePuaNum(enc)] || '');
   text = text.replace(/\uE020([\uE200-\uE209]+)\uE021/g, (_m, enc) => cropTokens[decodePuaNum(enc)] || '');

@@ -6223,9 +6223,13 @@ HS05 - Hoàng Văn Em`);
             </div>
             
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
-              <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-900 space-y-1.5 leading-relaxed">
-                <p className="font-bold">💡 Hướng dẫn kết nối Google Sheets nhận điểm:</p>
-                <ol className="list-decimal pl-4 space-y-1">
+              <details className="group bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-900 leading-relaxed overflow-hidden">
+                <summary className="px-3.5 py-2.5 font-bold cursor-pointer select-none flex items-center justify-between hover:bg-blue-100/60 transition-colors list-none">
+                  <span>💡 Hướng dẫn kết nối Google Sheets nhận điểm</span>
+                  <span className="text-[11px] font-semibold text-blue-700 group-open:hidden">Xem hướng dẫn ▾</span>
+                  <span className="text-[11px] font-semibold text-blue-700 hidden group-open:inline">Thu gọn ▴</span>
+                </summary>
+                <ol className="list-decimal pl-8 pr-3.5 pb-3 pt-1.5 space-y-1 border-t border-blue-100">
                   <li>Tạo một file <strong>Google Sheets (Trang tính)</strong> mới trên Google Drive của bạn.</li>
                   <li>Nhấn mục <strong>Tiện ích mở rộng (Extensions)</strong> &gt; Chọn <strong>Apps Script</strong>.</li>
                   <li>Xóa mọi đoạn code có sẵn, dán toàn bộ đoạn code mẫu dưới đây vào.</li>
@@ -6237,7 +6241,7 @@ HS05 - Hoàng Văn Em`);
                   </ul>
                   <li>Nhấn Triển khai, cấp quyền truy cập tài khoản, sau đó copy mã <strong>URL Ứng dụng web</strong> nhận được dán vào ô cấu hình của app.</li>
                 </ol>
-              </div>
+              </details>
 
               <div className="relative">
                 <pre className="bg-slate-950 text-slate-100 rounded-xl p-4 text-xs font-mono overflow-x-auto leading-relaxed max-h-[300px]">

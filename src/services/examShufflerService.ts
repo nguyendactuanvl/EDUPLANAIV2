@@ -307,6 +307,85 @@ function ommlNodeToLatex(node: any): string {
       const cleanBase = base.replace(/^\\?lim\b/i, '\\lim');
       return `${cleanBase}_{${lim}}`;
     }
+    case 'limUpp': { // <m:limUpp> -> \overset{lim}{base}
+      let base = '';
+      let lim = '';
+      for (const child of node.children) {
+        const cTag = child.localName || child.nodeName.replace(/^.*:/, '');
+        if (cTag === 'e') base = ommlNodeToLatex(child).trim();
+        else if (cTag === 'lim') lim = ommlNodeToLatex(child).trim();
+      }
+      return `\\overset{${lim}}{${base}}`;
+    }
+    case 'nary': { // <m:nary> -> \int / \sum / \prod
+      let chr = '∫';
+      let sub = '';
+      let sup = '';
+      let e = '';
+      for (const child of node.children) {
+        const cTag = child.localName || child.nodeName.replace(/^.*:/, '');
+        if (cTag === 'naryPr') {
+          for (const pChild of child.children) {
+            const pcTag = pChild.localName || pChild.nodeName.replace(/^.*:/, '');
+            if (pcTag === 'chr') {
+              chr = pChild.getAttribute('m:val') ?? pChild.getAttribute('val') ?? chr;
+            }
+          }
+        } else if (cTag === 'sub') sub = ommlNodeToLatex(child).trim();
+        else if (cTag === 'sup') sup = ommlNodeToLatex(child).trim();
+        else if (cTag === 'e') e = ommlNodeToLatex(child).trim();
+      }
+      const opMap: Record<string, string> = {
+        '∫': '\\int',
+        '∬': '\\iint',
+        '∭': '\\iiint',
+        '∮': '\\oint',
+        '∑': '\\sum',
+        '∏': '\\prod',
+        '⋃': '\\bigcup',
+        '⋂': '\\bigcap',
+      };
+      const op = opMap[chr] || '\\int';
+      return `${op}${sub ? `_{${sub}}` : ''}${sup ? `^{${sup}}` : ''} ${e}`;
+    }
+    case 'acc': { // <m:acc> -> \vec / \widehat / \overline
+      let chr = '';
+      let e = '';
+      for (const child of node.children) {
+        const cTag = child.localName || child.nodeName.replace(/^.*:/, '');
+        if (cTag === 'accPr') {
+          for (const pChild of child.children) {
+            const pcTag = pChild.localName || pChild.nodeName.replace(/^.*:/, '');
+            if (pcTag === 'chr') {
+              chr = pChild.getAttribute('m:val') ?? pChild.getAttribute('val') ?? '';
+            }
+          }
+        } else if (cTag === 'e') e = ommlNodeToLatex(child).trim();
+      }
+      let cmd = '\\widehat';
+      if (chr === '\u20D7' || chr === '→' || chr === '⃗') cmd = '\\vec';
+      else if (chr === '\u0304' || chr === '¯' || chr === '‾') cmd = '\\overline';
+      else if (chr === '\u0303' || chr === '~' || chr === '˜') cmd = '\\widetilde';
+      else if (chr === '\u0307' || chr === '˙') cmd = '\\dot';
+      else if (chr === '\u0308' || chr === '¨') cmd = '\\ddot';
+      return `${cmd}{${e}}`;
+    }
+    case 'bar': { // <m:bar> -> \overline / \underline
+      let pos = 'top';
+      let e = '';
+      for (const child of node.children) {
+        const cTag = child.localName || child.nodeName.replace(/^.*:/, '');
+        if (cTag === 'barPr') {
+          for (const pChild of child.children) {
+            const pcTag = pChild.localName || pChild.nodeName.replace(/^.*:/, '');
+            if (pcTag === 'pos') {
+              pos = pChild.getAttribute('m:val') ?? pChild.getAttribute('val') ?? 'top';
+            }
+          }
+        } else if (cTag === 'e') e = ommlNodeToLatex(child).trim();
+      }
+      return pos === 'bot' ? `\\underline{${e}}` : `\\overline{${e}}`;
+    }
     case 'func': { // <m:func> -> funcName e
       let fName = '';
       let e = '';
@@ -540,13 +619,19 @@ async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<Docx
     const mtResult = await replaceMathTypeObjectsInDocxXml(zip, xml);
     xml = mtResult.xml;
 
+    const escapeXmlText = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
     // 1. Chuyển đổi khối OMML đoạn văn <m:oMathPara>
     if (xml.includes('<m:oMathPara')) {
       xml = xml.replace(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/gi, (match) => {
         const latex = ommlXmlToLatex(match);
         if (!latex) return match;
         const cleanLatex = wrapFractionAndNegativePowers(latex.trim().replace(/^\$+|\$+$/g, '').trim());
-        return `<w:r><w:t xml:space="preserve"> $${cleanLatex}$ </w:t></w:r>`;
+        return `<w:r><w:t xml:space="preserve"> $${escapeXmlText(cleanLatex)}$ </w:t></w:r>`;
       });
     }
 
@@ -556,7 +641,7 @@ async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<Docx
         const latex = ommlXmlToLatex(match);
         if (!latex) return match;
         const cleanLatex = wrapFractionAndNegativePowers(latex.trim().replace(/^\$+|\$+$/g, '').trim());
-        return `<w:r><w:t xml:space="preserve"> $${cleanLatex}$ </w:t></w:r>`;
+        return `<w:r><w:t xml:space="preserve"> $${escapeXmlText(cleanLatex)}$ </w:t></w:r>`;
       });
     }
 
@@ -564,7 +649,7 @@ async function preprocessDocxMathAndOmml(arrayBuffer: ArrayBuffer): Promise<Docx
     if (xml.includes('Equation.3') || xml.includes('supportFields')) {
       xml = xml.replace(/<!--\[if\s+supportFields\]>[\s\S]*?EQ\s+([^<]+)[\s\S]*?<!\[endif\]-->/gi, (_, eq) => {
         const cleanEq = wrapFractionAndNegativePowers(eq.trim().replace(/^\$+|\$+$/g, '').trim());
-        return `<w:r><w:t xml:space="preserve"> $${cleanEq}$ </w:t></w:r>`;
+        return `<w:r><w:t xml:space="preserve"> $${escapeXmlText(cleanEq)}$ </w:t></w:r>`;
       });
     }
 
@@ -845,7 +930,7 @@ export async function parseDocxToShufflerExam(arrayBuffer: ArrayBuffer): Promise
  */
 export async function parsePdfToShufflerExam(
   arrayBuffer: ArrayBuffer,
-  options?: { onProgress?: (status: string) => void }
+  options?: { onProgress?: (status: string) => void; preferCropStatTables?: boolean }
 ): Promise<ShufflerExam> {
   const pdfExtracted = await extractPdfContentForShuffler(arrayBuffer, options);
   const tableMatches = pdfExtracted.content.match(/<table[\s\S]*?<\/table>/gi) || [];
@@ -965,8 +1050,68 @@ function parseStructuredContentToExam(
     return `\n[[SHORT_ANSWER_KEY: ${keyVal.trim()}]]\n`;
   });
 
-  // Pre-process HTML tags into text lines
-  let text = content
+  // Pre-process HTML tables BEFORE converting </p> to \n so cells containing <p> never break a row across lines.
+  // - Pure MCQ option layout tables (A. | B. | C. | D.) unpack cleanly onto separate option lines.
+  // - Real data / statistical / frequency / answer tables become crisp single-line-per-row Markdown tables.
+  const preprocessedTables = content.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (fullTable, tableInner: string) => {
+    const trMatches = Array.from(tableInner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi));
+    if (trMatches.length === 0) return '\n';
+    const matrix: string[][] = [];
+    for (const tr of trMatches) {
+      const cells = Array.from(tr[1].matchAll(/<(?:td|th)\b[^>]*>([\s\S]*?)<\/(?:td|th)>/gi)).map(
+        (cm) =>
+          cm[1]
+            .replace(/<br\s*\/?>/gi, ' ')
+            .replace(/<\/(?:p|div)>/gi, ' ')
+            .replace(/<\/?(?:[a-zA-Z][a-zA-Z0-9]*|!--[\s\S]*?--)(?:\s+[^>]*)?>/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+      );
+      if (cells.some(Boolean)) matrix.push(cells);
+    }
+    if (matrix.length === 0) return '\n';
+
+    const flatCells = matrix.flat().filter(Boolean);
+    const isMcqOptionTable =
+      flatCells.length >= 2 &&
+      flatCells.filter((c) => /^\*?\s*[A-D]\s*[.:)]\s*/.test(c)).length >= 2;
+    if (isMcqOptionTable) {
+      // Unpack paired cells ("*A." | "$x=1$") or combined cells ("*A. $x=1$") onto clean lines
+      const unpacked: string[] = [];
+      for (const row of matrix) {
+        let c = 0;
+        while (c < row.length) {
+          const cell = row[c];
+          if (/^\*?\s*[A-D]\s*[.:)]$/.test(cell) && c + 1 < row.length && row[c + 1]) {
+            unpacked.push(`${cell} ${row[c + 1]}`);
+            c += 2;
+          } else {
+            if (cell) unpacked.push(cell);
+            c++;
+          }
+        }
+      }
+      return `\n${unpacked.join('\n')}\n`;
+    }
+
+    const colCount = Math.max(...matrix.map((r) => r.length));
+    if (matrix.length >= 2 && colCount >= 2) {
+      const padded = matrix.map((r) => {
+        const copy = [...r];
+        while (copy.length < colCount) copy.push('');
+        return copy.map((c) => c.replace(/\|/g, '\\|'));
+      });
+      const header = `| ${padded[0].join(' | ')} |`;
+      const sep = `| ${padded[0].map((_, idx) => (idx === 0 ? '---' : ':---:')).join(' | ')} |`;
+      const body = padded.slice(1).map((r) => `| ${r.join(' | ')} |`);
+      return `\n\n${header}\n${sep}\n${body.join('\n')}\n\n`;
+    }
+
+    return `\n${matrix.map((r) => r.join(' | ')).join('\n')}\n`;
+  });
+
+  // Pre-process remaining HTML tags into text lines
+  let text = preprocessedTables
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n')
     .replace(/<\/div>/gi, '\n')

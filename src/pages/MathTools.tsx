@@ -835,136 +835,136 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             </div>
           </div>
 
-          {/* Sub-system Navigation Tabs (Hiển thị đầy đủ trên màn hình lớn, vuốt ngang trên mobile) */}
-          <div className="flex overflow-x-auto sm:flex-wrap no-scrollbar items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 gap-1 w-full">
+          {/* Sub-system Navigation Tabs (Hiển thị nổi bật, dễ nhận diện trên mọi màn hình) */}
+          <div className="flex overflow-x-auto sm:flex-wrap no-scrollbar items-center bg-slate-100/95 p-1.5 rounded-xl border border-slate-200 gap-1.5 w-full">
             <button
               onClick={() => setMainSubsystem("graphing")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "graphing"
-                  ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-600 shadow-sm shadow-blue-600/25"
+                  : "bg-white text-blue-800 border-blue-200 hover:border-blue-400 hover:bg-blue-50 shadow-2xs"
               )}
             >
-              <Compass className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>1. Hỗ trợ Vẽ hình & KSHS</span>
+              <Compass className={cn("w-4 h-4 shrink-0", mainSubsystem === "graphing" ? "text-white" : "text-blue-600")} />
+              <span>1. Hỗ trợ Vẽ hình &amp; KSHS (12→6)</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("integral_calculus")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "integral_calculus"
-                  ? "bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/25"
+                  : "bg-white text-emerald-800 border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50 shadow-2xs"
               )}
             >
-              <Sigma className="w-4 h-4 text-emerald-600 shrink-0" />
+              <Sigma className={cn("w-4 h-4 shrink-0", mainSubsystem === "integral_calculus" ? "text-white" : "text-emerald-600")} />
               <span>2. ∫ Nguyên hàm - Tích phân 12</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("probability_tree")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "probability_tree"
-                  ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-600/25"
+                  : "bg-white text-indigo-800 border-indigo-200 hover:border-indigo-400 hover:bg-indigo-50 shadow-2xs"
               )}
             >
-              <GitFork className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>3. Sơ đồ cây Xác suất (10–11–12)</span>
+              <GitFork className={cn("w-4 h-4 shrink-0", mainSubsystem === "probability_tree" ? "text-white" : "text-indigo-600")} />
+              <span>3. Sơ đồ cây Xác suất (12–11–10)</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("limits_continuity")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "limits_continuity"
-                  ? "bg-white text-teal-700 shadow-xs ring-1 ring-teal-300"
-                  : "text-teal-800 bg-teal-50/70 hover:text-teal-950 hover:bg-teal-100/80 ring-1 ring-teal-200/70"
+                  ? "bg-teal-600 text-white border-teal-600 shadow-sm shadow-teal-600/25"
+                  : "bg-white text-teal-800 border-teal-200 hover:border-teal-400 hover:bg-teal-50 shadow-2xs"
               )}
             >
-              <Activity className="w-4 h-4 text-teal-600 shrink-0" />
+              <Activity className={cn("w-4 h-4 shrink-0", mainSubsystem === "limits_continuity" ? "text-white" : "text-teal-600")} />
               <span>4. Giới hạn &amp; Hàm số liên tục (Toán 11)</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("svg_ai")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "svg_ai"
-                  ? "bg-white text-amber-800 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-amber-600 text-white border-amber-600 shadow-sm shadow-amber-600/25"
+                  : "bg-white text-amber-800 border-amber-200 hover:border-amber-400 hover:bg-amber-50 shadow-2xs"
               )}
             >
-              <Sparkles className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
+              <Sparkles className={cn("w-4 h-4 shrink-0", mainSubsystem === "svg_ai" ? "text-white" : "text-amber-500")} />
               <span>5. Vẽ mô phỏng (AI)</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("bbt_ai")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "bbt_ai"
-                  ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-violet-600 text-white border-violet-600 shadow-sm shadow-violet-600/25"
+                  : "bg-white text-violet-800 border-violet-200 hover:border-violet-400 hover:bg-violet-50 shadow-2xs"
               )}
             >
-              <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+              <Sparkles className={cn("w-4 h-4 shrink-0", mainSubsystem === "bbt_ai" ? "text-white" : "text-violet-600")} />
               <span>6. BBT AI</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("statistics")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "statistics"
-                  ? "bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-emerald-700 text-white border-emerald-700 shadow-sm shadow-emerald-700/25"
+                  : "bg-white text-emerald-900 border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50 shadow-2xs"
               )}
             >
-              <BarChart3 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>7. Thống kê 10-11-12</span>
+              <BarChart3 className={cn("w-4 h-4 shrink-0", mainSubsystem === "statistics" ? "text-white" : "text-emerald-600")} />
+              <span>7. Thống kê 12–11–10</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("vectors")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "vectors"
-                  ? "bg-white text-purple-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-purple-600 text-white border-purple-600 shadow-sm shadow-purple-600/25"
+                  : "bg-white text-purple-800 border-purple-200 hover:border-purple-400 hover:bg-purple-50 shadow-2xs"
               )}
             >
-              <Compass className="w-4 h-4 text-purple-600 shrink-0" />
+              <Compass className={cn("w-4 h-4 shrink-0", mainSubsystem === "vectors" ? "text-white" : "text-purple-600")} />
               <span>8. Minh họa Toán 10</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("math_fixer")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "math_fixer"
-                  ? "bg-white text-amber-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-orange-600 text-white border-orange-600 shadow-sm shadow-orange-600/25"
+                  : "bg-white text-orange-800 border-orange-200 hover:border-orange-400 hover:bg-orange-50 shadow-2xs"
               )}
             >
-              <Wand2 className="w-4 h-4 text-amber-600 shrink-0" />
+              <Wand2 className={cn("w-4 h-4 shrink-0", mainSubsystem === "math_fixer" ? "text-white" : "text-orange-600")} />
               <span>9. ⚡ Sửa lỗi Toán 1-Click</span>
             </button>
 
             <button
               onClick={() => setMainSubsystem("reproduce_image")}
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap border",
                 mainSubsystem === "reproduce_image"
-                  ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/60"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                  ? "bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-600/25"
+                  : "bg-white text-sky-800 border-sky-200 hover:border-sky-400 hover:bg-sky-50 shadow-2xs"
               )}
             >
-              <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>10. 📸 Vẽ lại hình theo ảnh & Mô hình 3D</span>
+              <Sparkles className={cn("w-4 h-4 shrink-0", mainSubsystem === "reproduce_image" ? "text-white" : "text-sky-600")} />
+              <span>10. 📸 Vẽ lại hình theo ảnh &amp; Mô hình 3D</span>
             </button>
           </div>
         </div>
@@ -983,6 +983,13 @@ $$s = \\sqrt{s^2} = \\sqrt{${round(variance, 4)}} \\approx ${round(stdDev, 4)} \
             </p>
           </div>
           <div className="flex overflow-x-auto no-scrollbar items-center gap-2 pb-0.5 sm:pb-0">
+            <button
+              onClick={() => setMainSubsystem("graphing")}
+              className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-blue-400/50 shrink-0 whitespace-nowrap"
+              title="Mở Hỗ trợ Vẽ hình & KSHS từ Lớp 12 đến Lớp 6"
+            >
+              <Compass className="w-3.5 h-3.5 text-white shrink-0" /> Vẽ hình &amp; KSHS (12→6)
+            </button>
             <button
               onClick={() => setMainSubsystem("limits_continuity")}
               className="px-3 py-1.5 bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 active:scale-98 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer border border-teal-400/50 shrink-0 whitespace-nowrap"

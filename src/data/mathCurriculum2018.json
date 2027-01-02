@@ -1,0 +1,509 @@
+{
+  "meta": {
+    "curriculum": "GDPT 2018",
+    "subject": "Toán học",
+    "subjectCode": "TOAN",
+    "version": "1.0",
+    "cognitiveLevels": [
+      {
+        "code": "NB",
+        "name": "Nhận biết"
+      },
+      {
+        "code": "TH",
+        "name": "Thông hiểu"
+      },
+      {
+        "code": "VD",
+        "name": "Vận dụng"
+      },
+      {
+        "code": "VDC",
+        "name": "Vận dụng cao"
+      }
+    ]
+  },
+  "grades": [
+    {
+      "grade": 10,
+      "gradeId": "G10",
+      "gradeName": "Toán lớp 10",
+      "topics": [
+        {
+          "id": "G10_T01",
+          "order": 1,
+          "name": "Mệnh đề và Tập hợp",
+          "types": [
+            {
+              "id": "G10_T01_D01",
+              "name": "Mệnh đề, mệnh đề phủ định, mệnh đề kéo theo, tương đương, chứa lượng từ (∀, ∃)"
+            },
+            {
+              "id": "G10_T01_D02",
+              "name": "Tập hợp và các phép toán trên tập hợp (giao, hợp, hiệu, phần bù)"
+            },
+            {
+              "id": "G10_T01_D03",
+              "name": "Bài toán thực tế dùng biểu đồ Ven"
+            }
+          ]
+        },
+        {
+          "id": "G10_T02",
+          "order": 2,
+          "name": "Bất phương trình và Hệ bất phương trình bậc nhất hai ẩn",
+          "types": [
+            {
+              "id": "G10_T02_D01",
+              "name": "Biểu diễn miền nghiệm của bất phương trình / hệ bất phương trình bậc nhất hai ẩn"
+            },
+            {
+              "id": "G10_T02_D02",
+              "name": "Bài toán tối ưu thực tế (tìm GTLN, GTNN của biểu thức F(x; y))"
+            }
+          ]
+        },
+        {
+          "id": "G10_T03",
+          "order": 3,
+          "name": "Hệ thức lượng trong tam giác",
+          "types": [
+            {
+              "id": "G10_T03_D01",
+              "name": "Giá trị lượng giác của góc từ 0° đến 180°"
+            },
+            {
+              "id": "G10_T03_D02",
+              "name": "Định lí Côsin, định lí Sin, giải tam giác và tính diện tích tam giác"
+            },
+            {
+              "id": "G10_T03_D03",
+              "name": "Bài toán thực tế đo đạc khoảng cách, chiều cao"
+            }
+          ]
+        },
+        {
+          "id": "G10_T04",
+          "order": 4,
+          "name": "Vectơ",
+          "types": [
+            {
+              "id": "G10_T04_D01",
+              "name": "Khái niệm vectơ, tổng, hiệu, tích vectơ với một số"
+            },
+            {
+              "id": "G10_T04_D02",
+              "name": "Phân tích vectơ, chứng minh thẳng hàng, trung điểm, trọng tâm"
+            },
+            {
+              "id": "G10_T04_D03",
+              "name": "Tích vô hướng của hai vectơ và ứng dụng"
+            }
+          ]
+        },
+        {
+          "id": "G10_T05",
+          "order": 5,
+          "name": "Các số đặc trưng của mẫu số liệu không ghép nhóm",
+          "types": [
+            {
+              "id": "G10_T05_D01",
+              "name": "Số gần đúng và sai số"
+            },
+            {
+              "id": "G10_T05_D02",
+              "name": "Số đặc trưng đo xu thế trung tâm (số trung bình, trung vị, tứ phân vị, mốt)"
+            },
+            {
+              "id": "G10_T05_D03",
+              "name": "Số đặc trưng đo độ phân tán (khoảng biến thiên, khoảng tứ phân vị, phương sai, độ lệch chuẩn, giá trị bất thường)"
+            }
+          ]
+        },
+        {
+          "id": "G10_T06",
+          "order": 6,
+          "name": "Hàm số, Đồ thị và Ứng dụng",
+          "types": [
+            {
+              "id": "G10_T06_D01",
+              "name": "Tập xác định, sự đồng biến, nghịch biến của hàm số"
+            },
+            {
+              "id": "G10_T06_D02",
+              "name": "Hàm số bậc hai (đỉnh, trục đối xứng, đồ thị, bài toán thực tế cổng parabol/quỹ đạo)"
+            },
+            {
+              "id": "G10_T06_D03",
+              "name": "Dấu của tam thức bậc hai, bất phương trình bậc hai một ẩn"
+            },
+            {
+              "id": "G10_T06_D04",
+              "name": "Phương trình quy về phương trình bậc hai (chứa căn)"
+            }
+          ]
+        },
+        {
+          "id": "G10_T07",
+          "order": 7,
+          "name": "Phương pháp tọa độ trong mặt phẳng (Oxy)",
+          "types": [
+            {
+              "id": "G10_T07_D01",
+              "name": "Tọa độ vectơ, tọa độ điểm và ứng dụng"
+            },
+            {
+              "id": "G10_T07_D02",
+              "name": "Phương trình đường thẳng, vị trí tương đối, góc và khoảng cách"
+            },
+            {
+              "id": "G10_T07_D03",
+              "name": "Phương trình đường tròn và tiếp tuyến đường tròn"
+            },
+            {
+              "id": "G10_T07_D04",
+              "name": "Ba đường Conic (Elip, Hypebol, Parabol) và ứng dụng thực tế"
+            }
+          ]
+        },
+        {
+          "id": "G10_T08",
+          "order": 8,
+          "name": "Đại số tổ hợp",
+          "types": [
+            {
+              "id": "G10_T08_D01",
+              "name": "Quy tắc cộng, quy tắc nhân, sơ đồ hình cây"
+            },
+            {
+              "id": "G10_T08_D02",
+              "name": "Hoán vị, chỉnh hợp, tổ hợp"
+            },
+            {
+              "id": "G10_T08_D03",
+              "name": "Nhị thức Newton (bậc 4, bậc 5)"
+            }
+          ]
+        },
+        {
+          "id": "G10_T09",
+          "order": 9,
+          "name": "Xác suất",
+          "types": [
+            {
+              "id": "G10_T09_D01",
+              "name": "Không gian mẫu, biến cố và tính xác suất theo định nghĩa cổ điển"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "grade": 11,
+      "gradeId": "G11",
+      "gradeName": "Toán lớp 11",
+      "topics": [
+        {
+          "id": "G11_T01",
+          "order": 1,
+          "name": "Hàm số lượng giác và Phương trình lượng giác",
+          "types": [
+            {
+              "id": "G11_T01_D01",
+              "name": "Góc lượng giác, giá trị lượng giác và các công thức lượng giác (cộng, nhân đôi, biến đổi tích - tổng)"
+            },
+            {
+              "id": "G11_T01_D02",
+              "name": "Hàm số lượng giác (tập xác định, tính chẵn lẻ, tuần hoàn, GTLN-GTNN, đồ thị)"
+            },
+            {
+              "id": "G11_T01_D03",
+              "name": "Phương trình lượng giác cơ bản và bài toán thực tế dao động/vòng quay"
+            }
+          ]
+        },
+        {
+          "id": "G11_T02",
+          "order": 2,
+          "name": "Dãy số, Cấp số cộng và Cấp số nhân",
+          "types": [
+            {
+              "id": "G11_T02_D01",
+              "name": "Dãy số (số hạng tổng quát, tăng/giảm, bị chặn)"
+            },
+            {
+              "id": "G11_T02_D02",
+              "name": "Cấp số cộng (số hạng tổng quát, tổng n số hạng đầu)"
+            },
+            {
+              "id": "G11_T02_D03",
+              "name": "Cấp số nhân (số hạng tổng quát, tổng n số hạng đầu, bài toán lãi suất/tăng trưởng)"
+            }
+          ]
+        },
+        {
+          "id": "G11_T03",
+          "order": 3,
+          "name": "Mẫu số liệu ghép nhóm (Xu thế trung tâm)",
+          "types": [
+            {
+              "id": "G11_T03_D01",
+              "name": "Tính số trung bình, trung vị, tứ phân vị và mốt của mẫu số liệu ghép nhóm"
+            }
+          ]
+        },
+        {
+          "id": "G11_T04",
+          "order": 4,
+          "name": "Quan hệ song song trong không gian",
+          "types": [
+            {
+              "id": "G11_T04_D01",
+              "name": "Giao tuyến của hai mặt phẳng, giao điểm đường thẳng và mặt phẳng, thiết diện"
+            },
+            {
+              "id": "G11_T04_D02",
+              "name": "Hai đường thẳng song song, đường thẳng song song mặt phẳng, hai mặt phẳng song song"
+            },
+            {
+              "id": "G11_T04_D03",
+              "name": "Phép chiếu song song"
+            }
+          ]
+        },
+        {
+          "id": "G11_T05",
+          "order": 5,
+          "name": "Giới hạn và Hàm số liên tục",
+          "types": [
+            {
+              "id": "G11_T05_D01",
+              "name": "Giới hạn của dãy số (cấp số nhân lùi vô hạn)"
+            },
+            {
+              "id": "G11_T05_D02",
+              "name": "Giới hạn của hàm số (giới hạn hữu hạn, vô cực, một bên)"
+            },
+            {
+              "id": "G11_T05_D03",
+              "name": "Hàm số liên tục tại một điểm, trên khoảng (chứng minh phương trình có nghiệm)"
+            }
+          ]
+        },
+        {
+          "id": "G11_T06",
+          "order": 6,
+          "name": "Hàm số mũ và Hàm số lôgarit",
+          "types": [
+            {
+              "id": "G11_T06_D01",
+              "name": "Lũy thừa với số mũ thực và Lôgarit (tính toán, biến đổi biểu thức)"
+            },
+            {
+              "id": "G11_T06_D02",
+              "name": "Hàm số mũ, hàm số lôgarit (tập xác định, đồ thị, tính đơn điệu)"
+            },
+            {
+              "id": "G11_T06_D03",
+              "name": "Phương trình và bất phương trình mũ, lôgarit"
+            },
+            {
+              "id": "G11_T06_D04",
+              "name": "Bài toán thực tế (lãi kép, phóng xạ, độ pH, cường độ âm, tăng trưởng dân số)"
+            }
+          ]
+        },
+        {
+          "id": "G11_T07",
+          "order": 7,
+          "name": "Quan hệ vuông góc trong không gian",
+          "types": [
+            {
+              "id": "G11_T07_D01",
+              "name": "Hai đường thẳng vuông góc, đường thẳng vuông góc mặt phẳng, hai mặt phẳng vuông góc"
+            },
+            {
+              "id": "G11_T07_D02",
+              "name": "Góc giữa hai đường thẳng, góc giữa đường thẳng và mặt phẳng, góc nhị diện"
+            },
+            {
+              "id": "G11_T07_D03",
+              "name": "Khoảng cách (từ điểm đến mặt phẳng, giữa hai đường thẳng chéo nhau)"
+            },
+            {
+              "id": "G11_T07_D04",
+              "name": "Thể tích khối chóp, khối lăng trụ, khối chóp cụt đều"
+            }
+          ]
+        },
+        {
+          "id": "G11_T08",
+          "order": 8,
+          "name": "Các quy tắc tính xác suất",
+          "types": [
+            {
+              "id": "G11_T08_D01",
+              "name": "Biến cố hợp, giao, độc lập, xung khắc"
+            },
+            {
+              "id": "G11_T08_D02",
+              "name": "Quy tắc cộng và quy tắc nhân xác suất"
+            }
+          ]
+        },
+        {
+          "id": "G11_T09",
+          "order": 9,
+          "name": "Đạo hàm",
+          "types": [
+            {
+              "id": "G11_T09_D01",
+              "name": "Định nghĩa, ý nghĩa vật lí/hình học và quy tắc tính đạo hàm"
+            },
+            {
+              "id": "G11_T09_D02",
+              "name": "Phương trình tiếp tuyến của đồ thị hàm số"
+            },
+            {
+              "id": "G11_T09_D03",
+              "name": "Đạo hàm cấp hai và ứng dụng (vận tốc, gia tốc)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "grade": 12,
+      "gradeId": "G12",
+      "gradeName": "Toán lớp 12",
+      "topics": [
+        {
+          "id": "G12_T01",
+          "order": 1,
+          "name": "Ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số",
+          "types": [
+            {
+              "id": "G12_T01_D01",
+              "name": "Tính đơn điệu và cực trị của hàm số (bảng biến thiên, đồ thị, tham số m)"
+            },
+            {
+              "id": "G12_T01_D02",
+              "name": "Giá trị lớn nhất và giá trị nhỏ nhất của hàm số trên đoạn/khoảng"
+            },
+            {
+              "id": "G12_T01_D03",
+              "name": "Đường tiệm cận của đồ thị hàm số (ngang, đứng, xiên)"
+            },
+            {
+              "id": "G12_T01_D04",
+              "name": "Khảo sát, nhận dạng đồ thị hàm bậc 3, phân thức bậc 1/1, bậc 2/1 và tương giao"
+            },
+            {
+              "id": "G12_T01_D05",
+              "name": "Bài toán tối ưu thực tế (kinh tế, hình học, vật lí)"
+            }
+          ]
+        },
+        {
+          "id": "G12_T02",
+          "order": 2,
+          "name": "Vectơ và Hệ trục tọa độ trong không gian (Oxyz)",
+          "types": [
+            {
+              "id": "G12_T02_D01",
+              "name": "Vectơ và các phép toán vectơ trong không gian"
+            },
+            {
+              "id": "G12_T02_D02",
+              "name": "Hệ trục tọa độ Oxyz, tọa độ điểm, tọa độ vectơ, biểu thức tọa độ các phép toán"
+            },
+            {
+              "id": "G12_T02_D03",
+              "name": "Bài toán thực tế gắn hệ trục tọa độ trong không gian (radar, máy bay, lực kéo)"
+            }
+          ]
+        },
+        {
+          "id": "G12_T03",
+          "order": 3,
+          "name": "Các số đặc trưng đo mức độ phân tán của mẫu số liệu ghép nhóm",
+          "types": [
+            {
+              "id": "G12_T03_D01",
+              "name": "Khoảng biến thiên và khoảng tứ phân vị"
+            },
+            {
+              "id": "G12_T03_D02",
+              "name": "Phương sai và độ lệch chuẩn (so sánh mức độ ổn định/rủi ro thực tế)"
+            }
+          ]
+        },
+        {
+          "id": "G12_T04",
+          "order": 4,
+          "name": "Nguyên hàm và Tích phân",
+          "types": [
+            {
+              "id": "G12_T04_D01",
+              "name": "Nguyên hàm cơ bản và tìm nguyên hàm thỏa điều kiện ban đầu"
+            },
+            {
+              "id": "G12_T04_D02",
+              "name": "Tích phân và các tính chất (tích phân hàm ẩn, hàm cho bởi nhiều công thức)"
+            },
+            {
+              "id": "G12_T04_D03",
+              "name": "Ứng dụng tích phân tính diện tích hình phẳng và thể tích khối tròn xoay"
+            },
+            {
+              "id": "G12_T04_D04",
+              "name": "Bài toán thực tế (quãng đường từ vận tốc, lưu lượng, thể tích vật thể)"
+            }
+          ]
+        },
+        {
+          "id": "G12_T05",
+          "order": 5,
+          "name": "Phương pháp tọa độ trong không gian (Oxyz)",
+          "types": [
+            {
+              "id": "G12_T05_D01",
+              "name": "Phương trình mặt phẳng, vị trí tương đối và khoảng cách từ điểm đến mặt phẳng"
+            },
+            {
+              "id": "G12_T05_D02",
+              "name": "Phương trình đường thẳng (tham số, chính tắc) và vị trí tương đối"
+            },
+            {
+              "id": "G12_T05_D03",
+              "name": "Công thức tính góc trong không gian (đường-đường, đường-mặt, mặt-mặt)"
+            },
+            {
+              "id": "G12_T05_D04",
+              "name": "Phương trình mặt cầu và tương giao (mặt cầu với mặt phẳng/đường thẳng)"
+            },
+            {
+              "id": "G12_T05_D05",
+              "name": "Bài toán cực trị hình học và mô hình hóa thực tế trong Oxyz"
+            }
+          ]
+        },
+        {
+          "id": "G12_T06",
+          "order": 6,
+          "name": "Xác suất có điều kiện",
+          "types": [
+            {
+              "id": "G12_T06_D01",
+              "name": "Xác suất có điều kiện P(A|B) và sơ đồ hình cây"
+            },
+            {
+              "id": "G12_T06_D02",
+              "name": "Công thức xác suất toàn phần và Công thức Bayes (bài toán xét nghiệm y tế, kiểm định chất lượng)"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

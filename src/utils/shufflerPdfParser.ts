@@ -271,7 +271,8 @@ async function ocrSinglePageViaApi(
   aiMimeType: string,
   pageNum: number,
   totalPages: number,
-  detectedQuestionLabels: string[]
+  detectedQuestionLabels: string[],
+  preferCropStatTables = false
 ): Promise<{ ok: boolean; isAuthMissing: boolean; text: string; error?: string }> {
   const retryDelays = [1200, 3000];
   let lastError = '';
@@ -292,6 +293,7 @@ async function ocrSinglePageViaApi(
           pageNum,
           totalPages,
           preferStream: attempt === 2,
+          ...(preferCropStatTables ? { preferCropStatTables: true } : {}),
           ...(detectedQuestionLabels.length > 0 ? { detectedQuestionLabels } : {}),
         }),
       });
@@ -367,9 +369,10 @@ async function ocrSinglePageViaApi(
  */
 export async function extractPdfContentForShuffler(
   arrayBuffer: ArrayBuffer,
-  options?: { onProgress?: (status: string) => void }
+  options?: { onProgress?: (status: string) => void; preferCropStatTables?: boolean }
 ): Promise<ShufflerPdfParseResult> {
   const onProgress = options?.onProgress;
+  const preferCropStatTables = options?.preferCropStatTables === true;
   onProgress?.('Đang mở tài liệu PDF...');
 
   const docHandle = await openPdfDocument(arrayBuffer.slice(0));
@@ -418,7 +421,8 @@ export async function extractPdfContentForShuffler(
     pageCompactAi[1].mimeType,
     1,
     maxSupportedPages,
-    pageLabelsMap[1]
+    pageLabelsMap[1],
+    preferCropStatTables
   );
 
   if (firstRes.ok) {
@@ -442,7 +446,8 @@ export async function extractPdfContentForShuffler(
             pageCompactAi[p].mimeType,
             p,
             maxSupportedPages,
-            pageLabelsMap[p]
+            pageLabelsMap[p],
+            preferCropStatTables
           );
           if (res.ok) {
             ocrPageTexts[p - 1] = res.text;

@@ -35,6 +35,7 @@ import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH28_VINHLOC } from "./provincialExam
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH29_TOAN12_CK1_7SO } from "./provincialExamTemplates2026_batch29_toan12_ck1_7so";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH30_TOAN12_CK1_TQ_QNI } from "./provincialExamTemplates2026_batch30_toan12_ck1_tq_qni";
 import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH31_HCM_TS10_2027 } from "./provincialExamTemplates2026_batch31_hcm_ts10_2027";
+import { PROVINCIAL_EXAM_TEMPLATES_2026_BATCH32_DN_HSG9 } from "./provincialExamTemplates2026_batch32_dn_hsg9";
 
 export type ProvincialTemplateId =
   | "prov_hue_2026_toan9_ck1"
@@ -138,7 +139,8 @@ export type ProvincialTemplateId =
   | "prov_qni_2026_toan12_ck1_chuan"
   | "prov_hcm_2027_toan10_ts"
   | "prov_hcm_2027_van10_ts"
-  | "prov_hcm_2027_anh10_ts";
+  | "prov_hcm_2027_anh10_ts"
+  | "prov_dng_2026_toan9_hsg";
 
 export interface MatrixCellSpec {
   nb?: string;
@@ -2584,6 +2586,7 @@ const RAW_PROVINCIAL_EXAM_TEMPLATES_2026: ProvincialExamTemplate[] = [
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH29_TOAN12_CK1_7SO,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH30_TOAN12_CK1_TQ_QNI,
   ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH31_HCM_TS10_2027,
+  ...PROVINCIAL_EXAM_TEMPLATES_2026_BATCH32_DN_HSG9,
 ];
 
 function getSemesterSortRank(tpl: ProvincialExamTemplate): number {

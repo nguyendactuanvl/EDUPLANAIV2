@@ -301,9 +301,36 @@ const GRADE_9_SHAPES: ShapeDef[] = [
   }
 ];
 
-export const Grades6To9GeometryHub: React.FC = () => {
-  const [activeGradeTab, setActiveGradeTab] = useState<"grade6" | "grade7" | "grade8" | "grade9_geom" | "grade9_func">("grade6");
-  const [selectedShapeId, setSelectedShapeId] = useState<string>("rectangle");
+export type ThcsGradeTab = "grade9_func" | "grade9_geom" | "grade8" | "grade7" | "grade6";
+
+interface Grades6To9GeometryHubProps {
+  controlledGradeTab?: ThcsGradeTab;
+  hideGradeSelector?: boolean;
+}
+
+export const Grades6To9GeometryHub: React.FC<Grades6To9GeometryHubProps> = ({
+  controlledGradeTab,
+  hideGradeSelector = false,
+}) => {
+  const [activeGradeTab, setActiveGradeTab] = useState<ThcsGradeTab>(controlledGradeTab || "grade9_func");
+  const [selectedShapeId, setSelectedShapeId] = useState<string>(GRADE_9_SHAPES[0]?.id || "rectangle");
+
+  useEffect(() => {
+    if (!controlledGradeTab) return;
+    setActiveGradeTab(controlledGradeTab);
+    if (controlledGradeTab !== "grade9_func") {
+      const first = (
+        controlledGradeTab === "grade6"
+          ? GRADE_6_SHAPES
+          : controlledGradeTab === "grade7"
+          ? GRADE_7_SHAPES
+          : controlledGradeTab === "grade8"
+          ? GRADE_8_SHAPES
+          : GRADE_9_SHAPES
+      )[0];
+      if (first) setSelectedShapeId(first.id);
+    }
+  }, [controlledGradeTab]);
   
   const [shapeParams, setShapeParams] = useState<Record<string, number>>({
     a: 10, b: 6, h: 5, d1: 10, d2: 8, c: 5, length: 9, width: 6, height: 7,
@@ -2052,14 +2079,15 @@ export const Grades6To9GeometryHub: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Grade Level Selector Tabs for Geometry */}
-      <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+      {!hideGradeSelector && (
+      <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="p-1.5 bg-indigo-100 text-indigo-700 rounded-lg">
             <Compass className="w-5 h-5" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Phòng Thí nghiệm Hình học & Đồ thị Tương tác (Lớp 6 đến Lớp 9)
+              Phòng Thí nghiệm Hình học & Đồ thị Tương tác (Lớp 9 đến Lớp 6)
             </h2>
             <p className="text-xs text-slate-500">
               Kéo thả trực tiếp điểm điều khiển trên Canvas hoặc dùng thanh trượt để thay đổi kích thước
@@ -2067,19 +2095,19 @@ export const Grades6To9GeometryHub: React.FC = () => {
           </div>
         </div>
 
-        {/* Grade Navigation Tabs */}
+        {/* Grade Navigation Tabs (Descending: Lớp 9 -> Lớp 8 -> Lớp 7 -> Lớp 6) */}
         <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold gap-1 overflow-x-auto">
           {[
-            { id: "grade6", label: "Lớp 6 (Hình học)" },
-            { id: "grade7", label: "Lớp 7 (Hình học)" },
-            { id: "grade8", label: "Lớp 8 (Hình học)" },
+            { id: "grade9_func", label: "Lớp 9 (Đồ thị & KSHS)" },
             { id: "grade9_geom", label: "Lớp 9 (Hình học)" },
-            { id: "grade9_func", label: "Lớp 9 (Đồ thị & KSHS)" }
+            { id: "grade8", label: "Lớp 8 (Hình học)" },
+            { id: "grade7", label: "Lớp 7 (Hình học)" },
+            { id: "grade6", label: "Lớp 6 (Hình học)" },
           ].map(tab => (
             <button
               key={tab.id}
               onClick={() => {
-                setActiveGradeTab(tab.id as any);
+                setActiveGradeTab(tab.id as ThcsGradeTab);
                 if (tab.id !== "grade9_func") {
                   const first = (
                     tab.id === "grade6" ? GRADE_6_SHAPES :
@@ -2092,7 +2120,7 @@ export const Grades6To9GeometryHub: React.FC = () => {
               className={`px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeGradeTab === tab.id
                   ? "bg-indigo-600 text-white shadow-sm font-extrabold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200"
+                  : "bg-white text-slate-700 border border-slate-200 hover:text-indigo-700 hover:border-indigo-300"
               }`}
             >
               {tab.label}
@@ -2100,6 +2128,7 @@ export const Grades6To9GeometryHub: React.FC = () => {
           ))}
         </div>
       </div>
+      )}
 
       {/* If Grade 9 Functions selected, render Grade 9 Graphing */}
       {activeGradeTab === "grade9_func" ? (

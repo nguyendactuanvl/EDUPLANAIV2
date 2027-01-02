@@ -17,9 +17,10 @@ import {
   BookOpen,
   Eye,
   Wand2,
+  TableProperties,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { MarkdownRenderer, typesetMathJax } from "../../components/MarkdownRenderer";
+import { typesetMathJax } from "../../components/MarkdownRenderer";
 import { SplitWordExportButton } from "../../components/SplitWordExportButton";
 import {
   AI_DOC_TEMPLATES,
@@ -36,74 +37,176 @@ import {
 import {
   beautifyAiContent,
   extractUploadedAiDocument,
+  inferMetadataFromRawText,
+  stripTablesFromMarkdown,
   type ExtractedDocumentInfo,
 } from "./aiDocNormalizer";
+import { BeautifiedDocContent } from "./BeautifiedDocContent";
 
 const TemplateDocumentHeader: React.FC<{
   template: AiDocTemplateConfig;
   meta: AiDocMetadata;
-}> = ({ template, meta }) => {
+  stripTables?: boolean;
+}> = ({ template, meta, stripTables = false }) => {
   const safeSubject = meta.subject.trim() || "TOÁN";
   const safeGrade = meta.grade.trim();
   const subjectLine = safeGrade ? `MÔN: ${safeSubject} ${safeGrade}` : `MÔN: ${safeSubject}`;
+
+  // Mẫu 1: Nhóm Strong & Mẫu 2: Nhóm BTN — tiêu đề đen đậm căn giữa chuẩn học thuật
+  if (template.headerStyle === "strong_group" || template.headerStyle === "btn_group") {
+    const rawTitleUpper = (meta.examTitle || "ĐỀ THI GIỮA KỲ I").trim().toUpperCase();
+    const cleanedTitleUpper = rawTitleUpper
+      .replace(/\s*[-–—|•(,]*\s*NĂM\s+HỌC\s*\d{4}\s*[-–—/]\s*\d{4}\s*\)?$/i, "")
+      .replace(/\s*[-–—|•]\s*MÔN(?:\s+HỌC)?\s*[:\-]?\s*(?:TOÁN(?:\s+HỌC)?|VẬT\s+L[ÍÝ]|HÓA\s+HỌC|SINH\s+HỌC|NGỮ\s+VĂN|TIẾNG\s+ANH|LỊCH\s+SỬ|ĐỊA\s+L[ÍÝ]|TIN\s+HỌC|GDKT\s*&\s*PL|KHTN)(?:\s*(?:LỚP|KHỐI)?\s*(?:1[0-2]|[6-9]))?$/i, "")
+      .replace(/\s*[-–—|•]+$/, "")
+      .trim() || rawTitleUpper;
+    const schoolUpper = (meta.schoolName || "").trim().toUpperCase();
+    const fullTitleLine =
+      schoolUpper &&
+      !cleanedTitleUpper.includes(schoolUpper) &&
+      schoolUpper !== "TRƯỜNG THPT EDUPLAN AI"
+        ? `${cleanedTitleUpper} ${schoolUpper}`
+        : cleanedTitleUpper;
+    const gradeLine = safeGrade
+      ? `MÔN ${safeSubject.toUpperCase()} — LỚP ${safeGrade}`
+      : `MÔN ${safeSubject.toUpperCase()}`;
+
+    return (
+      <div className="mb-5">
+        <div
+          className="text-center space-y-1 mb-4"
+          style={{ textAlign: "center", marginBottom: "16px" }}
+        >
+          <div
+            className="text-[15.5px] font-bold uppercase tracking-wide"
+            style={{ color: "#000000", fontWeight: 700, fontSize: "15.5px" }}
+          >
+            {fullTitleLine}
+          </div>
+          <div
+            className="text-[14.5px] font-bold uppercase"
+            style={{ color: "#000000", fontWeight: 700, fontSize: "14.5px" }}
+          >
+            {gradeLine}
+          </div>
+          <div
+            className="text-[14.5px] font-bold uppercase"
+            style={{ color: "#000000", fontWeight: 700, fontSize: "14.5px" }}
+          >
+            NĂM HỌC {meta.schoolYear || "2026 - 2027"}
+          </div>
+          {(meta.duration.trim() || meta.examCode.trim()) && (
+            <div
+              className="text-[12.5px] italic text-slate-700 pt-0.5"
+              style={{ fontStyle: "italic", fontSize: "12.5px", color: "#334155" }}
+            >
+              {meta.duration.trim() ? `Thời gian làm bài: ${meta.duration.trim()}` : ""}
+              {meta.duration.trim() && meta.examCode.trim() ? "  •  " : ""}
+              {meta.examCode.trim() ? `Mã đề: ${meta.examCode.trim()}` : ""}
+            </div>
+          )}
+        </div>
+
+        {meta.showStudentInfoBox && (
+          <div
+            className="text-[13px] text-slate-900 py-2 px-3 mb-3"
+            style={{
+              borderTop: "1px solid #0000CC",
+              borderBottom: "1px solid #0000CC",
+            }}
+          >
+            <div className="flex flex-wrap justify-between gap-y-1.5">
+              <span>
+                <strong>Họ và tên thí sinh:</strong> .................................................................
+              </span>
+              <span>
+                <strong>Số báo danh:</strong> ............................
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (template.headerStyle === "admin_two_col" || template.headerStyle === "bw_classic") {
     const isBw = template.headerStyle === "bw_classic";
     const accent = isBw ? "#111827" : template.accentHex;
     return (
       <div className="mb-5">
-        <table
-          className="w-full border-collapse mb-3"
-          style={{ width: "100%", borderCollapse: "collapse", border: "none" }}
-        >
-          <tbody>
-            <tr>
-              <td
-                className="align-top text-center pr-3"
-                style={{ width: "44%", border: "none", padding: "2px 8px 2px 0", textAlign: "center", verticalAlign: "top" }}
-              >
-                <div className="text-[13px] font-semibold uppercase tracking-wide text-slate-800">
-                  {meta.department || "SỞ GIÁO DỤC VÀ ĐÀO TẠO"}
-                </div>
-                <div
-                  className="text-[13px] font-bold uppercase mt-0.5"
-                  style={{ color: accent }}
+        {stripTables ? (
+          <div className="text-center space-y-0.5 mb-3" style={{ textAlign: "center", marginBottom: "12px" }}>
+            <div className="text-[13px] font-semibold uppercase tracking-wide text-slate-800">
+              {meta.department || "SỞ GIÁO DỤC VÀ ĐÀO TẠO"} —{" "}
+              <span style={{ color: accent, fontWeight: 700 }}>
+                {meta.schoolName || "TRƯỜNG THPT EDUPLAN AI"}
+              </span>
+            </div>
+            <div className="text-[15px] font-bold uppercase tracking-wide mt-1" style={{ color: accent }}>
+              {meta.examTitle || "ĐỀ KIỂM TRA ĐỊNH KÌ"}
+            </div>
+            <div className="text-[13px] font-bold uppercase text-slate-900">
+              {subjectLine} · NĂM HỌC {meta.schoolYear || "2026 - 2027"}
+            </div>
+            <div className="text-[12px] italic text-slate-700">
+              Thời gian làm bài: {meta.duration || "90 phút"} (không kể thời gian phát đề)
+              {meta.teacherName.trim() ? ` · GV: ${meta.teacherName.trim()}` : ""}
+            </div>
+          </div>
+        ) : (
+          <table
+            className="w-full border-collapse mb-3"
+            style={{ width: "100%", borderCollapse: "collapse", border: "none" }}
+          >
+            <tbody>
+              <tr>
+                <td
+                  className="align-top text-center pr-3"
+                  style={{ width: "44%", border: "none", padding: "2px 8px 2px 0", textAlign: "center", verticalAlign: "top" }}
                 >
-                  {meta.schoolName || "TRƯỜNG THPT EDUPLAN AI"}
-                </div>
-                <div
-                  className="mx-auto mt-1.5"
-                  style={{ width: "92px", borderBottom: `1px solid ${accent}` }}
-                />
-                {meta.teacherName.trim() && (
-                  <div className="text-[12px] italic text-slate-600 mt-1">
-                    GV: {meta.teacherName.trim()}
+                  <div className="text-[13px] font-semibold uppercase tracking-wide text-slate-800">
+                    {meta.department || "SỞ GIÁO DỤC VÀ ĐÀO TẠO"}
                   </div>
-                )}
-              </td>
-              <td
-                className="align-top text-center pl-3"
-                style={{ width: "56%", border: "none", padding: "2px 0 2px 8px", textAlign: "center", verticalAlign: "top" }}
-              >
-                <div
-                  className="text-[14px] font-bold uppercase tracking-wide"
-                  style={{ color: accent }}
+                  <div
+                    className="text-[13px] font-bold uppercase mt-0.5"
+                    style={{ color: accent }}
+                  >
+                    {meta.schoolName || "TRƯỜNG THPT EDUPLAN AI"}
+                  </div>
+                  <div
+                    className="mx-auto mt-1.5"
+                    style={{ width: "92px", borderBottom: `1px solid ${accent}` }}
+                  />
+                  {meta.teacherName.trim() && (
+                    <div className="text-[12px] italic text-slate-600 mt-1">
+                      GV: {meta.teacherName.trim()}
+                    </div>
+                  )}
+                </td>
+                <td
+                  className="align-top text-center pl-3"
+                  style={{ width: "56%", border: "none", padding: "2px 0 2px 8px", textAlign: "center", verticalAlign: "top" }}
                 >
-                  {meta.examTitle || "ĐỀ KIỂM TRA ĐỊNH KÌ"}
-                </div>
-                <div className="text-[13px] font-bold uppercase text-slate-900 mt-0.5">
-                  NĂM HỌC {meta.schoolYear || "2026 - 2027"}
-                </div>
-                <div className="text-[13px] font-bold uppercase text-slate-900 mt-0.5">
-                  {subjectLine}
-                </div>
-                <div className="text-[12px] italic text-slate-700 mt-0.5">
-                  Thời gian làm bài: {meta.duration || "90 phút"} (không kể thời gian phát đề)
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  <div
+                    className="text-[14px] font-bold uppercase tracking-wide"
+                    style={{ color: accent }}
+                  >
+                    {meta.examTitle || "ĐỀ KIỂM TRA ĐỊNH KÌ"}
+                  </div>
+                  <div className="text-[13px] font-bold uppercase text-slate-900 mt-0.5">
+                    NĂM HỌC {meta.schoolYear || "2026 - 2027"}
+                  </div>
+                  <div className="text-[13px] font-bold uppercase text-slate-900 mt-0.5">
+                    {subjectLine}
+                  </div>
+                  <div className="text-[12px] italic text-slate-700 mt-0.5">
+                    Thời gian làm bài: {meta.duration || "90 phút"} (không kể thời gian phát đề)
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        )}
 
         {meta.examCode.trim() && (
           <div className="flex justify-end mb-2.5">
@@ -168,26 +271,39 @@ const TemplateDocumentHeader: React.FC<{
           </div>
         </div>
 
-        {meta.showStudentInfoBox && (
-          <table
-            className="w-full border-collapse text-[13px] text-slate-800 mb-3"
-            style={{ width: "100%", borderCollapse: "collapse" }}
-          >
-            <tbody>
-              <tr>
-                <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "52%" }}>
-                  <strong>Họ và tên:</strong> ....................................................
-                </td>
-                <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "24%" }}>
-                  <strong>Lớp:</strong> .................
-                </td>
-                <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "24%" }}>
-                  <strong>Điểm:</strong> ...............
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        )}
+        {meta.showStudentInfoBox &&
+          (stripTables ? (
+            <div className="text-[13px] text-slate-800 py-2 px-3 mb-3 border-y border-emerald-400 flex flex-wrap justify-between gap-2">
+              <span>
+                <strong>Họ và tên:</strong> ....................................................
+              </span>
+              <span>
+                <strong>Lớp:</strong> .................
+              </span>
+              <span>
+                <strong>Điểm:</strong> ...............
+              </span>
+            </div>
+          ) : (
+            <table
+              className="w-full border-collapse text-[13px] text-slate-800 mb-3"
+              style={{ width: "100%", borderCollapse: "collapse" }}
+            >
+              <tbody>
+                <tr>
+                  <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "52%" }}>
+                    <strong>Họ và tên:</strong> ....................................................
+                  </td>
+                  <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "24%" }}>
+                    <strong>Lớp:</strong> .................
+                  </td>
+                  <td style={{ border: "1px solid #94A3B8", padding: "6px 10px", width: "24%" }}>
+                    <strong>Điểm:</strong> ...............
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          ))}
       </div>
     );
   }
@@ -258,8 +374,12 @@ export function AiDocBeautifierWorkspace() {
   const activeTemplate = useMemo(() => getTemplateById(selectedTemplateId), [selectedTemplateId]);
 
   const beautified = useMemo(
-    () => beautifyAiContent(rawInput, options),
-    [rawInput, options]
+    () =>
+      beautifyAiContent(rawInput, options, selectedTemplateId, {
+        fileName: uploadedInfo?.fileName,
+        activeExamTitle: metadata.examTitle,
+      }),
+    [rawInput, options, selectedTemplateId, uploadedInfo?.fileName, metadata.examTitle]
   );
 
   useEffect(() => {
@@ -270,7 +390,7 @@ export function AiDocBeautifierWorkspace() {
       }
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [beautified.fullMarkdown, selectedTemplateId, metadata.examTitle]);
+  }, [beautified.fullMarkdown, selectedTemplateId, options.stripTables, metadata.examTitle]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -279,15 +399,24 @@ export function AiDocBeautifierWorkspace() {
     }, 4200);
   };
 
-  const applyInferredMetadata = (inferred: Partial<AiDocMetadata>) => {
-    if (!inferred || Object.keys(inferred).length === 0) return;
+  const applyInferredMetadata = (
+    inferred: Partial<AiDocMetadata>,
+    resetPerFileFields = false
+  ) => {
+    const defaults = createDefaultMetadata();
+    if (!resetPerFileFields && (!inferred || Object.keys(inferred).length === 0)) return;
     setMetadata((prev) => ({
       ...prev,
-      examTitle: inferred.examTitle || prev.examTitle,
-      subject: inferred.subject || prev.subject,
-      grade: inferred.grade || prev.grade,
-      duration: inferred.duration || prev.duration,
-      examCode: inferred.examCode || prev.examCode,
+      department: inferred.department || prev.department,
+      schoolName: inferred.schoolName || prev.schoolName,
+      schoolYear: inferred.schoolYear || prev.schoolYear,
+      teacherName: inferred.teacherName || prev.teacherName,
+      examTitle:
+        inferred.examTitle || (resetPerFileFields ? defaults.examTitle : prev.examTitle),
+      subject: inferred.subject || (resetPerFileFields ? defaults.subject : prev.subject),
+      grade: inferred.grade ?? (resetPerFileFields ? "" : prev.grade),
+      duration: inferred.duration ?? (resetPerFileFields ? defaults.duration : prev.duration),
+      examCode: inferred.examCode ?? (resetPerFileFields ? "" : prev.examCode),
     }));
   };
 
@@ -319,10 +448,15 @@ export function AiDocBeautifierWorkspace() {
       setUploadedInfo(info);
       setRawInput(info.rawText);
 
-      const tempRes = beautifyAiContent(info.rawText, options);
-      applyInferredMetadata(tempRes.inferredMetadata);
+      const tempRes = beautifyAiContent(info.rawText, options, selectedTemplateId, {
+        fileName: info.fileName,
+      });
+      applyInferredMetadata(tempRes.inferredMetadata, true);
 
-      showToast(`Đã nạp xong "${info.fileName}" và tự động chuẩn hóa công thức.`);
+      const titleNote = tempRes.inferredMetadata.examTitle
+        ? ` — Tiêu đề: "${tempRes.inferredMetadata.examTitle}"`
+        : "";
+      showToast(`Đã nạp xong "${info.fileName}"${titleNote} và tự động loại bỏ tiêu đề trùng lặp.`);
     } catch (err: any) {
       setErrorMessage(err?.message || "Không thể đọc file đã chọn. Vui lòng thử lại.");
     } finally {
@@ -350,8 +484,8 @@ export function AiDocBeautifierWorkspace() {
     setErrorMessage(null);
     setUploadedInfo(null);
     setRawInput(SAMPLE_MESSY_AI_DOCUMENT);
-    const tempRes = beautifyAiContent(SAMPLE_MESSY_AI_DOCUMENT, options);
-    applyInferredMetadata(tempRes.inferredMetadata);
+    const tempRes = beautifyAiContent(SAMPLE_MESSY_AI_DOCUMENT, options, selectedTemplateId);
+    applyInferredMetadata(tempRes.inferredMetadata, true);
     showToast("Đã nạp đề mẫu thô từ ChatGPT/Gemini và tự động làm đẹp công thức.");
   };
 
@@ -359,6 +493,7 @@ export function AiDocBeautifierWorkspace() {
     setRawInput("");
     setUploadedInfo(null);
     setErrorMessage(null);
+    setMetadata(createDefaultMetadata());
     showToast("Đã xóa trắng nội dung để sẵn sàng nhập file mới.");
   };
 
@@ -375,6 +510,30 @@ export function AiDocBeautifierWorkspace() {
     return raw || "Tai_lieu_lam_dep";
   };
 
+  const handleToggleStripTables = () => {
+    setOptions((prev) => {
+      const nextVal = !prev.stripTables;
+      showToast(
+        nextVal
+          ? "Đã bật chế độ Xóa định dạng bảng — toàn bộ khung bảng được chuyển thành văn bản thuần khi xem & xuất Word."
+          : "Đã tắt chế độ Xóa định dạng bảng — khôi phục bố cục bảng biểu mặc định."
+      );
+      return { ...prev, stripTables: nextVal };
+    });
+  };
+
+  const handleStripTablesInRawInput = () => {
+    if (!rawInput.trim()) return;
+    const { text, strippedCount } = stripTablesFromMarkdown(rawInput);
+    if (strippedCount === 0) {
+      showToast("Văn bản gốc hiện không có khung bảng nào cần xóa.");
+      return;
+    }
+    setRawInput(text);
+    setOptions((prev) => ({ ...prev, stripTables: true }));
+    showToast(`Đã xóa vĩnh viễn ${strippedCount} khung bảng ngay trong văn bản gốc và bật xuất Word không bảng.`);
+  };
+
   const handleExportWord = async (mode: "omml" | "mathtype", forceTwoCol?: boolean) => {
     if (!previewExportRef.current || !beautified.fullMarkdown) return;
     setIsExportingWord(true);
@@ -386,7 +545,8 @@ export function AiDocBeautifierWorkspace() {
       const { exportHtmlToWord } = await import("../../lib/exportUtils");
       const useTwoCol = forceTwoCol ?? activeTemplate.defaultColumns === 2;
       const baseName = buildSafeExportBasename();
-      const suffix = `${mode === "mathtype" ? "_MathType" : "_OMML"}${useTwoCol ? "_2Cot" : ""}.docx`;
+      const noTblSuffix = options.stripTables ? "_KhongBang" : "";
+      const suffix = `${mode === "mathtype" ? "_MathType" : "_OMML"}${useTwoCol ? "_2Cot" : ""}${noTblSuffix}.docx`;
 
       await exportHtmlToWord(
         previewExportRef.current,
@@ -394,11 +554,13 @@ export function AiDocBeautifierWorkspace() {
         mode,
         false,
         useTwoCol
-          ? { layout: "two-column", showPageNumbers: true }
-          : { layout: "standard", showPageNumbers: true }
+          ? { layout: "two-column", showPageNumbers: true, noTables: options.stripTables }
+          : { layout: "standard", showPageNumbers: true, noTables: options.stripTables }
       );
       showToast(
-        mode === "mathtype"
+        options.stripTables
+          ? `Đã xuất file Word đã xóa định dạng bảng (${baseName}${suffix}).`
+          : mode === "mathtype"
           ? `Đã xuất file Word MathType (${baseName}${suffix}).`
           : useTwoCol
           ? `Đã xuất file Word 2 cột chuẩn OMML (${baseName}${suffix}).`
@@ -472,22 +634,22 @@ export function AiDocBeautifierWorkspace() {
               Dán nội dung hoặc tải file Word (.docx), PDF (.pdf) từ các công cụ AI để chuẩn hóa công thức Toán, dàn trang theo mẫu đề đẹp và tải về sử dụng ngay.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleLoadSample}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 hover:shadow-lg hover:shadow-blue-600/30 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
             >
-              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <Sparkles className="h-4 w-4 shrink-0" />
               Nạp đề mẫu AI thử nghiệm
             </button>
             {rawInput.trim().length > 0 && (
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:border-rose-200 dark:hover:border-rose-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-rose-200 dark:border-rose-800/80 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/50 hover:border-rose-300 dark:hover:border-rose-700 text-xs font-semibold text-rose-600 dark:text-rose-300 shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
                 Xóa trắng
               </button>
             )}
@@ -504,44 +666,44 @@ export function AiDocBeautifierWorkspace() {
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* LEFT ZONE */}
           <div className="xl:col-span-5 space-y-4">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
               <button
                 type="button"
                 onClick={() => setLeftSubTab("input")}
                 className={cn(
-                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                   leftSubTab === "input"
-                    ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                    : "text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                 )}
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="h-3.5 w-3.5 shrink-0" />
                 1. Nhập / Tải file
               </button>
               <button
                 type="button"
                 onClick={() => setLeftSubTab("template")}
                 className={cn(
-                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                   leftSubTab === "template"
-                    ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                    : "text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                 )}
               >
-                <LayoutTemplate className="h-3.5 w-3.5" />
+                <LayoutTemplate className="h-3.5 w-3.5 shrink-0" />
                 2. Mẫu trình bày
               </button>
               <button
                 type="button"
                 onClick={() => setLeftSubTab("header")}
                 className={cn(
-                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                  "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                   leftSubTab === "header"
-                    ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                    : "text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                 )}
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
                 3. Tiêu đề & Xử lý
               </button>
             </div>
@@ -557,10 +719,10 @@ export function AiDocBeautifierWorkspace() {
                   onDrop={handleDrop}
                   onClick={() => !isParsingFile && fileInputRef.current?.click()}
                   className={cn(
-                    "rounded-lg border border-dashed p-4 text-center transition-colors cursor-pointer",
+                    "group rounded-xl border-2 border-dashed p-5 text-center transition-all cursor-pointer",
                     isDragOver
-                      ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/30"
-                      : "border-slate-300 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      ? "border-blue-500 bg-blue-50/90 dark:bg-blue-950/40 shadow-inner"
+                      : "border-blue-200 dark:border-slate-700 bg-blue-50/35 dark:bg-slate-800/35 hover:border-blue-500 dark:hover:border-blue-500 hover:bg-blue-50/70 dark:hover:bg-blue-950/25"
                   )}
                 >
                   <input
@@ -571,19 +733,25 @@ export function AiDocBeautifierWorkspace() {
                     className="hidden"
                   />
                   {isParsingFile ? (
-                    <div className="py-2 flex flex-col items-center gap-2 text-blue-700 dark:text-blue-300">
-                      <Loader2 className="h-6 w-6 animate-spin" />
-                      <p className="text-xs font-semibold">{parseProgress || "Đang xử lý file..."}</p>
+                    <div className="py-3 flex flex-col items-center gap-2 text-blue-700 dark:text-blue-300">
+                      <Loader2 className="h-7 w-7 animate-spin" />
+                      <p className="text-xs font-bold">{parseProgress || "Đang xử lý file..."}</p>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center gap-1.5">
-                      <Upload className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/25 group-hover:scale-105 transition-transform">
+                        <Upload className="h-5 w-5" />
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
                         Tải lên file Word (.docx), PDF (.pdf) hoặc Markdown (.md)
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md">
                         Hỗ trợ đọc công thức OMML, MathType, LaTeX từ Gemini, ChatGPT, Claude và tự cắt hình vẽ từ PDF.
                       </p>
+                      <span className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 group-hover:bg-blue-700 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition-colors">
+                        <Upload className="h-3.5 w-3.5" />
+                        Chọn file từ máy tính
+                      </span>
                     </div>
                   )}
                 </div>
@@ -620,6 +788,15 @@ export function AiDocBeautifierWorkspace() {
                         {uploadedInfo.notice}
                       </p>
                     )}
+                    {beautified.inferredMetadata.examTitle && (
+                      <p className="w-full text-[11px] text-emerald-700 dark:text-emerald-300 pt-1">
+                        Đã trích xuất tiêu đề:{" "}
+                        <span className="font-semibold">{metadata.examTitle}</span>
+                        {beautified.stats.removedDuplicateHeaderCount > 0
+                          ? ` · Đã gỡ ${beautified.stats.removedDuplicateHeaderCount} dòng tiêu đề gốc trùng lặp`
+                          : ""}
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -638,7 +815,15 @@ export function AiDocBeautifierWorkspace() {
                   <textarea
                     id="ai-doc-raw-textarea"
                     value={rawInput}
-                    onChange={(e) => setRawInput(e.target.value)}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      const wasEmpty = !rawInput.trim();
+                      setRawInput(nextVal);
+                      if (wasEmpty && nextVal.trim().length > 20) {
+                        const inferred = inferMetadataFromRawText(nextVal);
+                        applyInferredMetadata(inferred, true);
+                      }
+                    }}
                     rows={14}
                     placeholder="Nhấn Ctrl + V để dán đề thi, phiếu học tập, đề cương hoặc lời giải vừa sao chép từ Gemini, ChatGPT, Claude..."
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 px-3.5 py-3 text-xs leading-relaxed font-mono text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 resize-y"
@@ -656,7 +841,7 @@ export function AiDocBeautifierWorkspace() {
                         : "Chưa thấy mục lời giải"}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+                  <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80">
                     {(
                       [
                         { id: "inline", label: "Giữ nguyên vị trí" },
@@ -669,15 +854,60 @@ export function AiDocBeautifierWorkspace() {
                         type="button"
                         onClick={() => setOptions((prev) => ({ ...prev, solutionMode: item.id }))}
                         className={cn(
-                          "px-2 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                          "px-2.5 py-2 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                           options.solutionMode === item.id
-                            ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 font-semibold shadow-xs"
-                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                            ? "bg-blue-600 text-white font-bold shadow-sm shadow-blue-600/25"
+                            : "text-slate-700 dark:text-slate-300 font-semibold hover:bg-white dark:hover:bg-slate-700/80 hover:text-slate-900 dark:hover:text-white"
                         )}
                       >
                         {item.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Xóa file định dạng bảng
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {options.stripTables
+                        ? beautified.stats.strippedTableCount > 0
+                          ? `Đã gỡ ${beautified.stats.strippedTableCount} bảng`
+                          : "Đang bật (Không dạng bảng)"
+                        : beautified.stats.rawTableCount > 0
+                        ? `Phát hiện ${beautified.stats.rawTableCount} khung bảng`
+                        : "Chưa phát hiện bảng"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleStripTables}
+                      className={cn(
+                        "flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500",
+                        options.stripTables
+                          ? "border-transparent bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600"
+                          : "border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 shadow-xs"
+                      )}
+                    >
+                      <TableProperties className="h-4 w-4 shrink-0" />
+                      <span>
+                        {options.stripTables
+                          ? "Đang bật: Xóa định dạng bảng"
+                          : "Xóa định dạng bảng (Xem & Xuất Word)"}
+                      </span>
+                    </button>
+                    {beautified.stats.rawTableCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleStripTablesInRawInput}
+                        title="Chuyển toàn bộ bảng HTML / Markdown trong ô nhập liệu sang văn bản thuần"
+                        className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-rose-300 dark:border-rose-700 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm shadow-rose-600/20 transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        Xóa bảng ở văn bản gốc
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -687,10 +917,10 @@ export function AiDocBeautifierWorkspace() {
               <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Chọn mẫu trình bày chuẩn (6 mẫu)
+                    Chọn mẫu trình bày chuẩn ({AI_DOC_TEMPLATES.length} mẫu)
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Chọn kiểu trình bày phù hợp; bản xem trước A4 và file Word/PDF xuất ra sẽ tự động áp dụng ngay.
+                    Chọn kiểu trình bày phù hợp (gồm Mẫu Nhóm Strong và Mẫu Nhóm BTN); bản xem trước A4 và file Word/PDF xuất ra sẽ tự động áp dụng ngay.
                   </p>
                 </div>
 
@@ -703,19 +933,19 @@ export function AiDocBeautifierWorkspace() {
                         type="button"
                         onClick={() => handleSelectTemplate(tpl.id)}
                         className={cn(
-                          "text-left rounded-lg border p-3.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
+                          "text-left rounded-xl border p-3.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 hover:-translate-y-0.5",
                           isSelected
-                            ? "border-blue-600 dark:border-blue-400 bg-blue-50/60 dark:bg-blue-950/30 shadow-xs"
-                            : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+                            ? "border-blue-600 dark:border-blue-400 bg-blue-50/80 dark:bg-blue-950/40 ring-2 ring-blue-600/20 shadow-sm"
+                            : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-slate-600 hover:shadow-xs"
                         )}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <span
-                            className="h-2.5 w-8 rounded-xs shrink-0"
+                            className="h-2.5 w-9 rounded-xs shrink-0"
                             style={{ backgroundColor: tpl.accentHex }}
                           />
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {tpl.shortTag}
+                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                            {isSelected ? "Đang chọn" : tpl.shortTag}
                           </span>
                         </div>
                         <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
@@ -780,15 +1010,46 @@ export function AiDocBeautifierWorkspace() {
                   </div>
 
                   <div className="sm:col-span-2 space-y-1">
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      Tiêu đề kỳ thi / tài liệu
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Tiêu đề kỳ thi / tài liệu
+                      </label>
+                      {rawInput.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const inferred = inferMetadataFromRawText(
+                              rawInput,
+                              uploadedInfo?.fileName
+                            );
+                            if (Object.keys(inferred).length > 0) {
+                              applyInferredMetadata(inferred, false);
+                              showToast(
+                                inferred.examTitle
+                                  ? `Đã lấy lại tiêu đề "${inferred.examTitle}" từ file gốc.`
+                                  : "Đã cập nhật lại thông tin tiêu đề từ file gốc."
+                              );
+                            } else {
+                              showToast("Không phát hiện dòng tiêu đề mới ở đầu tài liệu gốc.");
+                            }
+                          }}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Lấy lại từ file gốc
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={metadata.examTitle}
                       onChange={(e) => setMetadata((p) => ({ ...p, examTitle: e.target.value }))}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                     />
+                    {beautified.stats.removedDuplicateHeaderCount > 0 && (
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                        Đã tự động ẩn {beautified.stats.removedDuplicateHeaderCount} dòng tiêu đề/thông tin trùng lặp ở đầu nội dung gốc.
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -915,6 +1176,17 @@ export function AiDocBeautifierWorkspace() {
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
+                        checked={options.stripTables}
+                        onChange={(e) =>
+                          setOptions((p) => ({ ...p, stripTables: e.target.checked }))
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>Xóa định dạng bảng (gỡ toàn bộ khung bảng HTML/Word/Markdown thành văn bản thuần khi xem trước và xuất file Word)</span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
                         checked={metadata.showEndMarker}
                         onChange={(e) =>
                           setMetadata((p) => ({ ...p, showEndMarker: e.target.checked }))
@@ -929,20 +1201,20 @@ export function AiDocBeautifierWorkspace() {
             )}
 
             {leftSubTab === "input" && (
-              <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+              <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Mẫu đề đang chọn: {activeTemplate.name}
+                  <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Mẫu đề đang chọn: <span className="text-blue-600 dark:text-blue-400">{activeTemplate.name}</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setLeftSubTab("template")}
-                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    Xem mô tả 6 mẫu
+                    Xem mô tả {AI_DOC_TEMPLATES.length} mẫu
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {AI_DOC_TEMPLATES.map((tpl) => {
                     const active = tpl.id === selectedTemplateId;
                     return (
@@ -951,13 +1223,20 @@ export function AiDocBeautifierWorkspace() {
                         type="button"
                         onClick={() => handleSelectTemplate(tpl.id)}
                         className={cn(
-                          "px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap",
+                          "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
                           active
-                            ? "border-blue-600 dark:border-blue-400 bg-blue-600 text-white"
-                            : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                            ? "border-transparent bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                            : "border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:border-blue-300 dark:hover:border-slate-600 hover:bg-blue-50/60 dark:hover:bg-slate-800"
                         )}
                       >
-                        {tpl.name}
+                        <span
+                          className={cn(
+                            "h-3 w-1.5 rounded-full shrink-0",
+                            active ? "bg-white" : ""
+                          )}
+                          style={active ? undefined : { backgroundColor: tpl.accentHex }}
+                        />
+                        <span className="truncate">{tpl.name}</span>
                       </button>
                     );
                   })}
@@ -968,30 +1247,31 @@ export function AiDocBeautifierWorkspace() {
 
           {/* RIGHT ZONE */}
           <div className="xl:col-span-7 space-y-3">
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs p-3.5 space-y-2.5">
+              {/* Row 1: Primary color-coded export actions */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   disabled={!hasContent || isExportingWord}
                   onClick={() => handleExportWord("omml")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:from-blue-600/70 disabled:to-indigo-600/70 text-white text-xs font-bold shadow-sm shadow-blue-600/25 hover:shadow-md hover:shadow-blue-600/30 hover:-translate-y-0.5 active:translate-y-0 disabled:shadow-none disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {isExportingWord ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                   ) : (
-                    <FileDown className="h-3.5 w-3.5" />
+                    <FileDown className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  Tải Word chuẩn (OMML)
+                  <span className="truncate">Tải Word (OMML)</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={!hasContent || isExportingWord}
                   onClick={() => handleExportWord("mathtype")}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-600/70 text-white text-xs font-bold shadow-sm shadow-indigo-600/20 hover:shadow-md hover:shadow-indigo-600/30 hover:-translate-y-0.5 active:translate-y-0 disabled:shadow-none disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
-                  <FileDown className="h-3.5 w-3.5" />
-                  Word MathType
+                  <FileDown className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Word MathType</span>
                 </button>
 
                 <button
@@ -999,59 +1279,83 @@ export function AiDocBeautifierWorkspace() {
                   disabled={!hasContent || isExportingWord}
                   onClick={() => handleExportWord("omml", true)}
                   title="Xuất Word bố cục 2 cột tiết kiệm giấy có đánh số trang"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-sky-600/70 text-white text-xs font-bold shadow-sm shadow-sky-600/20 hover:shadow-md hover:shadow-sky-600/30 hover:-translate-y-0.5 active:translate-y-0 disabled:shadow-none disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 >
-                  <Columns2 className="h-3.5 w-3.5" />
-                  Word 2 cột
+                  <Columns2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Word 2 cột</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={!hasContent || isExportingPdf}
                   onClick={handleExportPdf}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-rose-600/70 text-white text-xs font-bold shadow-sm shadow-rose-600/20 hover:shadow-md hover:shadow-rose-600/30 hover:-translate-y-0.5 active:translate-y-0 disabled:shadow-none disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
                   {isExportingPdf ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                   ) : (
-                    <Printer className="h-3.5 w-3.5" />
+                    <Printer className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  Xuất PDF (A4)
+                  <span className="truncate">Xuất PDF (A4)</span>
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <SplitWordExportButton
-                  targetRef={previewExportRef}
-                  documentTitle={metadata.examTitle || "Tai_lieu_lam_dep"}
-                  disabled={!hasContent || isExportingWord}
-                  label="Tải từng phần"
-                  className="py-2"
-                />
+              {/* Row 2: Table formatting toggle + split export + LaTeX + Copy */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
-                  disabled={!hasContent}
-                  onClick={handleExportLatex}
-                  title="Tải file mã nguồn LaTeX (.tex) chuẩn tiếng Việt"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                >
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  .tex
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasContent}
-                  onClick={handleCopyCleanMarkdown}
-                  title="Sao chép văn bản Markdown + LaTeX đã chuẩn hóa"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                >
-                  {copiedMarkdown ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                  onClick={handleToggleStripTables}
+                  title="Bật để gỡ toàn bộ định dạng bảng (bảng Word, bảng phương án, bảng tiêu đề) thành văn bản thuần sạch sẽ trước khi tải Word"
+                  className={cn(
+                    "h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500",
+                    options.stripTables
+                      ? "border-transparent bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600"
+                      : "border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 shadow-xs"
                   )}
-                  {copiedMarkdown ? "Đã chép" : "Sao chép"}
+                >
+                  <TableProperties className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {options.stripTables
+                      ? "Đã xóa bảng"
+                      : !options.stripTables && beautified.stats.rawTableCount > 0
+                      ? `Xóa định dạng bảng (${beautified.stats.rawTableCount})`
+                      : "Xóa định dạng bảng"}
+                  </span>
                 </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <SplitWordExportButton
+                    targetRef={previewExportRef}
+                    documentTitle={metadata.examTitle || "Tai_lieu_lam_dep"}
+                    disabled={!hasContent || isExportingWord}
+                    label="Tải từng phần"
+                    className="h-9 px-3.5 rounded-xl border-transparent dark:border-transparent bg-teal-600 hover:bg-teal-700 dark:bg-teal-600 dark:hover:bg-teal-500 text-white dark:text-white font-bold shadow-sm shadow-teal-600/20 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 disabled:bg-teal-600/70 disabled:shadow-none disabled:hover:translate-y-0 disabled:opacity-100 transition-all whitespace-nowrap shrink-0"
+                  />
+                  <button
+                    type="button"
+                    disabled={!hasContent}
+                    onClick={handleExportLatex}
+                    title="Tải file mã nguồn LaTeX (.tex) chuẩn tiếng Việt"
+                    className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:bg-slate-800/65 dark:disabled:bg-slate-700/65 text-white text-xs font-bold shadow-xs hover:-translate-y-0.5 active:translate-y-0 disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    .tex
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasContent}
+                    onClick={handleCopyCleanMarkdown}
+                    title="Sao chép văn bản Markdown + LaTeX đã chuẩn hóa"
+                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-600/70 text-white text-xs font-bold shadow-sm shadow-emerald-600/20 hover:-translate-y-0.5 active:translate-y-0 disabled:shadow-none disabled:hover:translate-y-0 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    {copiedMarkdown ? (
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {copiedMarkdown ? "Đã chép" : "Sao chép"}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1085,20 +1389,22 @@ export function AiDocBeautifierWorkspace() {
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-200/60 dark:bg-slate-900/70 p-3 sm:p-5 overflow-x-auto">
               {!hasContent ? (
-                <div className="mx-auto max-w-[794px] min-h-[540px] rounded-lg bg-white text-slate-800 border border-slate-200 shadow-xs flex flex-col items-center justify-center p-10 text-center">
-                  <BookOpen className="h-10 w-10 text-slate-300 mb-3" />
-                  <h3 className="text-base font-bold text-slate-800">
+                <div className="mx-auto max-w-[794px] min-h-[540px] rounded-xl bg-white text-slate-800 border border-slate-200 shadow-xs flex flex-col items-center justify-center p-10 text-center">
+                  <div className="h-14 w-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-4">
+                    <BookOpen className="h-7 w-7" />
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900">
                     Chưa có nội dung để dàn trang
                   </h3>
-                  <p className="text-sm text-slate-500 max-w-md mt-1.5 leading-relaxed">
+                  <p className="text-sm text-slate-600 max-w-md mt-1.5 leading-relaxed">
                     Thầy/cô hãy tải lên file Word (.docx), PDF (.pdf) hoặc dán trực tiếp nội dung từ Gemini, ChatGPT, Claude vào khung bên trái. Hệ thống sẽ tự động chuẩn hóa công thức và dựng trang A4 ngay lập tức.
                   </p>
                   <button
                     type="button"
                     onClick={handleLoadSample}
-                    className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 hover:shadow-lg hover:shadow-blue-600/30 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Sparkles className="h-4 w-4 shrink-0" />
                     Xem thử với đề mẫu từ ChatGPT / Gemini
                   </button>
                 </div>
@@ -1114,18 +1420,23 @@ export function AiDocBeautifierWorkspace() {
                     backgroundColor: "#FFFFFF",
                   }}
                 >
-                  <TemplateDocumentHeader template={activeTemplate} meta={metadata} />
+                  <TemplateDocumentHeader
+                    template={activeTemplate}
+                    meta={metadata}
+                    stripTables={options.stripTables}
+                  />
 
                   <div
                     className={cn(
-                      "ai-beautifier-body",
+                      "ai-beautifier-body text-left",
                       isTwoColPreview && "md:columns-2 md:gap-8 [column-rule:1px_solid_#CBD5E1]"
                     )}
                   >
-                    <MarkdownRenderer
+                    <BeautifiedDocContent
                       content={beautified.bodyMarkdown}
-                      className="markdown-body prose prose-slate max-w-none prose-p:my-2 prose-headings:font-bold prose-h3:text-[15px] prose-h3:uppercase prose-h3:mt-5 prose-h3:mb-2 prose-h3:text-slate-900 prose-table:border-collapse prose-th:border prose-th:border-slate-400 prose-th:bg-slate-100 prose-th:px-2.5 prose-th:py-1.5 prose-td:border prose-td:border-slate-300 prose-td:px-2.5 prose-td:py-1.5 prose-img:mx-auto prose-img:max-h-[320px] text-slate-950"
-                      preserveOriginalNumbering
+                      template={activeTemplate}
+                      stripTables={options.stripTables}
+                      isTwoColumn={isTwoColPreview}
                     />
                   </div>
 
@@ -1151,12 +1462,14 @@ export function AiDocBeautifierWorkspace() {
                         className="text-center text-[15px] font-bold uppercase tracking-wide mb-4"
                         style={{ color: activeTemplate.headingAccentColor }}
                       >
-                        ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI CHI TIẾT
+                        LỜI GIẢI CHI TIẾT &amp; HƯỚNG DẪN CHẤM
                       </h2>
-                      <MarkdownRenderer
+                      <BeautifiedDocContent
                         content={beautified.solutionsMarkdown}
-                        className="markdown-body prose prose-slate max-w-none prose-p:my-2 prose-headings:font-bold prose-h3:text-[14px] prose-table:border-collapse prose-th:border prose-th:border-slate-400 prose-th:bg-slate-100 prose-th:px-2.5 prose-th:py-1 prose-td:border prose-td:border-slate-300 prose-td:px-2.5 prose-td:py-1 text-slate-900"
-                        preserveOriginalNumbering
+                        template={activeTemplate}
+                        stripTables={options.stripTables}
+                        isSolutionsSection
+                        isTwoColumn={false}
                       />
                     </div>
                   )}

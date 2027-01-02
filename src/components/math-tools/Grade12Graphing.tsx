@@ -984,53 +984,53 @@ $$\\lim_{x \\to \\pm\\infty} y = ${a > 0 ? "+\\infty" : "-\\infty"}$$`;
   return (
     <div className="space-y-6">
       {/* Function Type Selector */}
-      <div className="flex flex-wrap items-center bg-slate-100 p-1.5 rounded-2xl w-full border border-slate-200 text-xs font-semibold gap-1.5 shadow-2xs">
+      <div className="flex flex-wrap items-center bg-slate-100/95 p-1.5 rounded-2xl w-full border border-slate-200 text-xs font-bold gap-2 shadow-2xs">
         <button
           onClick={() => setFuncType("cubic")}
-          className={`px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
             funcType === "cubic"
-              ? "bg-white text-blue-800 font-bold shadow-xs border border-slate-200/60"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-blue-600 text-white border-blue-600 font-extrabold shadow-sm shadow-blue-600/25"
+              : "bg-white text-slate-800 border-slate-200 hover:border-blue-400 hover:bg-blue-50/70"
           }`}
         >
           <MathSpan content="1. Hàm bậc ba: $y = ax^3 + bx^2 + cx + d$" />
         </button>
         <button
           onClick={() => setFuncType("rational1_1")}
-          className={`px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
             funcType === "rational1_1"
-              ? "bg-white text-indigo-800 font-bold shadow-xs border border-slate-200/60"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-indigo-600 text-white border-indigo-600 font-extrabold shadow-sm shadow-indigo-600/25"
+              : "bg-white text-slate-800 border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/70"
           }`}
         >
           <MathSpan content="2. Phân thức 1/1: $y = \frac{ax + b}{cx + d}$" />
         </button>
         <button
           onClick={() => setFuncType("rational2_1")}
-          className={`px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
             funcType === "rational2_1"
-              ? "bg-white text-emerald-800 font-bold shadow-xs border border-slate-200/60"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-emerald-600 text-white border-emerald-600 font-extrabold shadow-sm shadow-emerald-600/25"
+              : "bg-white text-slate-800 border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/70"
           }`}
         >
           <MathSpan content="3. Phân thức 2/1: $y = \frac{ax^2 + bx + c}{dx + e}$" />
         </button>
         <button
           onClick={() => setFuncType("quartic")}
-          className={`px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
             funcType === "quartic"
-              ? "bg-white text-purple-800 font-bold shadow-xs border border-slate-200/60"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-purple-600 text-white border-purple-600 font-extrabold shadow-sm shadow-purple-600/25"
+              : "bg-white text-slate-800 border-slate-200 hover:border-purple-400 hover:bg-purple-50/70"
           }`}
         >
           <MathSpan content="4. Trùng phương: $y = ax^4 + bx^2 + c$" />
         </button>
         <button
           onClick={() => setFuncType("parabola")}
-          className={`px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+          className={`px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
             funcType === "parabola"
-              ? "bg-white text-amber-800 font-bold shadow-xs border border-slate-200/60"
-              : "text-slate-600 hover:text-slate-900"
+              ? "bg-amber-600 text-white border-amber-600 font-extrabold shadow-sm shadow-amber-600/25"
+              : "bg-white text-slate-800 border-slate-200 hover:border-amber-400 hover:bg-amber-50/70"
           }`}
         >
           <MathSpan content="5. Parabol: $y = ax^2 + bx + c$" />

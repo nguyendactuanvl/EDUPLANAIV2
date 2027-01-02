@@ -4786,6 +4786,7 @@ app.all("/api/pdf-to-word", async (req, res) => {
 
       const isSinglePageMode = typeof pageNum === 'number';
       const preferStream = req.body?.preferStream === true;
+      const preferCropStatTables = req.body?.preferCropStatTables === true;
       const safeDetectedLabels = Array.isArray(detectedQuestionLabels)
         ? detectedQuestionLabels
             .filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -4797,7 +4798,15 @@ app.all("/api/pdf-to-word", async (req, res) => {
           ? `\n- DANH SÁCH THỨ TỰ NHÃN CÂU GỐC TRÊN TRANG ${pageNum} (trích trực tiếp từ file PDF gốc): ${safeDetectedLabels.join(' -> ')}. BẮT BUỘC giữ chính xác 100% đúng số câu, đúng tiền tố và đúng thứ tự này!`
           : '';
       const figureInstruction = isSinglePageMode
-        ? `- BẮT BUỘC CẮT ẢNH GỐC 100% CHO MỌI: **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài).
+        ? preferCropStatTables
+          ? `- BẮT BUỘC ƯU TIÊN CẮT ẢNH GỐC 100% CHO MỌI: **Bảng số liệu thống kê / bảng tần số ghép nhóm / bảng phân bố số liệu / bảng giá trị**, **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài). Nếu bảng đáp án nằm bên trong lời giải/câu hỏi cũng ưu tiên cắt ảnh gốc hoặc xuất Markdown Table chuẩn.
+- RIÊNG Bảng đáp án tổng ở cuối đề (vd: 1A 2B 3C...): vẫn trích xuất text dạng bảng Markdown \`| Câu | 1 | 2 | ... |\` để hệ thống tự động nhận diện đáp án từng câu và vẽ lại Bảng đáp án chuẩn.
+- TUYỆT ĐỐI CẤM làm vỡ bảng số liệu thành từng dòng rời rạc (KHÔNG tách mỗi ô thành 1 dòng). Nếu không thể cắt ảnh một bảng số liệu, BẮT BUỘC xuất đúng Markdown Table chuẩn mỗi hàng 1 dòng (\`| ... |\` có dòng ngăn cách \`| --- |\`).
+- TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA), KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
+- Xuất ĐÚNG 1 thẻ trên dòng riêng ngay đúng vị trí xuất hiện (BẮT BUỘC giữ nguyên page="${pageNum}", hệ tọa độ chuẩn hóa 0..1000: ymin,xmin,ymax,xmax ôm SÁT khung viền bảng số liệu/BBT/đồ thị, TUYỆT ĐỐI KHÔNG dính dòng chữ đề bài phía trên/dưới hay phương án A,B,C,D hay chân trang; desc ngắn gọn không chứa [, ], "):
+  [CROP_FIG page="${pageNum}" box="ymin,xmin,ymax,xmax" desc="Mô tả ngắn gọn"]
+  Ví dụ: [CROP_FIG page="${pageNum}" box="210,140,345,860" desc="Bảng số liệu thống kê ghép nhóm"] hoặc [CROP_FIG page="${pageNum}" box="330,620,475,895" desc="Đồ thị hàm số trên mặt phẳng Oxy"]`
+          : `- BẮT BUỘC CẮT ẢNH GỐC 100% CHO MỌI: **Bảng biến thiên (BBT)**, **Bảng xét dấu** ($x, y', y$ hoặc $f'(x), f(x)$), **Đồ thị hàm số**, hệ trục $Oxy$, miền nghiệm gạch chéo/tô đậm, hình học 2D/3D, ảnh chụp thực tế, sơ đồ, biểu đồ (kể cả nằm bên phải/trái chữ đề bài).
 - TUYỆT ĐỐI CẤM tự ý vẽ lại (KHÔNG chuyển BBT/bảng xét dấu thành Markdown table, KHÔNG vẽ SVG/TikZ/ASCII) và KHÔNG bỏ qua.
 - TUYỆT ĐỐI KHÔNG gắn [CROP_FIG] cho tiêu đề đề thi (SỞ GIÁO DỤC / TRƯỜNG / ĐỀ KIỂM TRA / ĐÁP ÁN), KHÔNG gắn cho bảng số liệu thống kê (số tuổi, mức lương, độ ẩm, tần số...), KHÔNG gắn cho bảng đáp án, KHÔNG gắn cho đoạn văn bản hay phương trình toán thuần túy!
 - Xuất ĐÚNG 1 thẻ trên dòng riêng ngay đúng vị trí xuất hiện (BẮT BUỘC giữ nguyên page="${pageNum}", hệ tọa độ chuẩn hóa 0..1000: ymin,xmin,ymax,xmax ôm SÁT khung viền BBT/mũi tên trục/nhãn điểm, TUYỆT ĐỐI KHÔNG dính dòng chữ đề bài phía trên/dưới hay phương án A,B,C,D hay chân trang; desc ngắn gọn không chứa [, ], "):
@@ -4816,7 +4825,8 @@ app.all("/api/pdf-to-word", async (req, res) => {
 <table class="borderless" style="width: 100%; border: none;"><colgroup><col style="width: 44%;" /><col style="width: 56%;" /></colgroup><tbody><tr><td style="text-align: center; border: none; width: 44%; vertical-align: top;">SỞ GIÁO DỤC VÀ ĐÀO TẠO<br/><strong>TỈNH/TRƯỜNG...</strong><br/><strong>ĐỀ CHÍNH THỨC</strong><br/><em>(Gồm có ... trang)</em></td><td style="text-align: center; border: none; width: 56%; vertical-align: top;"><strong>KIỂM TRA / KỲ THI...</strong><br/><strong>Môn: ...</strong><br/><em>Thời gian: ...</em></td></tr><tr><td style="border: none;"></td><td style="text-align: right; border: none;"><span style="display: inline-block; border: 1px solid #0f172a; padding: 2px 10px;"><strong>Mã đề ...</strong></span></td></tr></tbody></table>
   Dùng <strong>, <em>, <br/> bên trong ô (không viết dính **...***...*). TUYỆT ĐỐI KHÔNG dồn tiêu đề 2 cột thành các dòng xếp chồng về 1 phía, KHÔNG dùng dấu | ngăn cách rời rạc giữa 2 cột, KHÔNG thêm dấu gạch đầu dòng - hay • trước Mã đề, và KHÔNG để dấu ** lẻ loi. Sau </table> xuống 2 dòng (\\n\\n). Xuống 2 dòng tách biệt trước mỗi PHẦN I/II/III/IV, mỗi câu hỏi mới và dòng ------ HẾT ------ (nếu có in trên trang).
 - Trình bày A., B., C., D. và mỗi ý Đúng/Sai a), b), c), d) trên từng đoạn dòng riêng biệt (không thêm bullet, không gộp b) và c) chung 1 dòng).
-- Bảng số liệu thống kê/tần số/giá trị/bảng đáp án (ĐÁP ÁN) thông thường -> Markdown Table (| ... |). RIÊNG Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị -> giữ 100% ảnh gốc bằng [CROP_FIG ...].
+- TUYỆT ĐỐI KHÔNG dùng thẻ HTML <u> hoặc lệnh \\underline cho tiêu đề PHẦN, Lưu ý, Câu, Bài hay đoạn văn bản ngoài bảng (chỉ dùng Markdown **in đậm**, *in nghiêng*); không để thẻ HTML hở hay dấu ** lẻ loi.
+- ${preferCropStatTables ? 'Bảng số liệu thống kê / tần số ghép nhóm / bảng giá trị trong đề bài -> ƯU TIÊN CẮT ẢNH GỐC bằng [CROP_FIG ...] (nếu không cắt được thì xuất Markdown Table chuẩn mỗi hàng 1 dòng | ... | có | --- |). Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị -> giữ 100% ảnh gốc bằng [CROP_FIG ...].' : 'Bảng số liệu thống kê/tần số/giá trị/bảng đáp án (ĐÁP ÁN) thông thường -> Markdown Table (| ... |). RIÊNG Bảng biến thiên (BBT), Bảng xét dấu, Đồ thị -> giữ 100% ảnh gốc bằng [CROP_FIG ...].'}
 ${!isSinglePageMode ? '- Giữ đúng thứ tự trang 1, 2, 3... của file gốc; giữa các trang ghi: "--- [Hết Trang X / Sang Trang Y] ---".' : ''}
 
 2. HÌNH VẼ, BẢNG BIẾN THIÊN & ĐỒ THỊ (GIỮ 100% ẢNH GỐC):

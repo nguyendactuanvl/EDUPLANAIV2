@@ -28,7 +28,8 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
-  CheckCheck
+  CheckCheck,
+  CopyPlus
 } from "lucide-react";
 import mammoth from "mammoth";
 import { apiFetch } from "../../lib/apiFetch";
@@ -53,6 +54,8 @@ import {
 } from "./isomorphicPresetsAndSamples";
 import { sanitizeAndDeduplicateExamFigures } from "./isomorphicQualityHelpers";
 import type { IsomorphicAuditResult } from "./isomorphicExamAudit";
+import { NumericVariantBatchModal } from "./NumericVariantBatchModal";
+import type { NumericExamVariant } from "./numericVariantEngine";
 
 interface UploadedSourceFile {
   name: string;
@@ -346,6 +349,8 @@ export function IsomorphicExamGenerator() {
     }>;
   } | null>(null);
   const [isExportingWord, setIsExportingWord] = useState<boolean>(false);
+  const [isNumericBatchOpen, setIsNumericBatchOpen] = useState<boolean>(false);
+  const [numericVariants, setNumericVariants] = useState<NumericExamVariant[]>([]);
 
   // Refs for MathJax typesetting & Word/PDF export
   const tabContentRef = useRef<HTMLDivElement>(null);
@@ -640,6 +645,7 @@ export function IsomorphicExamGenerator() {
       setCompletenessReport(data.completenessReport || null);
       setAuditReport(null);
       setPreAuditSnapshot(null);
+      setNumericVariants([]);
 
       setPipelineProgress(100);
       setActiveResultTab("tab2_exam");
@@ -1610,6 +1616,32 @@ export function IsomorphicExamGenerator() {
                   </button>
                 )}
 
+                {(activeResultTab === "tab2_exam" || activeResultTab === "tab3_grading") && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (!examMarkdown || examMarkdown === EMPTY_EXAM_MARKDOWN || examMarkdown.trim().length < 80) {
+                        showToast(
+                          "Vui lòng sinh đề tương tự ở Bước 2 (hoặc chọn Dùng đề mẫu có sẵn) trước khi sinh 2–24 mã đề đổi số."
+                        );
+                        return;
+                      }
+                      setIsNumericBatchOpen(true);
+                    }}
+                    title="Sinh đồng thời 2 đến 24 mã đề tương tự chỉ đổi số so với đề gốc bước trước, tự động tính lại đáp án & xuất trọn bộ Word/ZIP"
+                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 border border-cyan-400/50 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-all disabled:opacity-50"
+                  >
+                    <CopyPlus className="w-3.5 h-3.5" />
+                    <span>Sinh 2–24 mã đề đổi số</span>
+                    {numericVariants.filter((v) => v.status === "done").length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-[10px] font-extrabold tabular-nums">
+                        {numericVariants.filter((v) => v.status === "done").length} mã
+                      </span>
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleCopyActiveMarkdown}
@@ -2019,6 +2051,30 @@ export function IsomorphicExamGenerator() {
           </div>
         </div>
       </div>
+
+      {/* Modal sinh hàng loạt 2–24 mã đề tương tự chỉ đổi số từ đề gốc bước trước */}
+      <NumericVariantBatchModal
+        isOpen={isNumericBatchOpen}
+        onClose={() => setIsNumericBatchOpen(false)}
+        baseExamCode={examCode}
+        baseExamMarkdown={examMarkdown}
+        baseGradingMarkdown={gradingMarkdown}
+        subjectHint={blueprint?.metadata?.subject || "Toán học"}
+        gradeHint={blueprint?.metadata?.grade || ""}
+        cleanMarkdown={cleanIsomorphicMarkdown}
+        variants={numericVariants}
+        onVariantsChange={setNumericVariants}
+        onLoadVariantToMain={(variant) => {
+          setExamCode(variant.code);
+          setExamMarkdown(variant.examMarkdown);
+          setGradingMarkdown(variant.gradingMarkdown);
+          setAuditReport(null);
+          setPreAuditSnapshot(null);
+          setActiveResultTab("tab2_exam");
+          showToast(`Đã nạp Mã đề đổi số ${variant.code} vào Tab chính!`);
+        }}
+        onNotify={showToast}
+      />
     </div>
   );
 }
